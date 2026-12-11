@@ -1,0 +1,23 @@
+# local hero (keyboard/mouse, BowWeapon|3), hd.ps1, 5 clicks per hold length 1 s apart. Marks: 04:06:39 click (0 ms), 04:06:45 30 ms, 04:06:50 60 ms, 04:06:55 100 ms, 04:07:01 120 ms, 04:07:07 140 ms, 04:07:12 300 ms. Fires: 0, 0, 0, 0, 2 of 5, 5, 5.
+2026-12-11 04:07:01.583 [35024] [lua] [fire] t=159559328.0 hero BowWeapon
+2026-12-11 04:07:03.850 [35024] [lua] [fire] t=159561593.0 hero BowWeapon
+2026-12-11 04:07:07.250 [35024] [lua] [fire] t=159565000.0 hero BowWeapon
+2026-12-11 04:07:08.417 [35024] [lua] [fire] t=159566156.0 hero BowWeapon
+2026-12-11 04:07:09.568 [35024] [lua] [fire] t=159567312.0 hero BowWeapon
+2026-12-11 04:07:10.716 [35024] [lua] [fire] t=159568468.0 hero BowWeapon
+2026-12-11 04:07:11.868 [35024] [lua] [fire] t=159569609.0 hero BowWeapon
+2026-12-11 04:07:13.184 [35024] [lua] [fire] t=159570921.0 hero BowWeapon
+2026-12-11 04:07:14.483 [35024] [lua] [fire] t=159572234.0 hero BowWeapon
+2026-12-11 04:07:15.816 [35024] [lua] [fire] t=159573562.0 hero BowWeapon
+2026-12-11 04:07:17.135 [35024] [lua] [fire] t=159574875.0 hero BowWeapon
+2026-12-11 04:07:18.451 [35024] [lua] [fire] t=159576203.0 hero BowWeapon
+
+# the same session: 3 fakes (60/90/144 Hz), one-frame bow taps, no HeroFire (0.4.0 behaviour): puppet fired 0
+2026-12-11 04:05:49.580 [35024] [lua] [sync]   player 2 Fake A: HeroSnap recv 560, corrections smooth 0 teleport 0 (other map 0), drift 0; input packets 2041 frames 2043 played 2040 merged 0 held 1020 lost 0 stale 0, presses 38 taps injected 38 (deferred 0), puppet fired 0; slot 3 inject true; re-equips 0
+2026-12-11 04:05:49.580 [35024] [lua] [sync]   player 3 Fake B: HeroSnap recv 560, corrections smooth 0 teleport 0 (other map 0), drift 0; input packets 3061 frames 3063 played 3060 merged 1020 held 1019 lost 0 stale 0, presses 38 taps injected 38 (deferred 0), puppet fired 0; slot 2 inject true; re-equips 0
+2026-12-11 04:05:49.580 [35024] [lua] [sync]   player 4 Fake C: HeroSnap recv 560, corrections smooth 0 teleport 0 (other map 0), drift 0; input packets 4898 frames 4900 played 4895 merged 2605 held 769 lost 0 stale 0, presses 37 taps injected 37 (deferred 0), puppet fired 0; slot 1 inject true; re-equips 0
+# a fake stream restarted at 04:05:54 (seq from 1 after 2334 frames) was never played again (frames stays 2334): JitterBuffer restart detection, fixed in 0.4.1
+2026-12-11 04:05:54.581 [35024] [lua] [sync]   player 2 Fake A: HeroSnap recv 639, corrections smooth 0 teleport 0 (other map 0), drift 0; input packets 2341 frames 2334 played 2334 merged 0 held 1175 lost 0 stale 0, presses 43 taps injected 43 (deferred 0), puppet fired 0; slot 3 inject true; re-equips 0
+2026-12-11 04:05:59.581 [35024] [lua] [sync]   player 2 Fake A: HeroSnap recv 719, corrections smooth 0 teleport 0 (other map 0), drift 0; input packets 2641 frames 2334 played 2334 merged 0 held 1625 lost 0 stale 0, presses 43 taps injected 43 (deferred 0), puppet fired 0; slot 3 inject true; re-equips 0
+2026-12-11 04:06:04.581 [35024] [lua] [sync]   player 2 Fake A: HeroSnap recv 799, corrections smooth 0 teleport 0 (other map 0), drift 0; input packets 2941 frames 2334 played 2334 merged 0 held 2075 lost 0 stale 0, presses 43 taps injected 43 (deferred 0), puppet fired 0; slot 3 inject true; re-equips 0
+2026-12-11 04:06:09.582 [35024] [lua] [sync]   player 2 Fake A: HeroSnap recv 879, corrections smooth 0 teleport 0 (other map 0), drift 0; input packets 3241 frames 2334 played 2334 merged 0 held 2525 lost 0 stale 0, presses 43 taps injected 43 (deferred 0), puppet fired 0; slot 3 inject true; re-equips 0

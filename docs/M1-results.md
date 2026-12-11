@@ -1077,3 +1077,158 @@ NAT/Internet latency and loss for 3 guests through one host's upstream, two real
 144 Hz (simulated in [4l] and with the 144 Hz fake), a guest whose own physical pad is on slot
 1..3, the receiving side of the exit Bye across processes, Vulkan (x64Vk not started this time),
 4 engine players in a run with enemies (only the courtyard was used).
+
+## 0.4.1 (DESIGN 6.1 decisions 18, 19 and the designer's edits a-c; 2026-12-11, 04:00-04:55, this PC)
+
+Save slot 2 only, x64, 11 game sessions, dev slot guard on in each; `Profile1.sav` /
+`Profile1_Temp.sav` equal to the 18:18 backup after every session; slot 2's files and the guest
+copy were copied aside before and the changed ones (`activeProfile`, `Profile2.sjson(.bak)`,
+`HadesOnline\Guest.sav`, `Guest.sjson(.bak)`) restored at the end. Evidence:
+`evidence/m1-041/` (`*.log.txt` are excerpts).
+
+### Decision 18: why the bow under-fired on the puppet
+
+Cause: the game's own minimum charge, not the transport. `BowWeapon` has `FireOnRelease`,
+`ChargeTime 0.6`, `MinChargeToFire 0.2` (a fraction: 0.12 s). `sgg::Weapon::Update` calls
+`HandleTriggerRelease` once, on the release; it returns without firing when
+`GetFractionCharged() < MinChargeToFire` (disassembly), so a press shorter than ~0.12 s fires
+nothing - on the owner's own hero too:
+* local hero (keyboard/mouse), 5 clicks each, held 0 / 30 / 60 / 100 / 120 / 140 / 300 ms:
+  **0, 0, 0, 0, 2, 5, 5 arrows** (`bow-local-hero-and-first-repro.log.txt`). The pc1 round "10
+  zero-length clicks -> puppet 0" therefore matches pc1's own hero (0 shots; the arrow in pc1's
+  screenshot came from another click). Around 120 ms both heroes are at the threshold: the charge
+  is counted per engine frame, so the hero that sees the press one frame longer (11-16 ms) shoots
+  and the other does not - the 7 of 10 of the 120 ms round. The two-PC times ("last shot 1.7 s
+  after the last click") compare two unsynchronised clocks.
+* the puppet (fakes at 60/90/144 Hz, one-frame / 60 / 120 / 300 ms holds, foreground and
+  minimised, run 2 in `herofire-matrix.log.txt`): own shots 0 / 0 / 0..29 of 29 / 29 of 29 -
+  the same threshold, nothing lost on the way (presses = taps injected, lost 0, stale 0).
+* `FireWeaponFromUnit` is `Weapon::RequestFire`, a one-frame trigger: it hits the same threshold
+  (the first forced shots did not fire); a forced shot sets the puppet's `MinChargeToFire` to 0
+  for that weapon for 250 ms.
+Found on the way and fixed: `JitterBuffer` took a sender whose sequence restarted at a small
+number (< 10000) for late duplicates and never played it again (a fake stream restarted after
+2334 frames); a frame with an older seq but a NEWER sender time is now a restart.
+
+### What changed
+
+* **HeroFire** (decision 18, protocol 5): the owner sends `HeroFire {p, n, w, a, t}` (reliable,
+  relayed by the host like every `Hero*` message) for every fire of its own hero with a weapon of
+  its equipped set (equipped weapons + linked weapons; script-fired effect weapons such as
+  `ChargeBowWeapon1` are neither sent nor forced); `t` = input clock of the sender
+  (`OnlineInputClockMs`). The receiver maps `t` to its own clock with that player's jitter buffer
+  (`OnlineInputExpectedMs` = t + measured offset + playout delay) and pairs (`FirePairing.lua`,
+  pure Lua): same weapon name, puppet shot within 300 ms of that time (closest first); unpaired
+  after the window -> forced (`SetAngle` to `a`, `FireWeaponFromUnit`), only while that player's
+  input is injected (same map, not stalled), else counted "not forced"; a puppet shot nobody
+  claims within 300 + 500 ms -> "extra"; the forced shot's own `OnWeaponFired` is not counted;
+  announced shots older than 3 s are dropped ("stale"); duplicate key = n + t (fire numbers
+  restart with a new Lua state). Log every 5 s: `[sync]   player N <name>: HeroFire received R:
+  paired P (avg, max ms), forced F, not forced X, stale S, duplicates D; puppet fires Q, extra E`,
+  and `HeroFire sent N` in the summary line.
+* **Pause menu** (decision 19, full variant, `app/EngineFocus.cpp`, `app/Focus.*`): engine facts
+  (disassembly, identical in x64Vk): the PauseScreen constructor stops the world inline
+  (`World.mRunning` +0x00 = 0); `World::Update` returns at once while it is 0 and it is the caller
+  of `ScriptManager::Update` (Lua `update()`), hence 0.4.0's `own main loop paused`;
+  `PauseScreen::OnExit` sets `mRequestResume`; `Player::HandleInput` skips all unit input of every
+  player while the top menu screen's data byte +0x413 is 0; `MessageDialog::Update` (the Quit
+  confirmation) calls `World::Stop` every frame. With a session and a PauseScreen (type 0x100003)
+  on the stack: `mRunning` is set to 1 before every `ScreenManager::Update`, `World::Stop` is
+  skipped, `Player::HandleInput` of a puppet runs with the top menu's +0x413 = 1 for that call
+  (the puppets keep playing), the local hero gets no input (engine, as shipped); the frames sent
+  are neutral and buttons still held when the menu closes (the click on Continue) are not sent
+  until released; HeroSnap carries `pz` and the other PCs' bars read "<name> (paused)". The
+  session ending under the menu stops the world again; without a session nothing changes.
+* **Start is never forwarded** (sent frames and injection): `Player::ShouldOpenPauseScreen` reads
+  the Start button of every player's pad slot, so a gamepad owner's Start would have opened the
+  pause menu on the other PCs.
+* **Edits a-c** kept. a: verified (below). b: `WrapText` kept (words joined by one space; the
+  "keep a line that fits" variant I tried still broke). c: kept. In addition the page's player
+  list is no longer part of the multi-line status: the engine drew the lines of one text box over
+  each other even when no line was longer than the box (`guest-page-before-fix-overlap.jpg`,
+  `guest-page-2nd-attempt-overlap.jpg`: lines broken at "-" and "(host)" and drawn one line up).
+  0.4.1 has one single-line text box per player (`Player1Text..Player4Text` in both screen
+  files), short lines (`1 Anna (host)`, the state only when not connected: `2 Ben: not
+  responding`), the status box at Y 450 (2 lines), font 24, buttons moved down 10-20 px. Guest
+  waiting text shortened to `Connected. Waiting for the host's save...`.
+* Version 0.4.1, protocol 5 (0.4.0 refused: `protocol mismatch (ours 5, peer 4)`).
+* Dev: `deploy.ps1 -LoopbackHolds/-LoopbackStills/-LoopbackHeroFire/-LoopbackFireWeapons
+  (Short:Long:ms)/-LoopbackSaveDelayMs`, events `hold/hz/still/pause/unpause`; fakes log the
+  `dead`/`pz` they receive; `[taps]` (each injected button change) and `[fire]` lines with
+  `diag.flag`/`loopback.flag`; `[sync] local hero: HeroSnap dead=...` on every change.
+
+### Offline
+
+`net_selftest`: RESULT: PASS (50495 checks, 0 failed; was 50473). New: [4n] pause rule (no
+session: never resumed / never blocked; session: resumed, `World::Stop` blocked, not resumed with
+no map; session ends under the menu -> stopped again), neutral frames + release guard + Start
+dropped, sender restart with a small seq (4 taps of the restarted stream injected),
+`LocalTimeOf` = t + offset + delay; HeroFire pairing (10 owner shots, 7 own puppet shots + 1
+extra -> paired 7, forced #2 #5 #9, extra 1; late message paired; other weapon / 400 ms apart not
+paired; duplicates; restarted numbers; unforceable; stale); protocol 5 refuses 0.4.0 / 0.3.1 /
+0.2.1 both ways and 0.4.2 (same protocol) with "mod version mismatch"; `Menu.WrapText`. (Run
+while a game with a loopback session was open, two timing tests failed on port/timing
+contention; without the game: pass.)
+
+### In game: bow matrix (run 3, `herofire-matrix.log.txt`)
+
+3 fakes, still, bow, a tap every 900 ms, HeroFire for every tap (the fake claims a shot even
+where the real owner would not have shot: it tests the forcing), ~29 taps per cell (first cell
+includes shots queued before the map load):
+
+| hold | rate | foreground: owner / puppet own / forced / extra | minimised: owner / own / forced / extra |
+|---|---|---|---|
+| 1 frame | 60 Hz | 33 / 0 / 34* / 0 | 28 / 0 / 29* / 0 |
+| 1 frame | 90 Hz | 35 / 0 / 34* / 0 | 29 / 0 / 29 / 0 |
+| 1 frame | 144 Hz | 34 / 0 / 35* / 0 | 29 / 0 / 29 / 0 |
+| 60 ms | 60 / 90 / 144 | 29 / 0 / 29 / 0 each | 28-29 / 0 / 29 / 0 each |
+| 120 ms | 60 Hz | 29 / 29 / 0 / 0 | 28 / 28 / 0 / 0 |
+| 120 ms | 90 Hz | 28 / 9 / 20* / 0 | 29 / 9 / 19* / 0 |
+| 120 ms | 144 Hz | 29 / 13 / 16 / 0 | 29 / 15 / 14 / 0 |
+| 300 ms | 60 / 90 / 144 | 28-29 / 28-29 / 0 / 0 | 28-29 / 29 / 0 / 0 |
+
+(* +-1 from the 3 s cut at the cell edges.) Every forced shot fired (`[fire] puppet pN BowWeapon:
+echo`, 0 "not forced"). Totals at the end (A/B/C): HeroFire received 279 / 282 / 283 = paired
+136 / 95 / 105 + forced 143 / 186 / 178 (+1 waiting); extra 0; paired within avg 11-22 ms, max
+34 ms. Owner shots == puppet shots shown (paired + forced) in every cell.
+
+Shield (`ShieldWeapon`, attack, run 4b): the puppet bashes (`ShieldWeapon`) once per press for
+every hold 1 frame..300 ms, 60/90/144 Hz, foreground and minimised (21-26 per cell); no Bull Rush
+within 300 ms. The fake claimed `ShieldWeaponRush` for holds >= 160 ms: those claims were forced
+(rush) and the bashes counted as extra - a wrong claim of the test, not a defect; with a correct
+claim (`ShieldWeapon`, holds 1 frame / 120 ms) every announced shot was paired, forced 0, extra 0.
+Real owner announcements come from the owner's own `OnWeaponFired` (local hero, 3 presses of
+300 ms -> `HeroFire #1..#3 BowWeapon sent`, 2 zero-length clicks -> none).
+
+### In game: pause menu (decision 19, full variant)
+
+```
+04:26:46.704 [focus] pause menu opened during an online session: the world keeps running and the session keeps sending; local input is neutral while it is open (decision 19)
+04:26:46.718 [input] pause menu open (session active): neutral input frames sent to the peers (the local hero gets no input under the menu)
+04:26:47 .. 04:27:12 [sync] map RoomPreRun ... HeroSnap sent 4048 -> 4128 -> 4208 ... (every 5 s), [fire] puppet p2 BowWeapon: paired every 0.9 s
+04:27:14.155 [focus] pause menu closed after 27453 ms: the world ran 2471 frames under it (decision 19)
+```
+No `own main loop paused`, no `stalled`; the Quit confirmation opened over the menu (a click)
+did not stop the world either (`host-pause-dialog-world-running.jpg`); D held 1.5 s and W 0.8 s
+in the menu did not move the local hero (same place before and after); the puppets kept
+shooting under the menu. Guest role: `pause menu closed after 10219 ms: the world ran 920
+frames`, the fakes logged `player 2 has the pause menu open (HeroSnap pz)` / `plays again`; a
+fake's pause shows `Fake A (paused)` on its bar (`guest-bar-A-paused.jpg`). Without a session
+(fake left): `pause menu opened without an online session: the game pauses as shipped`, then
+`own main loop paused for 8250 ms` - as shipped.
+
+### In game: edits a-c
+
+* a: `[sync] local hero: HeroSnap dead=false (IsDead true, map RoomPreRun, CurrentDeathAreaRoom
+  set)`; the fake receiving it: `player 1 on map RoomPreRun is not down`. Remote bars in the
+  courtyard green with the bare name, host role (fakes A-C) and guest role
+  (`guest-bars-courtyard-green.jpg`); a fake's `dead` -> `Fake C (down)` grey
+  (`guest-bar-C-down.jpg`), alive again -> green. A real death in a run was not done.
+* b/c: host page `Hosting on UDP port 27016 (up to 4 players).` / `Waiting for players...` /
+  `1 Player 1 (host, you)` (`host-page-hosting.jpg`); guest page with 4 players
+  (`guest-page-4-players.jpg`): status line, then `1 Fake A (host)`, `2 Player 2 (you)`,
+  `3 Fake B`, `4 Fake C`, all readable and above the buttons.
+
+Not verifiable on one PC: a real owner on another PC (the fakes' HeroFire is synthetic), the
+pause menu seen from a real second game (the bar text was shown with a fake's `pz`), a gamepad
+owner's Start, Vulkan (offsets checked statically only), a real death in a run.

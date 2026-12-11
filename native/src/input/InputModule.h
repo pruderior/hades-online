@@ -127,6 +127,9 @@ class InputModule {
     int RemoteSlot(uint8_t playerId) const;
     // The frame injected for that player by the last Tick (false if none).
     bool LastInjected(uint8_t playerId, Frame &out) const;
+    // 0.4.1 (HeroFire): the time on this clock (input/Clock.h) at which a frame of
+    // that player with sender time senderMs is played; false if unknown.
+    bool ExpectedLocalMs(uint8_t playerId, uint32_t senderMs, double &out) const;
 
     // Buttons never sent to the peers (the lock-on control: the owner's facing
     // already contains its effect; on the puppet it would lock onto this PC's
@@ -141,6 +144,8 @@ class InputModule {
     // layer): the goal angle (default) or the current direction vector.
     void SetFacingFromGoal(bool goal);
     bool FacingFromGoal() const { return m_facingFromGoal; }
+    // Dev (diag/loopback): one log line per change of the buttons injected for a remote player.
+    void SetTapLog(bool on) { m_tapLog = on; }
 
     bool WantsLocalInput() const { return m_capture || m_calibrate; }
 
@@ -170,6 +175,7 @@ class InputModule {
         uint64_t loggedBursts = 0, loggedLost = 0;
         bool warnedClash = false;
         Frame lastInjected{};
+        uint32_t loggedButtons = 0;
         bool lastInjectedValid = false;
     };
 
@@ -192,7 +198,10 @@ class InputModule {
     AxisConfig m_axes;
     uint32_t m_droppedButtons = 0;
     bool m_localNeutral = false;
+    mutable bool m_releaseGuardArmed = false; // a neutral spell ended: latch the buttons still held
+    mutable uint32_t m_releaseGuard = 0;      // buttons held since then (not sent until released)
     bool m_facingFromGoal = true;
+    bool m_tapLog = false;
     double m_delayMs = 34.0;
     std::map<uint8_t, Remote> m_remotes;
     DemoDriver m_demo;

@@ -30,6 +30,7 @@
 
 local Online = ModRequire "Online.lua"
 local HealthBars = ModRequire "HealthBars.lua"
+local FirePairing = ModRequire "FirePairing.lua"
 local CoopPlayers = ModRequire "../coop/CoopPlayers.lua"
 local HeroEx = ModRequire "../coop/HeroEx.lua"
 local HeroContext = ModRequire "../coop/HeroContext.lua"
@@ -75,7 +76,8 @@ local function PlayerState(netId)
 			remoteSnap = nil, remoteSnapNew = false, snapAt = nil,
 			injectBlock = nil, inject = nil, registeredSlot = nil,
 			lastReequipMs = -1e9,
-			stats = { recv = 0, smooth = 0, teleport = 0, skippedMap = 0, lastDrift = 0, reequips = 0, fired = 0 },
+			pairing = FirePairing.new(), -- decision 18: HeroFire vs. the puppet's own fires
+			stats ={ recv = 0, smooth = 0, teleport = 0, skippedMap = 0, lastDrift = 0, reequips = 0, fired = 0 },
 		}
 		state.players[netId] = p
 	end
@@ -88,6 +90,9 @@ local LoadoutKey = Online.LoadoutKey
 -- Dev switch noloadout.flag (with demo/echo): the offline test does NOT mirror
 -- the local loadout (the "no remote loadout yet" path of a real session).
 local devNoLoadout = OnlineFlag("noloadout") ~= nil
+-- Dev (diag.flag / loopback.flag): one line per injected button change and per
+-- puppet fire, to compare taps and fires by time.
+local devFireLog = OnlineFlag("diag") ~= nil or OnlineFlag("loopback") ~= nil
 
 -- The network player of a puppet (coop index 2..4).
 local function NetIdOfCoop(coop)
@@ -113,6 +118,35 @@ local function RemoteLoadout(netId)
 		return state.offlineLoadout
 	end
 	return Online.RemoteLoadout(netId)
+end
+
+-- "Down" for the other players' health bars (HeroSnap.dead). hero.IsDead alone
+-- is wrong: the game keeps it true for the whole stay in the House (it is set by
+-- the death that brought the hero there and cleared when the next run starts),
+-- so in 0.4.0 every bar in the House read "(down)". Down = dead during a run.
+local function LocalHeroDown(hero)
+	if not hero or not hero.IsDead then return false end
+	if CurrentDeathAreaRoom ~= nil then return false end
+	-- the same by map name, in case the global is not set yet right after a load
+	return not (type(DeathLoopData) == "table" and state.map ~= nil and DeathLoopData[state.map] ~= nil)
+end
+
+-- One log line whenever the sent "down" flag changes (with the raw IsDead).
+local function LocalHeroDownLogged(hero)
+	local down = LocalHeroDown(hero)
+	local key = tostring(down) .. "/" .. tostring(hero and hero.IsDead) .. "/" .. tostring(state.map)
+	if state.downKey ~= key then
+		state.downKey = key
+		log("local hero: HeroSnap dead=%s (IsDead %s, map %s, CurrentDeathAreaRoom %s)", tostring(down),
+			tostring(hero and hero.IsDead), tostring(state.map), CurrentDeathAreaRoom ~= nil and "set" or "nil")
+	end
+	return down
+end
+
+-- Decision 19: the pause menu is open on this PC during the session (native).
+local function LocalPaused()
+	local ok, f = pcall(OnlineFocusInfo)
+	return ok and type(f) == "table" and f.paused == true
 end
 
 local function LocalLoadout(hero)
@@ -371,6 +405,7 @@ local function SetInput(capture, inject)
 			triggerAxisL = i.TriggerAxisL, triggerAxisR = i.TriggerAxisR,
 			jitterDepth = i.JitterDepth, jitterMs = i.JitterMs,
 			facingSource = (i.FacingSource == "current") and 0 or 1,
+			tapLog = devFireLog and 1 or 0,
 		}
 		if not ok then log("OnlineInputConfigure failed: %s", tostring(err)) end
 	end
@@ -489,7 +524,7 @@ local function SetupPuppet(netId, hero)
 	end
 	local bar = HealthBars.Ensure(netId, hero.ObjectId, Online.PlayerName(netId))
 	if bar and ps.remoteSnap then
-		HealthBars.Update(netId, ps.remoteSnap.hp, ps.remoteSnap.mhp, ps.remoteSnap.dead)
+		HealthBars.Update(netId, ps.remoteSnap.hp, ps.remoteSnap.mhp, ps.remoteSnap.dead, ps.remoteSnap.pz)
 	end
 end
 
@@ -548,6 +583,100 @@ local function DisablePuppetAutoLock(puppet, puppetUnit, me, force)
 	end
 	log("puppet %s auto-lock off: %d properties changed%s%s", tostring(puppetUnit), #changed,
 		#parts > 0 and ": " or " (none set)", table.concat(parts, "; "))
+end
+
+---------------------------------------------------------------- HeroFire (decision 18)
+
+-- Weapons of a hero that are fired through its controls: its equipped weapons
+-- and their linked weapons (the same set on the owner and on the puppet).
+-- Script-fired effect weapons (e.g. ChargeBowWeapon1) are not announced and
+-- never forced.
+local function ControlWeapon(hero, name)
+	if type(name) ~= "string" then return false end
+	for _, n in ipairs(PuppetWeaponNames(hero)) do
+		if n == name then return true end
+	end
+	return name == "RangedWeapon" and WeaponData and WeaponData[name] ~= nil and (hero.Weapons or {})[name] ~= nil
+end
+
+state.fireSeq = 0
+state.firesSent = 0
+
+-- The local hero fired: announce it to the others (reliable HeroFire).
+function SyncHero.OnLocalFired(hero, name, unit)
+	local session = Online.Session
+	if session.offlineTest or not session:IsConnected() or not state.capture then return end
+	if not ControlWeapon(hero, name) then return end
+	state.fireSeq = state.fireSeq + 1
+	local ok = session:Send("HeroFire", { n = state.fireSeq, w = name, a = GetAngle { Id = unit } or 0,
+		t = OnlineInputClockMs() }, true)
+	if ok then state.firesSent = state.firesSent + 1 end
+	if devFireLog then
+		OnlineLog(string.format("[fire] HeroFire #%d %s sent (%s)", state.fireSeq, tostring(name), tostring(ok)))
+	end
+end
+
+-- A puppet fired by itself (replayed input) or because we forced it.
+function SyncHero.OnPuppetFired(ps, hero, name)
+	if not ControlWeapon(hero, name) then return end
+	local r = ps.pairing:PuppetFire(name, OnlineInputClockMs())
+	if devFireLog then
+		OnlineLog(string.format("[fire] puppet p%d %s: %s", ps.id, tostring(name), r))
+	end
+end
+
+-- A HeroFire of a remote player arrived.
+local function OnHeroFire(d)
+	if not Online.IsRemoteId(d.p) or type(d.w) ~= "string" then return end
+	local ps = PlayerState(d.p)
+	local now = OnlineInputClockMs()
+	local expected = tonumber(d.t) and OnlineInputExpectedMs(d.p, d.t) or nil
+	local r = ps.pairing:OwnerFire(d.n, d.w, tonumber(d.a), expected, now, d.t)
+	if devFireLog then
+		OnlineLog(string.format("[fire] HeroFire #%s of p%d %s: expected here in %s ms: %s", tostring(d.n), d.p, d.w,
+			expected and string.format("%.0f", expected - now) or "?", r))
+	end
+end
+
+-- Announced fires whose window passed without a puppet fire: fire them on the
+-- puppet (only while its input is injected: same map, not stalled).
+local function ForceDueFires(ps, puppet, unit)
+	local now = OnlineInputClockMs()
+	-- minimum charges lowered for a forced shot go back once the shot is out
+	for w, r in pairs(ps.restoreCharge or {}) do
+		if now >= r.at then
+			pcall(SetWeaponProperty, { WeaponName = w, DestinationId = r.unit, Property = "MinChargeToFire", Value = r.value })
+			ps.restoreCharge[w] = nil
+		end
+	end
+	for _, e in ipairs(ps.pairing:Due(now)) do
+		local ok, why = false, nil
+		if not ps.inject then
+			why = "input not injected (" .. tostring(ps.injectBlock) .. ")"
+		elseif not ControlWeapon(puppet, e.w) then
+			why = "the puppet has no weapon " .. tostring(e.w)
+		else
+			-- FireWeaponFromUnit is Weapon::RequestFire: a one-frame trigger. A
+			-- charge weapon (bow: MinChargeToFire 0.2 of ChargeTime 0.6 s) would
+			-- start charging and cancel on the release, exactly like a short tap,
+			-- so its minimum charge is 0 on this puppet until the shot is out.
+			local minCharge = WeaponValue(unit, e.w, "MinChargeToFire")
+			if type(minCharge) == "number" and minCharge > 0 then
+				SetWeaponProperty { WeaponName = e.w, DestinationId = unit, Property = "MinChargeToFire", Value = 0 }
+				ps.restoreCharge = ps.restoreCharge or {}
+				local r = ps.restoreCharge[e.w]
+				ps.restoreCharge[e.w] = { unit = unit, value = r and r.value or minCharge, at = now + 250 }
+			end
+			if e.a then SetAngle { Id = unit, Angle = e.a } end
+			local fired, err = pcall(FireWeaponFromUnit, { Weapon = e.w, Id = unit, DestinationId = unit, Angle = e.a })
+			ok, why = fired, err
+		end
+		ps.pairing:Forced(e, ok, now)
+		if devFireLog then
+			log("player %d: announced fire #%s %s %s%s", ps.id, tostring(e.n), tostring(e.w),
+				ok and "forced on the puppet" or "NOT forced: ", ok and "" or tostring(why))
+		end
+	end
 end
 
 ---------------------------------------------------------------- offline test
@@ -613,8 +742,9 @@ local function StatsLog(session, t)
 	state.lastStatsLog = t
 	local s = OnlineInputStats()
 	local relay = session.role == "host" and OnlineRelayStats(1) or nil
-	log("map %s; %d remote player(s), puppets %d; HeroSnap sent %d; input sent %d; RTT %s ms%s%s",
-		tostring(state.map), #RemoteIds(), SyncHero.PuppetCount(), state.sent, s.framesSent, tostring(session.rttMs),
+	log("map %s; %d remote player(s), puppets %d; HeroSnap sent %d; HeroFire sent %d; input sent %d; RTT %s ms%s%s",
+		tostring(state.map), #RemoteIds(), SyncHero.PuppetCount(), state.sent, state.firesSent, s.framesSent,
+		tostring(session.rttMs),
 		relay and string.format("; relayed input %d msgs %d, spoofed dropped %d", relay.relayedRaw, relay.relayedMsgs,
 			relay.spoofDropped) or "",
 		s.perf and s.perf.frames > 0 and string.format("; frame time avg %.2f ms p95 %.2f max %.2f", s.perf.avgMs,
@@ -629,6 +759,7 @@ local function StatsLog(session, t)
 			ps.stats.lastDrift, r.packets or 0, r.frames or 0, r.played or 0, r.merged or 0, r.held or 0, r.lost or 0,
 			r.stale or 0, r.presses or 0, r.taps or 0, r.deferred or 0, ps.stats.fired, tostring(ps.registeredSlot),
 			tostring(ps.inject), ps.stats.reequips)
+		log("  player %d %s: %s", netId, Online.PlayerName(netId), ps.pairing:StatsText())
 	end
 end
 
@@ -728,7 +859,8 @@ function SyncHero.Tick()
 			state.snapSeq = state.snapSeq + 1
 			session:Send("HeroSnap", {
 				seq = state.snapSeq, map = state.map, x = loc.X, y = loc.Y,
-				a = GetAngle { Id = me.ObjectId }, hp = me.Health, mhp = me.MaxHealth, dead = me.IsDead and true or nil,
+				a = GetAngle { Id = me.ObjectId }, hp = me.Health, mhp = me.MaxHealth, dead = LocalHeroDownLogged(me) or nil,
+				pz = LocalPaused() or nil, -- decision 19: the pause menu is open on this PC
 			}, false)
 			state.sent = state.sent + 1
 		end
@@ -750,8 +882,10 @@ function SyncHero.Tick()
 			if ps.remoteSnapNew and ps.remoteSnap then
 				ps.remoteSnapNew = false
 				CorrectPuppet(ps, puppetUnit, ps.remoteSnap)
-				HealthBars.Update(netId, ps.remoteSnap.hp, ps.remoteSnap.mhp, ps.remoteSnap.dead)
+				HealthBars.Update(netId, ps.remoteSnap.hp, ps.remoteSnap.mhp, ps.remoteSnap.dead, ps.remoteSnap.pz)
 			end
+			local okF, errF = pcall(ForceDueFires, ps, puppet, puppetUnit)
+			if not okF then log("HeroFire forcing for player %d failed: %s", netId, tostring(errF)) end
 		end
 	end
 
@@ -949,6 +1083,7 @@ function SyncHero.Init()
 		Online.Ticker.Add("diag", function() pcall(DiagLocalWatch, CoopPlayers.GetHero(1)) end)
 		OnlineLog("[diag] diag.flag: weapon/door function logging ON")
 	end
+	Online.Handlers.HeroFire = function(d) OnHeroFire(d) end
 	Online.Handlers.HeroSnap = function(d)
 		if not Online.IsRemoteId(d.p) then return end
 		local ps = PlayerState(d.p)
@@ -1026,6 +1161,10 @@ function SyncHero.Init()
 				if coop and coop > 1 then
 					local ps = PlayerState(NetIdOfCoop(coop))
 					ps.stats.fired = ps.stats.fired + 1
+					pcall(SyncHero.OnPuppetFired, ps, hero, triggerArgs.name)
+				else
+					local h1 = CoopPlayers.GetHero(1)
+					if h1 and h1.ObjectId == id then pcall(SyncHero.OnLocalFired, h1, triggerArgs.name, id) end
 				end
 				if not Online.Session.offlineTest then return end
 				local h1 = CoopPlayers.GetHero(1)

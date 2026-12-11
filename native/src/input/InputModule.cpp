@@ -173,6 +173,11 @@ bool InputModule::LastInjected(uint8_t playerId, Frame &out) const {
     return true;
 }
 
+bool InputModule::ExpectedLocalMs(uint8_t playerId, uint32_t senderMs, double &out) const {
+    auto it = m_remotes.find(playerId);
+    return it != m_remotes.end() && it->second.jitter.LocalTimeOf(senderMs, out);
+}
+
 InputModule::Remote *InputModule::FirstRemote() { return m_remotes.empty() ? nullptr : &m_remotes.begin()->second; }
 
 void InputModule::SetFacingFromGoal(bool goal) {
@@ -203,10 +208,15 @@ Frame InputModule::BuildLocalFrame(const GamePadStateLayout &state, const LocalI
             f.flags |= kFlagKeyboard;
         f.buttons |= local.kbButtons;
     }
-    f.buttons &= ~m_droppedButtons;
+    // 0.4.1: Start (the pause menu button) is never forwarded: a puppet must not
+    // open the pause menu on another PC (Player::ShouldOpenPauseScreen reads
+    // the Start button of every player's pad slot).
+    f.buttons &= ~(m_droppedButtons | ButtonBit(PadStart));
     if (m_localNeutral) {
-        // Window in the background (decision 11 rule 3): nothing of what the
-        // player types or clicks in other programs reaches the peer.
+        // Window in the background (decision 11 rule 3), or the pause menu is
+        // open (decision 19): nothing of what the player types or clicks in
+        // other programs or in the menu reaches the peer.
+        m_releaseGuardArmed = true;
         const Frame neutral;
         f.moveX = neutral.moveX;
         f.moveY = neutral.moveY;
@@ -214,6 +224,15 @@ Frame InputModule::BuildLocalFrame(const GamePadStateLayout &state, const LocalI
         f.trigR = neutral.trigR;
         f.buttons = 0;
         f.flags = 0;
+    } else {
+        // After a neutral spell, buttons that are still held from it (e.g. the
+        // click on "Resume") are not sent until they are released once.
+        if (m_releaseGuardArmed) {
+            m_releaseGuardArmed = false;
+            m_releaseGuard = f.buttons;
+        }
+        m_releaseGuard &= f.buttons;
+        f.buttons &= ~m_releaseGuard;
     }
     if (local.facingValid) {
         f.facing = WrapAngle(local.facing);
@@ -372,7 +391,13 @@ void InputModule::Inject(GamePadStateLayout &state, const LocalInput *local, dou
             if (!popped)
                 continue; // nothing due yet: leave the slot as the engine cleared it
         }
+        f.buttons &= ~ButtonBit(PadStart); // 0.4.1: a puppet never opens the pause menu here
         InjectIntoSlot(state, r.slot, f, m_axes);
+        if (m_tapLog && f.buttons != r.loggedButtons) {
+            Logf("[taps] player %u: injected buttons 0x%08x -> 0x%08x at %.1f ms (frame seq %u, sender time %u)", id,
+                 r.loggedButtons, f.buttons, nowMs, f.seq, f.timeMs);
+            r.loggedButtons = f.buttons;
+        }
         ++r.injected;
         ++m_injected;
         r.lastInjected = f;
@@ -553,6 +578,8 @@ void InputModule::ResetForTest() {
     m_droppedButtons = 0;
     m_facingFromGoal = true;
     m_localNeutral = false;
+    m_releaseGuardArmed = false;
+    m_releaseGuard = 0;
     m_clock = nullptr;
 }
 

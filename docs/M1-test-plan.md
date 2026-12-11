@@ -207,7 +207,7 @@ clock time of every step.
    `Player = { Name = "Anna" }` on PC 1 and `"Ben"` on PC 2 (any short name; the default
    "Player" is shown as "Player 1" / "Player 2").
 5. **PC 1: Host.** Start Hades -> Select gamemode -> Online -> Host. Pass: page
-   `Hosting on UDP port 27016: waiting for peer... (up to 4 players)`; log `[session] Idle
+   `Hosting on UDP port 27016 (up to 4 players).` / `Waiting for players...` (0.4.1); log `[session] Idle
    -> Hosting`. If Windows Firewall asks: allow Hades, **Private networks**.
 6. **PC 2: Join.** Start Hades -> Select gamemode -> Online; the button must read
    `Join <PC 1 IP>:27016`. Press it. Pass within ~1 s on both:
@@ -338,3 +338,58 @@ clock time of every step.
    rewrites it with the same name at every start) and the Play screen must show the same
    cards as before. Check the save backups; restore if anything looks wrong. Uninstall
    with `uninstall.cmd` if wanted.
+## E. Two-PC checks for 0.4.1 (DESIGN 6.1 decisions 18, 19; about 15 minutes)
+
+Both PCs: `dist\HadesOnline-0.4.1.zip` installed (`HadesOnline 0.4.1 loaded`). 0.4.0 is
+refused with `version mismatch: protocol mismatch (ours 5, peer 4)` on both pages. Do part D
+steps 1-8 first (connect, the host picks the slot, both in the courtyard). Note the clock
+time of every step on both PCs (the two PCs' clocks are NOT synchronised: compare counters,
+not times across PCs).
+
+Fact behind decision 18 (one-PC result, `M1-results.md` "0.4.1"): the bow fires only when the
+attack is held at least MinChargeToFire 0.2 x ChargeTime 0.6 s = 0.12 s, in the unmodded
+game too; a shorter press (an `hd.ps1 click` is ~0 ms) fires nothing on the owner's own PC
+either, and a press of about 0.12 s fires on one PC and not on the other (one frame more or
+less of charge). Since 0.4.1 every shot of the owner is also sent as `HeroFire`; the other
+PCs pair it with their puppet's own shot or fire it themselves.
+
+1. **Bow, pc1 shoots, pc2 watches.** Both heroes with the bow (`BowWeapon`). pc2 may be
+   minimised. On pc1, with the mouse over the courtyard (not over the HUD):
+   * 10 clicks held 300 ms, about 1 s apart (`hd.ps1 script -Steps "ldown;wait 300;lup;wait 1000"`
+     x10, or by hand: press, count "one", release);
+   * 10 clicks held about 120 ms (`ldown;wait 120;lup;wait 1000` x10);
+   * 10 zero-length clicks (`click;wait 1000` x10).
+   pc1 log, after each set: `[sync] map RoomPreRun; ...; HeroFire sent N` grows by the number
+   of arrows pc1's hero really shot (300 ms: +10; 120 ms: 0..10; 0 ms: +0, the unmodded bow
+   does not shoot). pc2 log, 5 s later: `[sync]   player 1 <name>: HeroFire received N: paired
+   P (...), forced F, not forced 0, stale 0, ...; puppet fires Q, extra E`. Pass: the growth of
+   N on pc2 equals the growth of `HeroFire sent` on pc1, the growth of P + F equals it too,
+   `not forced` and `stale` stay 0, and E grows only in the 120 ms set (a shot pc2's puppet made
+   with one frame more charge than pc1's hero; it cannot be taken back). On pc2's screen the
+   puppet shoots once for every arrow pc1's hero shot (a forced shot comes about 0.3 s later than
+   a paired one).
+2. **Bow, pc2 shoots, pc1 watches**: the same with the roles swapped (pc1 in front).
+3. **Pause menu (decision 19), pc1 = host.** pc1 presses ESC and keeps the pause menu open for
+   20 s (pressing W/S and the arrow keys in the menu is fine; do not confirm Quit), then ESC
+   again. Meanwhile pc2 walks around and attacks.
+   pc1 log: `[focus] pause menu opened during an online session: the world keeps running and
+   the session keeps sending; local input is neutral while it is open (decision 19)`,
+   `[input] pause menu open (session active): neutral input frames sent to the peers`, then
+   `[focus] pause menu closed after ~20000 ms: the world ran N frames under it` (N about 90
+   per second at 90 fps), the `[sync] map ...` line keeps appearing every 5 s during the pause,
+   and NO `own main loop paused` line. pc2 log: NO `peer stalled` and NO `input of player 1 not
+   injected` line; `[bars] player 1: health x/y PAUSED (pause menu open on that PC)` when the
+   menu opens and `[bars] player 1: health x/y` when it closes. pc2's screen: above pc1's hero
+   "<name> (paused)", the hero stands still (the keys pressed in pc1's menu do not move it), pc2's
+   own puppet on pc1 keeps moving (visible on pc1 after closing the menu, at the place pc2's hero
+   is). The click on "Continue" (mouse) does not make pc1's hero attack on either PC.
+4. **Pause menu, pc2 = guest**: the same on pc2; pc1 shows "<name> (paused)".
+5. **Pause without a session**: after the guest has closed its game (pc1 reads `left (the game
+   was closed)`), pc1 presses ESC for 10 s: `[focus] pause menu opened without an online
+   session: the game pauses as shipped`, on closing `[session] own main loop paused for ~10000
+   ms` - the unmodded behaviour.
+6. **Online page (edits b, c)**: pc1 Online -> Host: two lines `Hosting on UDP port 27016 (up
+   to 4 players).` / `Waiting for players...`, readable, nothing drawn over another line. pc2
+   Join: `Connected. Waiting for the host's save...`, `Players:` and one line per player, all
+   above the buttons. **Bars (edit a)**: in the courtyard both bars are green with the bare
+   name (no "(down)"), also right after loading.

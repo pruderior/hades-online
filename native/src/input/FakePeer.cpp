@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -27,6 +28,8 @@ struct Peer {
     std::atomic<bool> stop{false};
     std::atomic<bool> dead{false};
     std::atomic<uint64_t> frames{0}, packets{0}, taps{0};
+    std::mutex tapMutex;
+    std::deque<std::pair<uint64_t, double>> recentTaps; // { tap number, sender time }
 };
 
 std::mutex gMutex;
@@ -79,8 +82,16 @@ void Run(Peer *p) {
                     lastFacing = WrapAngle(std::atan2(f.moveY, f.moveX));
                 if (c.tapEveryMs > 0 && next - lastTap >= c.tapEveryMs) {
                     lastTap = next;
-                    f.buttons = ButtonBit(c.tapButton); // exactly one frame
+                    f.buttons = ButtonBit(c.tapButton); // the press frame
+                    {
+                        std::lock_guard tl(p->tapMutex);
+                        p->recentTaps.emplace_back(p->taps + 1, static_cast<double>(f.timeMs));
+                        while (p->recentTaps.size() > 32)
+                            p->recentTaps.pop_front();
+                    }
                     ++p->taps;
+                } else if (c.tapEveryMs > 0 && c.tapHoldMs > 0 && next - lastTap < c.tapHoldMs) {
+                    f.buttons = ButtonBit(c.tapButton); // still held
                 }
             }
             f.facing = lastFacing;
@@ -133,8 +144,9 @@ bool StartFakePeer(const FakePeerConfig &cfg, std::string &error) {
         gPeers[cfg.playerId] = std::move(p);
     }
     raw->thread = std::thread([raw] { Run(raw); });
-    Logf("[fake] player %u: input stream at %.0f Hz on slot %d (%s, period %.0f ms, one-frame taps every %.0f ms)",
-         cfg.playerId, cfg.hz, cfg.slot, cfg.pattern.c_str(), cfg.periodMs, cfg.tapEveryMs);
+    Logf("[fake] player %u: input stream at %.0f Hz on slot %d (%s, period %.0f ms, taps every %.0f ms held %.0f ms "
+         "(0 = one frame), button %d)",
+         cfg.playerId, cfg.hz, cfg.slot, cfg.pattern.c_str(), cfg.periodMs, cfg.tapEveryMs, cfg.tapHoldMs, cfg.tapButton);
     return true;
 }
 
@@ -185,6 +197,10 @@ std::vector<FakePeerStats> GetFakePeerStats() {
         s.frames = p->frames;
         s.packets = p->packets;
         s.taps = p->taps;
+        {
+            std::lock_guard tl(p->tapMutex);
+            s.recentTaps.assign(p->recentTaps.begin(), p->recentTaps.end());
+        }
         s.dead = p->dead;
         s.running = !p->stop;
         out.push_back(s);

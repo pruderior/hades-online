@@ -18,6 +18,7 @@
 #include "Log.h"
 #include "app/Focus.h"
 #include "input/FakePeer.h"
+#include "input/Clock.h"
 #include "input/InputModule.h"
 #include "lua/LuaApi.h"
 #include "lua/LuaCodec.h"
@@ -518,6 +519,8 @@ int L_OnlineInputConfigure(lua_State *L) {
     // facingSource: 1 = the hero's goal angle (default), 0 = its current direction
     if (NumberField(L, 1, "facingSource", v))
         m.SetFacingFromGoal(v != 0);
+    if (NumberField(L, 1, "tapLog", v))
+        m.SetTapLog(v != 0);
     input::AxisConfig cfg = m.GetAxisConfig();
     if (NumberField(L, 1, "axisScale", v) && v != 0)
         cfg.scale = static_cast<float>(v);
@@ -681,6 +684,8 @@ int L_OnlineDevFakeInput(lua_State *L) {
         c.tapEveryMs = v;
     if (NumberField(L, 1, "tapButton", v))
         c.tapButton = static_cast<int>(v);
+    if (NumberField(L, 1, "tapHoldMs", v) && v >= 0)
+        c.tapHoldMs = v;
     lua_getfield(L, 1, "pattern");
     if (lua_type(L, -1) == LUA_TSTRING)
         c.pattern = lua_tostring(L, -1);
@@ -717,6 +722,15 @@ int L_OnlineDevFakeInputStats(lua_State *L) {
         SetNumberField(L, t, "packets", static_cast<double>(s.packets));
         SetNumberField(L, t, "taps", static_cast<double>(s.taps));
         SetBoolField(L, t, "dead", s.dead);
+        // 0.4.1: sender times (input clock) of the last presses, oldest first: [k] = { n, t }
+        lua_createtable(L, static_cast<int>(s.recentTaps.size()), 0);
+        for (size_t k = 0; k < s.recentTaps.size(); ++k) {
+            lua_createtable(L, 0, 2);
+            SetNumberField(L, lua_gettop(L), "n", static_cast<double>(s.recentTaps[k].first));
+            SetNumberField(L, lua_gettop(L), "t", s.recentTaps[k].second);
+            lua_rawseti(L, -2, static_cast<int>(k + 1));
+        }
+        lua_setfield(L, t, "recentTaps");
         lua_rawseti(L, -2, s.playerId);
     }
     return 1;
@@ -744,6 +758,37 @@ int L_OnlineFocusInfo(lua_State *L) {
     SetNumberField(L, t, "backgroundSpells", static_cast<double>(s.backgroundSpells));
     SetNumberField(L, t, "pausedSpells", static_cast<double>(s.pausedSpells));
     SetNumberField(L, t, "neutralFrames", static_cast<double>(s.neutralFrames));
+    SetBoolField(L, t, "paused", s.paused);
+    SetNumberField(L, t, "pauseSpells", static_cast<double>(s.pauseSpells));
+    SetNumberField(L, t, "pauseFrames", static_cast<double>(s.pauseFrames));
+    SetNumberField(L, t, "pauseResumes", static_cast<double>(s.pauseResumes));
+    SetNumberField(L, t, "pauseStopsBlocked", static_cast<double>(s.pauseStopsBlocked));
+    SetNumberField(L, t, "pauseShipped", static_cast<double>(s.pauseShipped));
+    return 1;
+}
+
+// 0.4.1 (HeroFire, decision 18): the input clock (input/Clock.h, the clock of the
+// input frames' sender time) in ms.
+int L_OnlineInputClockMs(lua_State *L) {
+    lua_pushnumber(L, input::NowMs());
+    return 1;
+}
+
+// OnlineInputExpectedMs(playerId, senderMs) -> local input-clock ms at which that
+// player's frame with this sender time is played, or nil (no input from it yet).
+int L_OnlineInputExpectedMs(lua_State *L) {
+    if (lua_type(L, 1) != LUA_TNUMBER || lua_type(L, 2) != LUA_TNUMBER) {
+        lua_pushnil(L);
+        return 1;
+    }
+    double out = 0;
+    const double t = lua_tonumber(L, 2);
+    if (!input::InputModule::Instance().ExpectedLocalMs(static_cast<uint8_t>(lua_tonumber(L, 1)),
+                                                        static_cast<uint32_t>(static_cast<int64_t>(t)), out)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushnumber(L, out);
     return 1;
 }
 
@@ -790,6 +835,8 @@ constexpr Fn kFunctions[] = {
     {"OnlineDevFakeInputStats", L_OnlineDevFakeInputStats},
     {"OnlineBackgroundRun", L_OnlineBackgroundRun},
     {"OnlineFocusInfo", L_OnlineFocusInfo},
+    {"OnlineInputClockMs", L_OnlineInputClockMs},
+    {"OnlineInputExpectedMs", L_OnlineInputExpectedMs},
 };
 
 } // namespace

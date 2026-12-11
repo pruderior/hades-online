@@ -72,7 +72,14 @@ void JitterBuffer::Sample(double arrivalMs, uint32_t timeMs) {
 
 void JitterBuffer::Push(const Frame &f, double arrivalMs) {
     if (m_started) {
-        const bool restarted = f.seq + kRestartDistance < m_lastSeq;
+        // A restarted sender counts from 1 again. Far behind = restart; also an
+        // older seq whose sender time is NEWER than the last frame played (a
+        // late or duplicate frame always has an older or equal time). 0.4.1: a
+        // stream restarted after 2334 frames was taken for late duplicates and
+        // never played again.
+        const bool restarted =
+            f.seq + kRestartDistance < m_lastSeq ||
+            (f.seq < m_lastSeq && static_cast<int32_t>(f.timeMs - m_lastReal.timeMs) > 0);
         const bool jumped = f.seq > m_lastSeq + kJumpDistance;
         if (restarted || jumped) {
             ++m_stats.resets;

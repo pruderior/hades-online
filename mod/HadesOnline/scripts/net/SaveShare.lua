@@ -176,7 +176,8 @@ function SaveShare.GuestStatusText()
 	if s.error then
 		return "The host's save arrived damaged; asking the host again..."
 	end
-	return "Connected. Waiting for the host's save... (the host picks a save slot; your own saves are not used)"
+	-- 0.4.1: one short line (the page also lists up to 4 players under it)
+	return "Connected. Waiting for the host's save..."
 end
 
 function SaveShare.GuestPhase()

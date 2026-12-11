@@ -11,7 +11,9 @@
 #                            loaded, re-enter it through the door function = the game's own save + load; count times)
 #              [-Loopback guest|host [-LoopbackSource Profile2.sav] [-LoopbackPeers 1..3] [-LoopbackHz 60,144,90]
 #                            [-LoopbackWeapons SpearWeapon,SwordWeapon,ShieldWeapon] [-LoopbackPatterns circle,eight,line]
-#                            [-LoopbackTaps 0,900,0] [-LoopbackTapButtons 52,52,52 (52 attack, 55 Use)] [-LoopbackEvents "leave:B@40;join:B@55;hp:A@25=20;dead:C@45;alive:C@70"]]
+#                            [-LoopbackTaps 0,900,0] [-LoopbackTapButtons 52,52,52 (52 attack, 55 Use)] [-LoopbackHolds 0,60,120 (ms held, 0 = one frame)]
+#                            [-LoopbackStills 0,0,1 (1 = stand still)] [-LoopbackHeroFire (fakes send HeroFire per tap, 0.4.1) [-LoopbackFireWeapons ,,ShieldWeaponRush (weapon named in it; default: its weapon)]]
+#                            [-LoopbackSaveDelayMs 8000 (guest role: the fake host answers the save request that much later)] [-LoopbackEvents "leave:B@40;join:B@55;hp:A@25=20;dead:C@45;alive:C@70"]]
 #                            (loopback: this game plays a session against up to 3 in-process fake players on 127.0.0.1;
 #                            guest = fake player A is the host: receive, verify, store and load its copy of LoopbackSource
 #                            (read only), B/C are further guests; host = the fake guests verify the save this game sends;
@@ -83,6 +85,14 @@ param(
     [string]$LoopbackTaps = '0,900,0',
     [ValidatePattern('^\d+(,\d+){0,2}$')]
     [string]$LoopbackTapButtons = '52,52,52',
+    [ValidatePattern('^\d+(,\d+){0,2}$')]
+    [string]$LoopbackHolds = '0,0,0',
+    [ValidatePattern('^[01](,[01]){0,2}$')]
+    [string]$LoopbackStills = '0,0,0',
+    [switch]$LoopbackHeroFire,
+    [ValidatePattern('^([\w:]*)(,[\w:]*){0,2}$')]
+    [string]$LoopbackFireWeapons = '',
+    [int]$LoopbackSaveDelayMs = 0,
     [ValidatePattern('^([a-z]+:[A-C]@\d+(=\d+)?;?)*$')]
     [string]$LoopbackEvents = '',
     [AllowEmptyString()][string]$Diag = $null,
@@ -234,7 +244,7 @@ if ($SaveTest) { $flags['savetest'] = "delay_s=$SaveTestDelayS count=$SaveTestCo
 if ($Loopback) {
     if ($Loopback -eq 'guest' -and $LoopbackSource -match '^Profile1') { throw 'slot 1 is the real save: -LoopbackSource must not be Profile1*' }
     $port = if ($Loopback -eq 'guest') { 27018 } else { 27016 }
-    $flags['loopback'] = "role=$Loopback port=$port source=$LoopbackSource peers=$LoopbackPeers hz=$LoopbackHz weapons=$LoopbackWeapons patterns=$LoopbackPatterns taps=$LoopbackTaps tapbuttons=$LoopbackTapButtons" + $(if ($LoopbackEvents) { " events=$LoopbackEvents" } else { '' })
+    $flags['loopback'] = "role=$Loopback port=$port source=$LoopbackSource peers=$LoopbackPeers hz=$LoopbackHz weapons=$LoopbackWeapons patterns=$LoopbackPatterns taps=$LoopbackTaps tapbuttons=$LoopbackTapButtons holds=$LoopbackHolds stills=$LoopbackStills" + $(if ($LoopbackHeroFire) { ' herofire=1' } else { '' }) + $(if ($LoopbackFireWeapons) { " firew=$LoopbackFireWeapons" } else { '' }) + $(if ($LoopbackSaveDelayMs -gt 0) { " savedelay=$LoopbackSaveDelayMs" } else { '' }) + $(if ($LoopbackEvents) { " events=$LoopbackEvents" } else { '' })
 }
 if ($PSBoundParameters.ContainsKey('Diag')) { $flags['diag'] = "diag $Diag (dev switch: weapon/door/use logging)" }
 if ($PuppetPos) {

@@ -137,7 +137,7 @@ const char *kMismatch = R"LUA(
         results[#results + 1] = g.error
         local gt, ht = g:StatusText(), h:StatusText()
         if not gt:find("version mismatch", 1, true) or not gt:find("refused us", 1, true)
-            or not ht:find("version mismatch", 1, true) or not ht:find("waiting", 1, true) then
+            or not ht:find("version mismatch", 1, true) or not ht:find("Waiting for players", 1, true) then
             return false, "status texts: guest '" .. gt .. "' host '" .. ht .. "'"
         end
         texts[#texts + 1] = gt
@@ -195,18 +195,20 @@ const char *kConnectTimeout = R"LUA(
     return true, string.format("no host -> Error after %d ms (%s); page text '%s'", dt, err, text)
 )LUA";
 
-// 0.4.0 (decision 12): protocol 4. 0.3.x (protocol 3) and 0.2.1 (protocol 2)
-// are refused with the version-mismatch text, whichever side runs the older
+// 0.4.1 (decision 18, HeroFire): protocol 5. 0.4.0 (protocol 4), 0.3.x (protocol 3)
+// and 0.2.1 (protocol 2) are refused with the version-mismatch text, whichever side runs the older
 // build; the same protocol with another mod version too.
 const char *kModVersion = R"LUA(
-    if OnlineModVersion() ~= "0.4.0" then return false, "OnlineModVersion() = " .. tostring(OnlineModVersion()) end
-    if Session.PROTOCOL_VERSION ~= 4 then return false, "protocol " .. tostring(Session.PROTOCOL_VERSION) end
+    if OnlineModVersion() ~= "0.4.1" then return false, "OnlineModVersion() = " .. tostring(OnlineModVersion()) end
+    if Session.PROTOCOL_VERSION ~= 5 then return false, "protocol " .. tostring(Session.PROTOCOL_VERSION) end
     local out = {}
     for _, case in ipairs({ { who = "guest", mod = "0.2.1", protocol = 2, expect = "protocol mismatch" },
                             { who = "host", mod = "0.2.1", protocol = 2, expect = "protocol mismatch" },
                             { who = "guest", mod = "0.3.1", protocol = 3, expect = "protocol mismatch" },
                             { who = "host", mod = "0.3.1", protocol = 3, expect = "protocol mismatch" },
-                            { who = "guest", mod = "0.4.1", protocol = 4, expect = "mod version mismatch" } }) do
+                            { who = "guest", mod = "0.4.0", protocol = 4, expect = "protocol mismatch" },
+                            { who = "host", mod = "0.4.0", protocol = 4, expect = "protocol mismatch" },
+                            { who = "guest", mod = "0.4.2", protocol = 5, expect = "mod version mismatch" } }) do
         local old = silentInfo{ mod = case.mod, protocol = case.protocol }
         local h = Session.new{ slot = 2, tag = "host", stashKey = false, info = case.who == "host" and old or nil }
         local g = Session.new{ slot = 3, tag = "guest", stashKey = false, info = case.who == "guest" and old or nil }
@@ -220,7 +222,60 @@ const char *kModVersion = R"LUA(
         h:Leave() g:Leave()
         if not ok then return false, table.concat(out, "; ") end
     end
-    return true, "0.4.0 <-> 0.3.1 / 0.2.1 / 0.4.1 refused both ways with the version-mismatch text: " .. table.concat(out, "; ")
+    return true, "0.4.1 <-> 0.4.0 / 0.3.1 / 0.2.1 / 0.4.2 refused both ways with the version-mismatch text: " .. table.concat(out, "; ")
+)LUA";
+
+// 0.4.1 (decision 18): HeroFire pairing / forcing (scripts/net/FirePairing.lua).
+const char *kFirePairing = R"LUA(
+    local FP = assert(loadfile(OnlineModDir() .. "/scripts/net/FirePairing.lua"))()
+    local out = {}
+    -- 1. owner fires 10 bow shots 900 ms apart; the puppet fires 7 of them by itself
+    --    (40 ms after the expected time), 1 shot the owner never fired (extra)
+    local p = FP.new()
+    local forcedAt = {}
+    local t = 0
+    for i = 1, 10 do
+        local exp = t + 100
+        p:OwnerFire(i, "BowWeapon", 45, exp, t, 5000 + i)
+        if i ~= 2 and i ~= 5 and i ~= 9 then p:PuppetFire("BowWeapon", exp + 40) end
+        if i == 7 then p:PuppetFire("BowWeapon", exp + 450) end -- no owner fire near it: extra
+        for _, e in ipairs(p:Due(exp + 40)) do p:Forced(e, true, exp + 40) forcedAt[#forcedAt + 1] = e.n end
+        t = t + 900
+        for _, e in ipairs(p:Due(t)) do p:Forced(e, true, t) forcedAt[#forcedAt + 1] = e.n
+            p:PuppetFire("BowWeapon", t + 5) end -- the forced fire's own OnWeaponFired (echo)
+    end
+    for _, e in ipairs(p:Due(t + 5000)) do p:Forced(e, true, t + 5000) forcedAt[#forcedAt + 1] = e.n end
+    local s = p.stats
+    if not (s.received == 10 and s.paired == 7 and s.forced == 3 and s.extra == 1 and table.concat(forcedAt, ",") == "2,5,9"
+            and s.puppetFires == 8) then
+        return false, "case 1: " .. p:StatsText() .. " forced " .. table.concat(forcedAt, ",")
+    end
+    out[#out + 1] = "10 owner fires, puppet 7 own + 1 extra -> paired 7, forced #2,#5,#9, extra 1"
+    -- 2. the puppet fires before the HeroFire arrives (message late): paired, not forced
+    p = FP.new()
+    p:PuppetFire("SwordWeapon", 1000)
+    if p:OwnerFire(1, "SwordWeapon", 0, 1050, 1200, 77) ~= "paired" then return false, "late message not paired" end
+    -- other weapon name / outside the window: not paired
+    p:PuppetFire("SwordWeapon", 3000)
+    if p:OwnerFire(2, "SpearWeapon", 0, 3000, 3000, 78) ~= "pending" then return false, "other weapon paired" end
+    if p:OwnerFire(3, "SwordWeapon", 0, 3400, 3000, 79) ~= "pending" then return false, "400 ms apart paired" end
+    if p:OwnerFire(3, "SwordWeapon", 0, 3400, 3000, 79) ~= "duplicate" then return false, "duplicate not detected" end
+    if p:OwnerFire(3, "SwordWeapon", 0, 9400, 9000, 99) ~= "pending" then
+        return false, "restarted fire numbers (new t) taken for duplicates"
+    end
+    local due = p:Due(3800)
+    if #due ~= 2 then return false, "due after the window: " .. #due end
+    for _, e in ipairs(due) do p:Forced(e, false, 3800) end -- e.g. the puppet is on another map
+    p:Due(4000)
+    if p.stats.notForced ~= 2 or p.stats.extra ~= 1 then return false, "case 2: " .. p:StatsText() end
+    out[#out + 1] = "late HeroFire paired; other weapon / 400 ms apart not paired; duplicate n+t ignored, restarted n kept; "
+        .. "unforceable counted"
+    -- 3. stale announced fires (injection blocked for long) are dropped, not forced
+    p = FP.new()
+    p:OwnerFire(1, "BowWeapon", 0, 0, 0, 1)
+    if #p:Due(10000) ~= 0 or p.stats.stale ~= 1 then return false, "stale: " .. p:StatsText() end
+    out[#out + 1] = "a fire older than 3 s is dropped as stale"
+    return true, table.concat(out, "; ")
 )LUA";
 
 // Decision 8: peer silent > PeerStallMs = soft "stalled" flag (still Connected,
@@ -753,13 +808,14 @@ void TestSession(const std::string &sessionLuaPath) {
     }
     RunChunk(A, "offline restore", kOfflineRestore);
     RunChunk(A, "version mismatch", kMismatch);
-    RunChunk(A, "0.4.0 vs 0.3.1, 0.2.1 and 0.4.1", kModVersion);
+    RunChunk(A, "0.4.1 vs 0.4.0, 0.3.1, 0.2.1 and 0.4.2", kModVersion);
     RunChunk(A, "handshake timeout", kHandshakeTimeout);
     RunChunk(A, "connect timeout", kConnectTimeout);
     RunChunk(A, "peer stall (soft) and timeout (PeerTimeoutMs non-zero)", kStall);
     RunChunk(A, "no peer timeout (PeerTimeoutMs 0, decision 10)", kNoPeerTimeout);
     RunChunk(A, "host Lost -> guest joins again", kRejoin);
     RunChunk(A, "own main-loop pause", kOwnPause);
+    RunChunk(A, "HeroFire pairing and forcing (0.4.1, decision 18)", kFirePairing);
     RunChunk(A, "late Hello (host loop paused)", kLateHello);
     RunChunk(A, "Host while hosting / connected = no-op (0.3.1)", kHostNoop);
     lua_close(A);

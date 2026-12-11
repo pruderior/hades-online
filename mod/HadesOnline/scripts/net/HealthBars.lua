@@ -62,7 +62,8 @@ local function Apply(b)
 	else
 		SetColor({ Id = b.fill, Color = fraction <= 0.3 and COLOR_LOW or COLOR_ALIVE })
 		SetColor({ Id = b.back, Color = { 255, 255, 255, 255 } })
-		ModifyTextBox({ Id = b.label, Color = COLOR_NAME, Text = b.name, AutoSetDataProperties = false })
+		ModifyTextBox({ Id = b.label, Color = COLOR_NAME, Text = b.paused and (b.name .. " (paused)") or b.name,
+			AutoSetDataProperties = false })
 	end
 end
 
@@ -101,23 +102,26 @@ function HealthBars.Ensure(playerId, unit, name)
 	return b
 end
 
--- From the player's HeroSnap. Logs every change of dead/alive and every change
--- of health by at least 1.
-function HealthBars.Update(playerId, hp, mhp, dead)
+-- From the player's HeroSnap. Logs every change of dead/alive/paused and every
+-- change of health by at least 1. paused (0.4.1, decision 19): that player has
+-- the pause menu open ("Name (paused)").
+function HealthBars.Update(playerId, hp, mhp, dead, paused)
 	local b = bars[playerId]
 	if not b then return end
-	hp, mhp, dead = tonumber(hp), tonumber(mhp), dead and true or false
-	if b.hp == hp and b.mhp == mhp and b.dead == dead then return end
+	hp, mhp, dead, paused = tonumber(hp), tonumber(mhp), dead and true or false, paused and true or false
+	if b.hp == hp and b.mhp == mhp and b.dead == dead and b.paused == paused then return end
 	local changedDead = b.dead ~= dead
+	local changedPaused = b.paused ~= paused
 	local before = b.hp
-	b.hp, b.mhp, b.dead = hp, mhp, dead
+	b.hp, b.mhp, b.dead, b.paused = hp, mhp, dead, paused
 	local ok, err = pcall(Apply, b)
 	if not ok then
 		log("player %d: update failed: %s", playerId, tostring(err))
 		return
 	end
-	if changedDead or before == nil or math.abs((before or 0) - (hp or 0)) >= 1 then
-		log("player %d: health %s/%s%s", playerId, tostring(hp), tostring(mhp), dead and " DEAD (bar greyed)" or "")
+	if changedDead or changedPaused or before == nil or math.abs((before or 0) - (hp or 0)) >= 1 then
+		log("player %d: health %s/%s%s%s", playerId, tostring(hp), tostring(mhp), dead and " DEAD (bar greyed)" or "",
+			paused and " PAUSED (pause menu open on that PC)" or "")
 	end
 end
 

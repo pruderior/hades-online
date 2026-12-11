@@ -69,6 +69,77 @@ void NoteFrame(int windowActive, bool ranInBackground, uint64_t nowMs) {
     gLastSession = gSession;
 }
 
+namespace {
+bool gPauseOpen = false;      // a pause screen was on the stack last frame
+bool gPauseInSession = false; // ... and a session existed (world kept running)
+bool gPauseForced = false;    // we set the world running during this pause
+uint64_t gPauseStartMs = 0;
+uint64_t gPauseSpellFrames = 0;
+} // namespace
+
+PauseAction NotePauseFrame(bool pauseScreen, bool worldRunning, bool worldLoaded, uint64_t nowMs) {
+    if (!pauseScreen) {
+        if (gPauseOpen) {
+            if (gPauseInSession || gPauseForced)
+                Logf("[focus] pause menu closed after %llu ms: the world ran %llu frames under it (decision 19)",
+                     static_cast<unsigned long long>(nowMs - gPauseStartMs),
+                     static_cast<unsigned long long>(gPauseSpellFrames));
+            else
+                Logf("[focus] pause menu closed (no session: the game was paused as shipped)");
+        }
+        gPauseOpen = gPauseInSession = gPauseForced = false;
+        gStats.paused = false;
+        return PauseAction::None;
+    }
+    const bool opened = !gPauseOpen;
+    gPauseOpen = true;
+    if (opened) {
+        gPauseStartMs = nowMs;
+        gPauseSpellFrames = 0;
+        if (gSession) {
+            ++gStats.pauseSpells;
+            Logf("[focus] pause menu opened during an online session: the world keeps running and the session keeps "
+                 "sending; local input is neutral while it is open (decision 19)");
+        } else {
+            ++gStats.pauseShipped;
+            Logf("[focus] pause menu opened without an online session: the game pauses as shipped");
+        }
+    }
+    if (gSession) {
+        if (!gPauseInSession && !opened)
+            Logf("[focus] session active while the pause menu is open: the world runs again from now on");
+        gPauseInSession = true;
+        gStats.paused = true;
+        ++gStats.pauseFrames;
+        ++gPauseSpellFrames;
+        if (!worldRunning && worldLoaded) {
+            gPauseForced = true;
+            ++gStats.pauseResumes;
+            return PauseAction::KeepRunning;
+        }
+        return PauseAction::None;
+    }
+    // no session
+    if (gPauseInSession)
+        Logf("[focus] session over while the pause menu is open: the game pauses as shipped from now on");
+    gPauseInSession = false;
+    gStats.paused = false;
+    if (gPauseForced && worldRunning) {
+        gPauseForced = false;
+        return PauseAction::StopShipped;
+    }
+    return PauseAction::None;
+}
+
+bool PausedInSession() { return gSession && gPauseInSession; }
+
+bool ShouldBlockWorldStop() {
+    if (!PausedInSession())
+        return false;
+    ++gStats.pauseStopsBlocked;
+    return true;
+}
+
 FocusStats GetStats() {
     FocusStats s = gStats;
     s.session = gSession;
@@ -90,6 +161,8 @@ void ResetForTest() {
     gLastSession = false;
     gSpellStartMs = 0;
     gSpellFrames = 0;
+    gPauseOpen = gPauseInSession = gPauseForced = false;
+    gPauseStartMs = gPauseSpellFrames = 0;
 }
 
 } // namespace ho::app

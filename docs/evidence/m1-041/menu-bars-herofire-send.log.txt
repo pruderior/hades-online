@@ -1,0 +1,33 @@
+# guest page: player list in one text box (overlap) vs one box per line (0.4.1)
+2026-12-11 04:37:55.207 [  596] [lua] [menu] status: Connecting to 127.0.0.1:27018 ...
+2026-12-11 04:37:55.240 [  596] [lua] [menu] status: Connected, checking versions (handshake)...
+2026-12-11 04:37:55.306 [  596] [lua] [menu] status: Connected. Waiting for the host's save...
+2026-12-11 04:37:56.825 [  596] [lua] [menu] status: Connected. Waiting for the host's save...
+2026-12-11 04:37:57.507 [  596] [lua] [menu] status: Connected. Waiting for the host's save...
+2026-12-11 04:49:48.497 [34660] [lua] [menu] status: Not connected.
+2026-12-11 04:49:48.497 [34660] [lua] [menu] players: 
+2026-12-11 04:49:51.498 [34660] [lua] [menu] status: Connecting to 127.0.0.1:27018 ...
+2026-12-11 04:49:51.531 [34660] [lua] [menu] status: Connected, checking versions (handshake)...
+2026-12-11 04:49:51.597 [34660] [lua] [menu] status: Connected. Waiting for the host's save...
+2026-12-11 04:49:51.597 [34660] [lua] [menu] players: 1 Fake A (host) | 2 Player 2 (you)
+2026-12-11 04:49:53.112 [34660] [lua] [menu] players: 1 Fake A (host) | 2 Player 2 (you) | 3 Fake B
+2026-12-11 04:49:53.796 [34660] [lua] [menu] players: 1 Fake A (host) | 2 Player 2 (you) | 3 Fake B | 4 Fake C
+
+# bars: guest role, fake C dead/alive, fake A paused; local down flag (edit a)
+2026-12-11 04:41:15.219 [34748] [lua] [bars] player 1: health bar 'Fake A' on unit 39999 (obstacles 2000142/2000143/2000144)
+2026-12-11 04:41:15.219 [34748] [lua] [bars] player 1: health 50/50
+2026-12-11 04:41:15.219 [34748] [lua] [bars] player 3: health bar 'Fake B' on unit 39998 (obstacles 2000145/2000146/2000147)
+2026-12-11 04:41:15.219 [34748] [lua] [bars] player 3: health 50/50
+2026-12-11 04:41:15.219 [34748] [lua] [bars] player 4: health bar 'Fake C' on unit 39997 (obstacles 2000148/2000149/2000150)
+2026-12-11 04:41:15.219 [34748] [lua] [bars] player 4: health 50/50
+2026-12-11 04:41:39.115 [34748] [lua] [bars] player 4: health 0/50 DEAD (bar greyed)
+2026-12-11 04:41:59.150 [34748] [lua] [bars] player 4: health 50/50
+2026-12-11 04:42:09.132 [34748] [lua] [bars] player 1: health 50/50 PAUSED (pause menu open on that PC)
+2026-12-11 04:42:29.131 [34748] [lua] [bars] player 1: health 50/50
+2026-12-11 04:53:53.795 [12492] [lua] [sync] local hero: HeroSnap dead=false (IsDead true, map RoomPreRun, CurrentDeathAreaRoom set)
+2026-12-11 04:53:53.821 [12492] [lua] [loopback] fake A: player 1 on map RoomPreRun is not down (HeroSnap dead, hp 100/100)
+
+# own fires announced (local hero, 3 presses of 300 ms, 2 zero-length clicks)
+2026-12-11 04:52:24.652 [11176] [lua] [fire] HeroFire #1 BowWeapon sent (true)
+2026-12-11 04:52:25.967 [11176] [lua] [fire] HeroFire #2 BowWeapon sent (true)
+2026-12-11 04:52:27.301 [11176] [lua] [fire] HeroFire #3 BowWeapon sent (true)

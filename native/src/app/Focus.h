@@ -50,7 +50,31 @@ struct FocusStats {
     uint64_t backgroundSpells = 0;  // how often the window went inactive during a session
     uint64_t pausedSpells = 0;      // ... without a session (the game paused as shipped)
     uint64_t neutralFrames = 0;     // input frames sent neutral because the window was inactive
+    // DESIGN.md 6.1 decision 19 (0.4.1): the pause menu during a session
+    bool paused = false;            // the pause menu is open while a session exists (world kept running)
+    uint64_t pauseSpells = 0;       // pause menus opened during a session
+    uint64_t pauseFrames = 0;       // engine frames run with the pause menu open during a session
+    uint64_t pauseResumes = 0;      // times the world was set running again under the pause menu
+    uint64_t pauseStopsBlocked = 0; // World::Stop calls skipped under the pause menu (dialogs over it)
+    uint64_t pauseShipped = 0;      // pause menus opened without a session (paused as shipped)
 };
+
+// Decision 19: what the engine hook must do with the world this frame.
+enum class PauseAction {
+    None,         // nothing (no pause menu, or the world already runs / is stopped as it should)
+    KeepRunning,  // a session exists and the pause menu stopped the world: set it running again
+    StopShipped,  // the session ended while the pause menu is open and we had kept the world running:
+                  // stop it again (the game pauses as shipped)
+};
+// Called by the engine hook once per ScreenManager::Update, before it runs.
+// pauseScreen: a PauseScreen is on the screen stack; worldRunning: World.mRunning;
+// worldLoaded: World.mFrame > 0 (a map is running).
+PauseAction NotePauseFrame(bool pauseScreen, bool worldRunning, bool worldLoaded, uint64_t nowMs);
+// The pause menu is open while a session exists: local input is neutral, the
+// world keeps running, a World::Stop is skipped.
+bool PausedInSession();
+// World::Stop detour: true = skip this stop (counted).
+bool ShouldBlockWorldStop();
 FocusStats GetStats();
 void SetHooked(bool hooked);
 void CountNeutralFrame();

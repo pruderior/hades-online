@@ -1,0 +1,106 @@
+# host with 3 fakes (bow, held 300 ms), pause menu opened with ESC during the session (W/D pressed in it, a click opened the Quit confirmation, ESC closed it), then ESC again
+2026-12-11 04:26:40.221 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:26:41.121 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:26:42.020 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:26:42.319 [14320] [lua] [sync] map RoomPreRun; 3 remote player(s), puppets 3; HeroSnap sent 3968; HeroFire sent 0; input sent 18735; RTT 32 ms; relayed input 155434 msgs 26905, spoofed dropped 0; frame time avg 11.17 ms p95 16.67 max 17.55
+2026-12-11 04:26:42.319 [14320] [lua] [sync]   player 2 Fake A: HeroFire received 279: paired 136 (avg 22 ms, max 34), forced 143, not forced 0, stale 0, duplicates 0; puppet fires 136, extra 0; waiting 0/0
+2026-12-11 04:26:42.319 [14320] [lua] [sync]   player 3 Fake B: HeroFire received 282: paired 95 (avg 11 ms, max 26), forced 186, not forced 0, stale 0, duplicates 0; puppet fires 95, extra 0; waiting 1/0
+2026-12-11 04:26:42.319 [14320] [lua] [sync]   player 4 Fake C: HeroFire received 283: paired 105 (avg 14 ms, max 23), forced 178, not forced 0, stale 0, duplicates 0; puppet fires 105, extra 0; waiting 0/0
+2026-12-11 04:26:42.921 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:26:43.820 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:26:44.722 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:26:45.621 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:26:46.521 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:26:46.704 [14320] [focus] pause menu opened during an online session: the world keeps running and the session keeps sending; local input is neutral while it is open (decision 19)
+2026-12-11 04:26:46.718 [14320] [input] pause menu open (session active): neutral input frames sent to the peers (the local hero gets no input under the menu)
+2026-12-11 04:26:47.319 [14320] [lua] [sync] map RoomPreRun; 3 remote player(s), puppets 3; HeroSnap sent 4048; HeroFire sent 0; input sent 19185; RTT 32 ms; relayed input 158372 msgs 27419, spoofed dropped 0; frame time avg 11.11 ms p95 16.67 max 16.68
+2026-12-11 04:26:47.319 [14320] [lua] [sync]   player 2 Fake A: HeroFire received 285: paired 141 (avg 21 ms, max 34), forced 143, not forced 0, stale 0, duplicates 0; puppet fires 141, extra 0; waiting 1/0
+2026-12-11 04:26:47.319 [14320] [lua] [sync]   player 3 Fake B: HeroFire received 287: paired 101 (avg 11 ms, max 26), forced 186, not forced 0, stale 0, duplicates 0; puppet fires 101, extra 0; waiting 0/0
+2026-12-11 04:26:47.319 [14320] [lua] [sync]   player 4 Fake C: HeroFire received 289: paired 111 (avg 14 ms, max 23), forced 178, not forced 0, stale 0, duplicates 0; puppet fires 111, extra 0; waiting 0/0
+2026-12-11 04:26:47.420 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:26:48.324 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:26:49.222 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:26:50.122 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:26:51.022 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:26:51.921 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:26:52.320 [14320] [lua] [sync] map RoomPreRun; 3 remote player(s), puppets 3; HeroSnap sent 4128; HeroFire sent 0; input sent 19635; RTT 32 ms; relayed input 161314 msgs 27933, spoofed dropped 0; frame time avg 11.11 ms p95 16.67 max 16.69
+2026-12-11 04:26:52.320 [14320] [lua] [sync]   player 2 Fake A: HeroFire received 290: paired 147 (avg 20 ms, max 34), forced 143, not forced 0, stale 0, duplicates 0; puppet fires 147, extra 0; waiting 0/0
+2026-12-11 04:26:52.320 [14320] [lua] [sync]   player 3 Fake B: HeroFire received 293: paired 106 (avg 11 ms, max 26), forced 186, not forced 0, stale 0, duplicates 0; puppet fires 106, extra 0; waiting 1/0
+2026-12-11 04:26:52.320 [14320] [lua] [sync]   player 4 Fake C: HeroFire received 295: paired 116 (avg 14 ms, max 23), forced 178, not forced 0, stale 0, duplicates 0; puppet fires 116, extra 0; waiting 1/0
+2026-12-11 04:26:52.822 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:26:53.721 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:26:54.621 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:26:55.521 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:26:56.421 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:26:57.319 [14320] [lua] [sync] map RoomPreRun; 3 remote player(s), puppets 3; HeroSnap sent 4208; HeroFire sent 0; input sent 20085; RTT 32 ms; relayed input 164252 msgs 28445, spoofed dropped 0; frame time avg 11.11 ms p95 16.67 max 16.68
+2026-12-11 04:26:57.319 [14320] [lua] [sync]   player 2 Fake A: HeroFire received 296: paired 152 (avg 20 ms, max 34), forced 143, not forced 0, stale 0, duplicates 0; puppet fires 152, extra 0; waiting 1/0
+2026-12-11 04:26:57.319 [14320] [lua] [sync]   player 3 Fake B: HeroFire received 298: paired 112 (avg 10 ms, max 26), forced 186, not forced 0, stale 0, duplicates 0; puppet fires 112, extra 0; waiting 0/0
+2026-12-11 04:26:57.319 [14320] [lua] [sync]   player 4 Fake C: HeroFire received 300: paired 122 (avg 14 ms, max 23), forced 178, not forced 0, stale 0, duplicates 0; puppet fires 122, extra 0; waiting 0/0
+2026-12-11 04:26:57.321 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:26:58.221 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:26:59.121 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:27:00.021 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:27:00.921 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:27:01.821 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:27:02.320 [14320] [lua] [sync] map RoomPreRun; 3 remote player(s), puppets 3; HeroSnap sent 4288; HeroFire sent 0; input sent 20535; RTT 32 ms; relayed input 167192 msgs 28959, spoofed dropped 0; frame time avg 11.11 ms p95 16.67 max 16.68
+2026-12-11 04:27:02.320 [14320] [lua] [sync]   player 2 Fake A: HeroFire received 301: paired 158 (avg 19 ms, max 34), forced 143, not forced 0, stale 0, duplicates 0; puppet fires 158, extra 0; waiting 0/0
+2026-12-11 04:27:02.320 [14320] [lua] [sync]   player 3 Fake B: HeroFire received 304: paired 117 (avg 10 ms, max 26), forced 186, not forced 0, stale 0, duplicates 0; puppet fires 117, extra 0; waiting 1/0
+2026-12-11 04:27:02.320 [14320] [lua] [sync]   player 4 Fake C: HeroFire received 306: paired 127 (avg 14 ms, max 23), forced 178, not forced 0, stale 0, duplicates 0; puppet fires 127, extra 0; waiting 1/0
+2026-12-11 04:27:02.722 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:27:03.621 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:27:04.521 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:27:05.421 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:27:06.322 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:27:07.221 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:27:07.320 [14320] [lua] [sync] map RoomPreRun; 3 remote player(s), puppets 3; HeroSnap sent 4368; HeroFire sent 0; input sent 20985; RTT 32 ms; relayed input 170132 msgs 29471, spoofed dropped 0; frame time avg 11.11 ms p95 16.67 max 16.68
+2026-12-11 04:27:07.320 [14320] [lua] [sync]   player 2 Fake A: HeroFire received 307: paired 164 (avg 18 ms, max 34), forced 143, not forced 0, stale 0, duplicates 0; puppet fires 164, extra 0; waiting 0/0
+2026-12-11 04:27:07.320 [14320] [lua] [sync]   player 3 Fake B: HeroFire received 309: paired 123 (avg 10 ms, max 26), forced 186, not forced 0, stale 0, duplicates 0; puppet fires 123, extra 0; waiting 0/0
+2026-12-11 04:27:07.320 [14320] [lua] [sync]   player 4 Fake C: HeroFire received 311: paired 133 (avg 14 ms, max 23), forced 178, not forced 0, stale 0, duplicates 0; puppet fires 133, extra 0; waiting 0/0
+2026-12-11 04:27:08.121 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:27:09.022 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:27:09.922 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:27:10.821 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:27:11.722 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:27:12.320 [14320] [lua] [sync] map RoomPreRun; 3 remote player(s), puppets 3; HeroSnap sent 4448; HeroFire sent 0; input sent 21435; RTT 32 ms; relayed input 173074 msgs 29987, spoofed dropped 0; frame time avg 11.11 ms p95 16.67 max 16.69
+2026-12-11 04:27:12.320 [14320] [lua] [sync]   player 2 Fake A: HeroFire received 313: paired 169 (avg 18 ms, max 34), forced 143, not forced 0, stale 0, duplicates 0; puppet fires 169, extra 0; waiting 1/0
+2026-12-11 04:27:12.320 [14320] [lua] [sync]   player 3 Fake B: HeroFire received 315: paired 129 (avg 10 ms, max 26), forced 186, not forced 0, stale 0, duplicates 0; puppet fires 129, extra 0; waiting 0/0
+2026-12-11 04:27:12.320 [14320] [lua] [sync]   player 4 Fake C: HeroFire received 317: paired 138 (avg 14 ms, max 23), forced 178, not forced 0, stale 0, duplicates 0; puppet fires 138, extra 0; waiting 1/0
+2026-12-11 04:27:12.622 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:27:13.522 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:27:14.155 [14320] [focus] pause menu closed after 27453 ms: the world ran 2471 frames under it (decision 19)
+2026-12-11 04:27:14.171 [14320] [input] window active, no pause menu: local input as usual (buttons still held from then are sent after their release)
+2026-12-11 04:27:14.421 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+2026-12-11 04:27:15.321 [14320] [lua] [fire] puppet p2 BowWeapon: paired
+
+# guest (fake host A, fakes B, C): fake A pauses (event), then this game pauses 10 s
+2026-12-11 04:42:09.065 [34748] [lua] [loopback] event: fake A (player 1) opens its pause menu (HeroSnap pz, input neutral)
+2026-12-11 04:42:09.131 [34748] [lua] [loopback] fake B: player 1 has the pause menu open (HeroSnap pz)
+2026-12-11 04:42:09.131 [34748] [lua] [loopback] fake C: player 1 has the pause menu open (HeroSnap pz)
+2026-12-11 04:42:09.132 [34748] [lua] [bars] player 1: health 50/50 PAUSED (pause menu open on that PC)
+2026-12-11 04:42:29.065 [34748] [lua] [loopback] event: fake A (player 1) closes its pause menu
+2026-12-11 04:42:29.131 [34748] [lua] [loopback] fake B: player 1 plays again (HeroSnap pz)
+2026-12-11 04:42:29.131 [34748] [lua] [loopback] fake C: player 1 plays again (HeroSnap pz)
+2026-12-11 04:42:29.131 [34748] [lua] [bars] player 1: health 50/50
+2026-12-11 04:42:37.416 [34748] [focus] pause menu opened during an online session: the world keeps running and the session keeps sending; local input is neutral while it is open (decision 19)
+2026-12-11 04:42:37.431 [34748] [input] pause menu open (session active): neutral input frames sent to the peers (the local hero gets no input under the menu)
+2026-12-11 04:42:37.450 [34748] [lua] [loopback] fake A: player 2 has the pause menu open (HeroSnap pz)
+2026-12-11 04:42:37.450 [34748] [lua] [loopback] fake B: player 2 has the pause menu open (HeroSnap pz)
+2026-12-11 04:42:37.450 [34748] [lua] [loopback] fake C: player 2 has the pause menu open (HeroSnap pz)
+2026-12-11 04:42:47.633 [34748] [focus] pause menu closed after 10219 ms: the world ran 920 frames under it (decision 19)
+2026-12-11 04:42:47.650 [34748] [input] window active, no pause menu: local input as usual (buttons still held from then are sent after their release)
+2026-12-11 04:42:47.698 [34748] [lua] [loopback] fake A: player 2 plays again (HeroSnap pz)
+2026-12-11 04:42:47.717 [34748] [lua] [loopback] fake B: player 2 plays again (HeroSnap pz)
+2026-12-11 04:42:47.717 [34748] [lua] [loopback] fake C: player 2 plays again (HeroSnap pz)
+
+# host, session over (fake A left), pause menu 8 s: shipped behaviour
+2026-12-11 04:52:43.378 [11176] [lua] [session] player 2 'Fake A' left (loopback test leave); 1 player(s) in the session
+2026-12-11 04:52:43.378 [11176] [lua] [session] Connected -> Lost (peer left: loopback test leave)
+2026-12-11 04:52:43.378 [11176] [focus] online session over (session Connected -> Lost): the game pauses as shipped while its window is in the background
+2026-12-11 04:52:43.378 [11176] [lua] [online] remote loadouts cleared (session Connected -> Lost)
+2026-12-11 04:52:43.378 [11176] [lua] [sync] roster: player 2 left (left (loopback test leave))
+2026-12-11 04:52:43.378 [11176] [lua] [bars] player 2: health bar removed (player left)
+2026-12-11 04:52:43.378 [11176] [lua] [sync] player 2 left: its puppet (coop player 2, unit 39999) removed; 0 puppet(s) remain
+2026-12-11 04:52:46.769 [11176] [focus] pause menu opened without an online session: the game pauses as shipped
+2026-12-11 04:52:55.002 [11176] [focus] pause menu closed (no session: the game was paused as shipped)
+2026-12-11 04:52:55.002 [11176] [lua] [session] own main loop paused for 8250 ms (state Lost): not counted as the peers' silence
+2026-12-11 04:52:55.002 [11176] [lua] [session fake A] own main loop paused for 8250 ms (state Idle): not counted as the peers' silence

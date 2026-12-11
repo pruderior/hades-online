@@ -55,9 +55,12 @@ Session.__index = Session
 -- 3: the host's save is the only save (decision 9).
 -- 4: up to 4 players (decision 12: Welcome assigns 2..4, Roster, relay), input
 --    frames carry the sender's time (decision 16, native wire version 3), HeroSnap
---    carries maxHealth and dead (decision 14). Older peers are rejected at the
---    handshake with the version-mismatch text.
-Session.PROTOCOL_VERSION = 4
+--    carries maxHealth and dead (decision 14).
+-- 5: HeroFire {p, n, w, a, t} (decision 18: every weapon fire of the owner, reliable,
+--    relayed like the other Hero* messages); HeroSnap carries pz (pause menu open,
+--    decision 19). Older peers are rejected at the handshake with the
+--    version-mismatch text.
+Session.PROTOCOL_VERSION = 5
 Session.MAX_PLAYERS = 4
 Session.HOST_ID = 1
 Session.DEFAULT_NAME = "Player"
@@ -881,9 +884,13 @@ function Session:PlayersText()
 			local tags = {}
 			if p.host then tags[#tags + 1] = "host" end
 			if id == self.localPlayerId then tags[#tags + 1] = "you" end
-			local st = p.state == "stalled" and "not responding" or (p.state or "connected")
-			lines[#lines + 1] = string.format("%d  %s%s - %s", id, Session.DisplayName(p),
-				#tags > 0 and (" (" .. table.concat(tags, ", ") .. ")") or "", st)
+			-- 0.4.1: short lines, the state only when it is not "connected" (the
+			-- page's text box broke "1  Anna (host) - connected" into two lines
+			-- drawn over the others)
+			local st = p.state == "stalled" and "not responding" or p.state
+			lines[#lines + 1] = string.format("%d %s%s%s", id, Session.DisplayName(p),
+				#tags > 0 and (" (" .. table.concat(tags, ", ") .. ")") or "",
+				(st and st ~= "connected") and (": " .. st) or "")
 		end
 	end
 	return table.concat(lines, "\n")
@@ -895,7 +902,8 @@ function Session:StatusText()
 	local st = self.state
 	if st == S.Idle then return "Not connected." end
 	if st == S.Hosting then
-		local text = string.format("Hosting on UDP port %s: waiting for peer... (up to %d players)", tostring(self.port),
+		-- two short lines: a line that wraps is drawn over the first one in this text box
+		local text = string.format("Hosting on UDP port %s (up to %d players).\nWaiting for players...", tostring(self.port),
 			Session.MAX_PLAYERS)
 		if self.lastRefusal then
 			text = text .. " A player was refused: " .. Session.RefusalText(self.lastRefusal, self.info)

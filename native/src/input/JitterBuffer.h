@@ -75,6 +75,14 @@ class JitterBuffer {
     bool Started() const { return m_started; }
     void SetDelayMs(double ms) { m_delay = ms < 0 ? 0 : ms; m_stats.delayMs = m_delay; }
     double DelayMs() const { return m_delay; }
+    // 0.4.1 (HeroFire pairing): when a frame with sender time timeMs is (or was)
+    // due on this clock; false before the first frame arrived.
+    bool LocalTimeOf(uint32_t timeMs, double &local) const {
+        if (!m_haveOffset)
+            return false;
+        local = SenderTime(timeMs) + m_offset + m_delay;
+        return true;
+    }
 
   private:
     double SenderTime(uint32_t timeMs) const; // unwrapped to the newest seen time

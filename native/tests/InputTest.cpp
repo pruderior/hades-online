@@ -17,6 +17,7 @@
 
 #include "Log.h"
 #include "TestUtil.h"
+#include "app/Focus.h"
 #include "input/Clock.h"
 #include "input/DemoDriver.h"
 #include "input/InputModule.h"
@@ -1151,8 +1152,113 @@ void TestKeyboardAndAim() {
 
 namespace ho::test {
 
+// 0.4.1: decision 19 (pause rule, app/Focus), the neutral frames under the pause
+// menu with the release guard, Start never forwarded, a restarted sender whose
+// seq is still small, and the HeroFire time mapping of the jitter buffer.
+void Test041() {
+    ho::Log::Write("  [4n] 0.4.1: pause rule (decision 19), release guard, Start dropped, sender restart, expected time");
+    // --- pause rule
+    ho::app::ResetForTest();
+    using ho::app::PauseAction;
+    // without a session: as shipped (never resumed, never blocked)
+    Check(ho::app::NotePauseFrame(true, false, true, 1000) == PauseAction::None && !ho::app::PausedInSession() &&
+              !ho::app::ShouldBlockWorldStop(),
+          "pause menu without a session: the world stays stopped, World::Stop not blocked");
+    Check(ho::app::NotePauseFrame(false, true, true, 1100) == PauseAction::None, "menu closed: nothing to do");
+    Check(ho::app::GetStats().pauseShipped == 1, "counted as a shipped pause");
+    // with a session: kept running, stops blocked, local input neutral flag
+    ho::app::SetSessionActive(true, "test");
+    Check(ho::app::NotePauseFrame(true, false, true, 2000) == PauseAction::KeepRunning && ho::app::PausedInSession(),
+          "session + pause menu + stopped world -> set it running");
+    Check(ho::app::NotePauseFrame(true, true, true, 2016) == PauseAction::None, "already running: nothing");
+    Check(ho::app::ShouldBlockWorldStop(), "World::Stop under the pause menu in a session is skipped");
+    Check(ho::app::NotePauseFrame(true, false, false, 2032) == PauseAction::None,
+          "no map running (mFrame 0): the world is not started by us");
+    // the session ends while the menu is open: stop as shipped
+    ho::app::SetSessionActive(false, "test");
+    Check(ho::app::NotePauseFrame(true, true, true, 2048) == PauseAction::StopShipped && !ho::app::PausedInSession(),
+          "session over under the menu -> the world is stopped again (shipped behaviour)");
+    Check(!ho::app::ShouldBlockWorldStop(), "no session: World::Stop runs");
+    Check(ho::app::NotePauseFrame(false, false, true, 2100) == PauseAction::None, "menu closed");
+    // menu closed in a session: no longer paused
+    ho::app::SetSessionActive(true, "test");
+    ho::app::NotePauseFrame(true, false, true, 3000);
+    ho::app::NotePauseFrame(false, true, true, 3016);
+    Check(!ho::app::PausedInSession() && !ho::app::ShouldBlockWorldStop(), "menu closed in a session: not paused");
+    const auto fs = ho::app::GetStats();
+    Check(fs.pauseSpells == 2 && fs.pauseResumes == 2 && fs.pauseStopsBlocked == 1,
+          "pause statistics (spells 2, resumes 2, stops blocked 1)");
+    ho::app::ResetForTest();
+    ho::Log::Write("  ok: pause rule: kept running only with a session; stopped again when the session ends");
+
+    // --- neutral frames + release guard + Start
+    auto &m = InputModule::Instance();
+    m.ResetForTest();
+    auto st = std::make_unique<GamePadStateLayout>();
+    std::memset(st.get(), 0, sizeof(GamePadStateLayout));
+    LocalInput kb;
+    kb.padSlot = -1;
+    kb.kbValid = true;
+    kb.kbButtons = ButtonBit(PadX) | ButtonBit(PadStart);
+    Frame f = m.BuildLocalFrame(*st, kb);
+    Check(f.buttons == ButtonBit(PadX), "Start is never sent");
+    m.SetLocalNeutral(true); // pause menu open
+    kb.kbMoveX = 1.0f;
+    f = m.BuildLocalFrame(*st, kb);
+    Check(f.buttons == 0 && f.moveX == 0, "pause menu open: neutral frame");
+    m.SetLocalNeutral(false); // menu closed while X (the click on Resume) is still held
+    kb.kbButtons = ButtonBit(PadX) | ButtonBit(PadA);
+    f = m.BuildLocalFrame(*st, kb);
+    Check(f.buttons == 0 && f.moveX == 1.0f, "buttons held from the menu are not sent after it closes");
+    kb.kbButtons = ButtonBit(PadA);
+    f = m.BuildLocalFrame(*st, kb);
+    Check(f.buttons == 0, "A still held from the menu: still not sent");
+    kb.kbButtons = 0;
+    f = m.BuildLocalFrame(*st, kb);
+    kb.kbButtons = ButtonBit(PadX);
+    f = m.BuildLocalFrame(*st, kb);
+    Check(f.buttons == ButtonBit(PadX), "after the release a new press is sent");
+    m.ResetForTest();
+    ho::Log::Write("  ok: neutral under the menu, release guard, Start dropped");
+
+    // --- sender restart with a small seq (0.4.1 loopback finding)
+    JitterBuffer jb(34.0);
+    double now = 0;
+    uint32_t seq = 0;
+    Frame out;
+    for (int i = 0; i < 2334; ++i, now += 16.7) {
+        Frame x;
+        x.seq = ++seq;
+        x.timeMs = static_cast<uint32_t>(now);
+        jb.Push(x, now + 5);
+        jb.Pop(now + 50, out);
+    }
+    const uint64_t playedBefore = jb.Stats().played;
+    seq = 0; // the sender restarts its stream; its clock goes on
+    int taps = 0;
+    for (int i = 0; i < 120; ++i, now += 16.7) {
+        Frame x;
+        x.seq = ++seq;
+        x.timeMs = static_cast<uint32_t>(now);
+        x.buttons = (i % 30 == 0) ? ButtonBit(PadX) : 0;
+        jb.Push(x, now + 5);
+        if (jb.Pop(now + 50, out) && (out.buttons & ButtonBit(PadX)))
+            ++taps;
+    }
+    Check(jb.Stats().resets >= 1 && jb.Stats().played - playedBefore >= 110 && taps == 4,
+          "a restarted sender (seq from 1 after 2334 frames, clock running on) is played, its 4 taps injected");
+    // HeroFire mapping: sender time -> local play time = t + offset + delay
+    double local = 0;
+    Check(jb.LocalTimeOf(static_cast<uint32_t>(now - 100), local) && std::fabs(local - (now - 100 + 5 + 34)) < 2.0,
+          "LocalTimeOf(t) = t + measured offset (5 ms) + delay (34 ms)");
+    JitterBuffer empty;
+    Check(!empty.LocalTimeOf(1000, local), "LocalTimeOf unknown before the first frame");
+    ho::Log::Write("  ok: sender restart by time, HeroFire expected play time");
+}
+
 void TestInput() {
     ho::Log::Write("[4] input frames (no game)");
+    Test041();
     TestKeyboardAndAim();
     TestWire();
     TestFacingWire();

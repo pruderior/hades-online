@@ -6,8 +6,9 @@
 -- restart the game. Keep the quotes around the address.
 --
 -- HOST (the player who waits): nothing to change. Main menu -> Select gamemode
---   -> Online -> Host. The page shows "Hosting on UDP port 27016: waiting for
---   peer...". When Windows asks, allow Hades on PRIVATE networks (UDP 27016).
+--   -> Online -> Host. The page shows "Hosting on UDP port 27016 (up to 4
+--   players)." and "Waiting for players..." (0.4.1: two lines). When Windows
+--   asks, allow Hades on PRIVATE networks (UDP 27016).
 -- GUEST (the player who joins): set Join.Address below to the host PC's IP
 --   address, e.g. "192.168.1.23" (on the host PC: run "ipconfig" and use the
 --   IPv4 address of the network adapter both PCs share; over the internet use
@@ -36,8 +37,9 @@
 -- （<Hades>\Content\Mods\HadesOnline\config.lua），保存后重启游戏。地址两边的引号要保留。
 --
 -- 主机（等待的一方）：无需修改。主菜单 -> Select gamemode -> Online -> Host。
---   页面显示 "Hosting on UDP port 27016: waiting for peer..."。Windows 防火墙
---   询问时，允许 Hades 访问“专用网络”（UDP 27016）。
+--   页面显示 "Hosting on UDP port 27016 (up to 4 players)." 和
+--   "Waiting for players..."（0.4.1 起分两行）。Windows 防火墙询问时，允许 Hades
+--   访问“专用网络”（UDP 27016）。
 -- 客机（加入的一方）：把下面的 Join.Address 改成主机电脑的 IP 地址，例如
 --   "192.168.1.23"（在主机电脑上运行 ipconfig，取两台电脑所在网络的 IPv4 地址；
 --   通过互联网连接时用主机的公网 IP，并把 UDP 27016 端口转发到主机电脑）。然后启动

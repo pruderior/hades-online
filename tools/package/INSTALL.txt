@@ -45,7 +45,8 @@ Play
     "Player 1", "Player 2", ...
   * HOST (waits for the other players): start Hades, main menu -> "Select
     gamemode" -> "Online" -> "Host (UDP port 27016)". The page shows
-    "Hosting on UDP port 27016: waiting for peer...". If Windows Firewall asks,
+    "Hosting on UDP port 27016 (up to 4 players)." and, on the next line,
+    "Waiting for players...". If Windows Firewall asks,
     allow Hades on PRIVATE networks (UDP 27016); otherwise the guest gets "no
     answer". Tell the guest your IP address (run "ipconfig", IPv4 address of
     the network both PCs share; over the internet: your public IP, with UDP 27016
@@ -79,6 +80,15 @@ Play
     If a game does stop (crash, PC asleep), the other player sees it as "not
     responding"; the session only ends when the connection breaks or a player
     leaves (config.lua Session.PeerTimeoutMs can set a time limit).
+  * PAUSE MENU (0.4.1): while you are connected, ESC (or Start) opens the pause
+    menu but the game does NOT stop: the other players play on, and your hero
+    stands still and can still be hit. The others see "(paused)" next to your
+    name. Without a connection the pause menu pauses the game as before.
+  * Attacks are shown as YOUR PC fired them (0.4.1): every shot of your hero is
+    also sent as a message, and the other PCs fire any shot their copy of your
+    hero missed. Note: the bow only shoots when the attack is held about 0.12 s
+    or longer (the shield's Bull Rush: 0.16 s); a shorter tap does not shoot in
+    the unmodded game either.
   * The other player's hero on your screen never opens doors, uses weapon
     racks, talks to characters or picks anything up on your PC.
   * GUEST: if you go back to the main menu and choose "Play" and one of your
@@ -155,8 +165,9 @@ Logs (please send these back after a test)
     里设置 Player.Name，例如  Name = "Anna",（最多 20 个字符）。其他人会在你的
     英雄头顶和玩家列表里看到它。不设置时显示为 "Player 1"、"Player 2" 等。
   * 主机（等待的一方）：启动游戏，主菜单 ->「Select gamemode」->「Online」->
-   「Host (UDP port 27016)」。页面显示 "Hosting on UDP port 27016: waiting for
-    peer..."。如果 Windows 防火墙询问，请允许 Hades 访问「专用网络」（UDP 27016），
+   「Host (UDP port 27016)」。页面显示 "Hosting on UDP port 27016 (up to 4
+    players)."，下一行是 "Waiting for players..."。如果 Windows 防火墙询问，
+    请允许 Hades 访问「专用网络」（UDP 27016），
     否则客机会显示 "no answer"。把你的 IP 地址告诉客机（运行 ipconfig，取两台电脑
     所在网络的 IPv4 地址；通过互联网连接时用公网 IP，并把 UDP 27016 转发到本机）。
   * 每个客机（最多 3 个）：启动游戏之前，用记事本打开
@@ -182,6 +193,12 @@ Logs (please send these back after a test)
     如果游戏真的停了（崩溃、电脑休眠），对方会看到 "not responding"（没有响应）；
     只有连接断开或有人退出时会话才结束（可在 config.lua 的 Session.PeerTimeoutMs
     设置时间上限）。
+  * 暂停菜单（0.4.1）：联机时按 ESC（或手柄 Start）打开暂停菜单，游戏不会停：
+    其他玩家继续游戏，你的角色原地站着，仍然可能被打。其他人会在你的名字后看到
+    "(paused)"。没有联机时，暂停菜单照旧暂停游戏。
+  * 攻击以本人电脑为准（0.4.1）：你的英雄每次开火都会另外发一条消息，其他电脑上
+    你的角色如果漏了这一发，会补上。注意：弓要按住约 0.12 秒以上才会射出（盾的
+    冲锋特技约 0.16 秒），原版游戏里更短的点按也不会射出。
   * 对方的角色在你的电脑上不会开门、不会使用武器架、不会和角色对话、不会拾取东西。
   * 客机：如果在仍然连接时回到主菜单，按「Play」选了自己的存档，游戏会先退出联机
    （主机会看到你离开），然后照常玩你自己的存档。

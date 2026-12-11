@@ -57,14 +57,14 @@
     MessageText =
 	{
       X = 560
-      Y = 500
+      Y = 450
       Justification = "Left"
       VerticalJustification = "Center"
       Font = "AlegreyaSansRegular"
-      FontSize = 26
+      FontSize = 24
       TextSymbolScale = 0.8
-      Height = 200
-      Width = 800
+      Height = 70
+      Width = 820
       LineSpacingBottom = 3
       VariableAutoFormat = "NameFormat"
       HighlightFormat = "NameHighlightFormat"
@@ -90,9 +90,145 @@
       NonEnglishScaleModifier = 0.7
     }
 
+    Player1Text =
+	{
+      X = 560
+      Y = 497
+      Justification = "Left"
+      VerticalJustification = "Center"
+      Font = "AlegreyaSansRegular"
+      FontSize = 24
+      TextSymbolScale = 0.8
+      Height = 30
+      Width = 820
+      LineSpacingBottom = 3
+      TextRed = 0.812
+      TextGreen = 0.884
+      TextBlue = 0.849
+      FlashMin = 0.0
+      FlashMax = 0.8
+      FlashSpeed = 3.0
+      FlashRed = 1.0
+      FlashGreen = 0.4
+      FlashBlue = 0.1
+      TextOutlineRed = 0.204
+      TextOutlineGreen = 0.2
+      TextOutlineBlue = 0.192
+      ShadowRed = 0.204
+      ShadowGreen = 0.2
+      ShadowBlue = 0.192
+      ShadowAlpha = 1
+      ShadowBlur = 0
+      ShadowOffsetY = 4
+      OutlineThickness = 4
+      NonEnglishScaleModifier = 0.7
+    }
+
+    Player2Text =
+	{
+      X = 560
+      Y = 524
+      Justification = "Left"
+      VerticalJustification = "Center"
+      Font = "AlegreyaSansRegular"
+      FontSize = 24
+      TextSymbolScale = 0.8
+      Height = 30
+      Width = 820
+      LineSpacingBottom = 3
+      TextRed = 0.812
+      TextGreen = 0.884
+      TextBlue = 0.849
+      FlashMin = 0.0
+      FlashMax = 0.8
+      FlashSpeed = 3.0
+      FlashRed = 1.0
+      FlashGreen = 0.4
+      FlashBlue = 0.1
+      TextOutlineRed = 0.204
+      TextOutlineGreen = 0.2
+      TextOutlineBlue = 0.192
+      ShadowRed = 0.204
+      ShadowGreen = 0.2
+      ShadowBlue = 0.192
+      ShadowAlpha = 1
+      ShadowBlur = 0
+      ShadowOffsetY = 4
+      OutlineThickness = 4
+      NonEnglishScaleModifier = 0.7
+    }
+
+    Player3Text =
+	{
+      X = 560
+      Y = 551
+      Justification = "Left"
+      VerticalJustification = "Center"
+      Font = "AlegreyaSansRegular"
+      FontSize = 24
+      TextSymbolScale = 0.8
+      Height = 30
+      Width = 820
+      LineSpacingBottom = 3
+      TextRed = 0.812
+      TextGreen = 0.884
+      TextBlue = 0.849
+      FlashMin = 0.0
+      FlashMax = 0.8
+      FlashSpeed = 3.0
+      FlashRed = 1.0
+      FlashGreen = 0.4
+      FlashBlue = 0.1
+      TextOutlineRed = 0.204
+      TextOutlineGreen = 0.2
+      TextOutlineBlue = 0.192
+      ShadowRed = 0.204
+      ShadowGreen = 0.2
+      ShadowBlue = 0.192
+      ShadowAlpha = 1
+      ShadowBlur = 0
+      ShadowOffsetY = 4
+      OutlineThickness = 4
+      NonEnglishScaleModifier = 0.7
+    }
+
+    Player4Text =
+	{
+      X = 560
+      Y = 578
+      Justification = "Left"
+      VerticalJustification = "Center"
+      Font = "AlegreyaSansRegular"
+      FontSize = 24
+      TextSymbolScale = 0.8
+      Height = 30
+      Width = 820
+      LineSpacingBottom = 3
+      TextRed = 0.812
+      TextGreen = 0.884
+      TextBlue = 0.849
+      FlashMin = 0.0
+      FlashMax = 0.8
+      FlashSpeed = 3.0
+      FlashRed = 1.0
+      FlashGreen = 0.4
+      FlashBlue = 0.1
+      TextOutlineRed = 0.204
+      TextOutlineGreen = 0.2
+      TextOutlineBlue = 0.192
+      ShadowRed = 0.204
+      ShadowGreen = 0.2
+      ShadowBlue = 0.192
+      ShadowAlpha = 1
+      ShadowBlur = 0
+      ShadowOffsetY = 4
+      OutlineThickness = 4
+      NonEnglishScaleModifier = 0.7
+    }
+
     HostButton = {
       X = 960
-      Y = 595
+      Y = 615
       Justification = "Center"
       VerticalJustification = "Center"
       TextOffsetX = 0
@@ -132,7 +268,7 @@
 
     JoinButton = {
       X = 960
-      Y = 645
+      Y = 660
       Justification = "Center"
       VerticalJustification = "Center"
       TextOffsetX = 0
@@ -172,7 +308,7 @@
 
     TestButton = {
       X = 960
-      Y = 695
+      Y = 705
       Justification = "Center"
       VerticalJustification = "Center"
       TextOffsetX = 0

@@ -61,7 +61,149 @@ void CallOriginal(void *self, float dt, bool lowered) {
     }
 }
 
+// ---- pause menu during a session (DESIGN.md 6.1 decision 19, 0.4.1) -----------
+// Engine facts (EngineWin64s.dll, disassembly by symbol; same in EngineWin64sv.dll):
+//   * Player::HandleInput opens the pause menu (ShouldOpenPauseScreen) with
+//     new PauseScreen + ScreenManager::AddScreen; the PauseScreen constructor
+//     stops the world inline (World::Stop: World.mRunning (+0x00) = 0).
+//   * World::Update returns at once while mRunning == 0, and World::Update is
+//     what calls ScriptManager::Update (Lua update()): no simulation, no Lua,
+//     no session messages ("own main loop paused" in 0.4.0).
+//   * PauseScreen::OnExit sets World.mRequestResume (+0x0A); the next
+//     Player::HandleInput without a menu on top sets mRunning = 1 again.
+//   * Player::HandleInput skips ALL unit input of a player while the top menu
+//     screen (ScreenManager::GetTopMenuScreen) has its data byte +0x413 == 0:
+//     the local hero gets no input under the pause menu (neutral) - nor would
+//     the puppets.
+//   * MessageDialog::Update (e.g. a confirmation over the pause menu) calls
+//     World::Stop every frame while it is active.
+// While a session exists and a PauseScreen (type 0x100003) is on the stack:
+// mRunning is set to 1 before every ScreenManager::Update, World::Stop is
+// skipped, and Player::HandleInput of a puppet (not engine player 0) runs with
+// the top menu's +0x413 = 1 for that call. Without a session nothing changes.
+using WorldInstanceFn = void *(__fastcall *)();
+using WorldStopFn = void(__fastcall *)(void *world);
+using PlayerHandleInputFn = void(__fastcall *)(void *player, float dt, void *handler);
+using PmInstanceFn = void *(__fastcall *)();
+using GetTypeFn = int(__fastcall *)(void *screen);
+WorldInstanceFn gWorldInstance = nullptr;
+WorldStopFn gOrigWorldStop = nullptr;
+PlayerHandleInputFn gOrigPlayerHandleInput = nullptr;
+PmInstanceFn gPmInstance = nullptr;
+void *gScreenManager = nullptr; // `this` of ScreenManager::Update
+volatile bool gPauseFaulted = false;
+bool gPauseFaultLogged = false;
+bool gPauseReady = false;
+constexpr size_t kWorldRunning = 0x00, kWorldFrame = 0x0C;
+constexpr size_t kSmScreensBegin = 0x48, kSmScreensEnd = 0x50;
+constexpr size_t kVtGetType = 0x68;
+constexpr int kPauseScreenType = 0x100003;
+constexpr size_t kMenuAllowsGameplayInput = 0x413;
+constexpr size_t kPmPlayers = 0x18;
+uint64_t gPuppetInputCalls = 0;
+
+int ScreenType(void *screen) {
+    void **vt = *static_cast<void ***>(screen);
+    return reinterpret_cast<GetTypeFn>(vt[kVtGetType / sizeof(void *)])(screen);
+}
+
+// No C++ objects in here (SEH).
+bool PauseScreenPresentUnsafe(void *sm) {
+    void **b = *reinterpret_cast<void ***>(static_cast<uint8_t *>(sm) + kSmScreensBegin);
+    void **e = *reinterpret_cast<void ***>(static_cast<uint8_t *>(sm) + kSmScreensEnd);
+    if (!b || e < b || e - b > 64)
+        return false;
+    for (void **p = b; p < e; ++p)
+        if (*p && ScreenType(*p) == kPauseScreenType)
+            return true;
+    return false;
+}
+
+// The top menu screen as ScreenManager::GetTopMenuScreen(false) finds it.
+uint8_t *TopMenuScreenUnsafe(void *sm) {
+    void **b = *reinterpret_cast<void ***>(static_cast<uint8_t *>(sm) + kSmScreensBegin);
+    void **e = *reinterpret_cast<void ***>(static_cast<uint8_t *>(sm) + kSmScreensEnd);
+    if (!b || e < b || e - b > 64)
+        return nullptr;
+    for (void **p = e; p > b;) {
+        --p;
+        if (*p && (ScreenType(*p) & 3) == 3)
+            return static_cast<uint8_t *>(*p);
+    }
+    return nullptr;
+}
+
+void PausePreUpdate(void *sm) {
+    if (!gPauseReady || gPauseFaulted)
+        return;
+    gScreenManager = sm;
+    __try {
+        const bool pause = PauseScreenPresentUnsafe(sm);
+        auto *world = static_cast<uint8_t *>(gWorldInstance());
+        if (!world)
+            return;
+        int frame = 0;
+        std::memcpy(&frame, world + kWorldFrame, sizeof(frame));
+        const PauseAction a = NotePauseFrame(pause, world[kWorldRunning] != 0, frame > 0, GetTickCount64());
+        if (a == PauseAction::KeepRunning)
+            world[kWorldRunning] = 1;
+        else if (a == PauseAction::StopShipped)
+            gOrigWorldStop(world);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        gPauseFaulted = true;
+    }
+}
+
+void __fastcall HookedWorldStop(void *world) {
+    if (!gPauseFaulted && ShouldBlockWorldStop())
+        return;
+    gOrigWorldStop(world);
+}
+
+uint8_t *PuppetMenuOverride(void *player) {
+    __try {
+        auto *pm = static_cast<uint8_t *>(gPmInstance());
+        if (!pm || !gScreenManager)
+            return nullptr;
+        void **players = *reinterpret_cast<void ***>(pm + kPmPlayers);
+        if (!players || players[0] == player)
+            return nullptr; // the local player: no unit input under the menu (as shipped)
+        uint8_t *menu = TopMenuScreenUnsafe(gScreenManager);
+        if (!menu || menu[kMenuAllowsGameplayInput] != 0)
+            return nullptr;
+        menu[kMenuAllowsGameplayInput] = 1;
+        return menu;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        gPauseFaulted = true;
+        return nullptr;
+    }
+}
+
+void RestoreMenu(uint8_t *menu) {
+    __try {
+        menu[kMenuAllowsGameplayInput] = 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        gPauseFaulted = true;
+    }
+}
+
+void __fastcall HookedPlayerHandleInput(void *player, float dt, void *handler) {
+    uint8_t *menu = nullptr;
+    if (!gPauseFaulted && PausedInSession())
+        menu = PuppetMenuOverride(player);
+    if (menu)
+        ++gPuppetInputCalls;
+    gOrigPlayerHandleInput(player, dt, handler);
+    if (menu)
+        RestoreMenu(menu);
+}
+
 void __fastcall HookedScreenUpdate(void *self, float dt) {
+    PausePreUpdate(self);
+    if (gPauseFaulted && !gPauseFaultLogged) {
+        gPauseFaultLogged = true;
+        Logf("[focus] FAULT in the pause-menu handling; the pause menu pauses the game as shipped from now on");
+    }
     const int active = ReadWindowActive();
     bool lowered = false;
     if (active == 0 && SessionActive() && gRequireFocus && *gRequireFocus) {
@@ -230,6 +372,26 @@ bool Install(SymbolResolver resolve) {
     Logf("[focus] detour on sgg::ScreenManager::Update; RequireFocusToUpdate = %s, window active = %d: while an online "
          "session exists the game keeps running in the background",
          *gRequireFocus ? "true" : "false", ReadWindowActive());
+
+    // Decision 19 (optional: without it the pause menu pauses the game as shipped).
+    gWorldInstance = reinterpret_cast<WorldInstanceFn>(resolve("sgg::World::Instance"));
+    gOrigWorldStop = reinterpret_cast<WorldStopFn>(resolve("sgg::World::Stop"));
+    gOrigPlayerHandleInput = reinterpret_cast<PlayerHandleInputFn>(resolve("sgg::Player::HandleInput"));
+    gPmInstance = reinterpret_cast<PmInstanceFn>(resolve("sgg::PlayerManager::Instance"));
+    if (!gWorldInstance || !gOrigWorldStop || !gOrigPlayerHandleInput || !gPmInstance) {
+        Logf("[focus] MISSING World::Instance %p / World::Stop %p / Player::HandleInput %p / PlayerManager::Instance %p: "
+             "the pause menu pauses the game as shipped (also online)",
+             reinterpret_cast<void *>(gWorldInstance), reinterpret_cast<void *>(gOrigWorldStop),
+             reinterpret_cast<void *>(gOrigPlayerHandleInput), reinterpret_cast<void *>(gPmInstance));
+    } else if (!AttachDetour(reinterpret_cast<PVOID *>(&gOrigWorldStop), reinterpret_cast<PVOID>(&HookedWorldStop)) ||
+               !AttachDetour(reinterpret_cast<PVOID *>(&gOrigPlayerHandleInput),
+                             reinterpret_cast<PVOID>(&HookedPlayerHandleInput))) {
+        Logf("[focus] could not hook World::Stop / Player::HandleInput: the pause menu pauses the game as shipped");
+    } else {
+        gPauseReady = true;
+        Logf("[focus] detours on World::Stop and Player::HandleInput: during an online session the pause menu does not "
+             "stop the world (decision 19); without a session it pauses as shipped");
+    }
 
     // Minimised window (optional: without it a minimised game pauses as shipped).
     const uint64_t hm = resolve("handleMessages");

@@ -38,13 +38,58 @@ end
 
 local CloseForLoad -- defined below (guest: close the page and the main menu for the load)
 
+-- The page's text box draws a line that the engine wraps over the line above it
+-- (0.4.0: "(up to 4 players)" on top of "Hosting", the guest's player list cut
+-- off). Lines are therefore wrapped here, at word boundaries, before SetText.
+local WRAP_COLUMNS = 52
+
+local function WrapText(text)
+	local out = {}
+	for line in (tostring(text) .. "\n"):gmatch("(.-)\n") do
+		-- words are joined by one space (0.4.1 in game: a line with a double
+		-- space, "1  Fake A (host) - connected", was broken by the engine too)
+		local cur = ""
+		for word in line:gmatch("%S+") do
+			if cur == "" then
+				cur = word
+			elseif #cur + 1 + #word <= WRAP_COLUMNS then
+				cur = cur .. " " .. word
+			else
+				out[#out + 1] = cur
+				cur = word
+			end
+		end
+		out[#out + 1] = cur
+	end
+	return table.concat(out, "\n")
+end
+Menu.WrapText = WrapText
+
+local PLAYER_LINES = 4
+
+-- One player per text box (Player1Text..Player4Text in the screen definitions).
+local function SetPlayers(lines)
+	local s = Menu.screen
+	if not s or not s.players then return end
+	local changed = false
+	for i = 1, PLAYER_LINES do
+		local t = WrapText(lines[i] or ""):match("^[^\n]*") -- one line each
+		if s.playerTexts[i] ~= t then
+			s.playerTexts[i] = t
+			s.players[i]:SetText(t)
+			changed = true
+		end
+	end
+	if changed then OnlineLog("[menu] players: " .. table.concat(lines, " | ")) end
+end
+
 local function SetStatus(text)
 	local s = Menu.screen
 	if not s or s.lastText == text then
 		return
 	end
 	s.lastText = text
-	s.status:SetText(text)
+	s.status:SetText(WrapText(text))
 	OnlineLog("[menu] status: " .. text)
 end
 
@@ -153,11 +198,17 @@ function Menu.Tick()
 	else
 		text = session:StatusText()
 	end
-	-- Decision 12: who is in the session (name, host / you, state).
+	-- Decision 12: who is in the session (name, host / you, state). 0.4.1: one
+	-- text box per player line (the engine drew the lines of one multi-line box
+	-- over each other, docs/M1-results.md "0.4.1").
+	local players = {}
 	if session:PlayerCount() > 0 and not session.offlineTest then
-		text = text .. "\nPlayers:\n" .. session:PlayersText()
+		for line in (session:PlayersText() .. "\n"):gmatch("(.-)\n") do
+			if line ~= "" then players[#players + 1] = line end
+		end
 	end
 	SetStatus(text)
+	SetPlayers(players)
 end
 
 -- Guest: the host's save was handed to the game (SaveShare.lua). The game loads
@@ -208,6 +259,11 @@ function Menu.OpenPage(name)
 
 	local status = CreateGUIComponentTextBox(menu)
 	menu:AddReflection("mMessageText", status)
+	local playerBoxes = {}
+	for i = 1, PLAYER_LINES do
+		playerBoxes[i] = CreateGUIComponentTextBox(menu)
+		menu:AddReflection("mPlayer" .. i .. "Text", playerBoxes[i])
+	end
 
 	local cfg = Online.Config
 	local hostBtn = CreateGUIComponentButton(menu)
@@ -264,7 +320,7 @@ function Menu.OpenPage(name)
 	local defs = dev and "OnlineMenuScreenDev.sjson" or "OnlineMenuScreen.sjson"
 	menu:LoadDefenitions("../Mods/HadesOnline/scripts/net/" .. defs)
 
-	Menu.screen = { menu = menu, status = status, proceeded = false, lastText = nil }
+	Menu.screen = { menu = menu, status = status, players = playerBoxes, playerTexts = {}, proceeded = false, lastText = nil }
 	-- A session that is still connected from before (e.g. back from a run) stays;
 	-- an old error is shown until the next Host/Join.
 	Menu.Tick()

@@ -517,6 +517,25 @@ const char *kStubs = R"LUA(
     return true, "Online.lua + Menu.lua loaded with stubbed game functions"
 )LUA";
 
+// 0.4.1: Menu.WrapText (a line the engine wraps is drawn over the line above it).
+const char *kWrapText = R"LUA(
+    local W = Menu.WrapText
+    if type(W) ~= "function" then return false, "Menu.WrapText missing" end
+    local function lines(s) local n, max = 0, 0 for l in (s .. "\n"):gmatch("(.-)\n") do n = n + 1 if #l > max then max = #l end end return n, max end
+    local long = "Connected. Waiting for the host's save... (the host picks a save slot; your own saves are not used)"
+    local w = W(long)
+    local n, max = lines(w)
+    if n < 2 or max > 52 or w:gsub("\n", " ") ~= long then return false, "long line: " .. w end
+    local two = "Hosting on UDP port 27016 (up to 4 players).\nWaiting for players..."
+    if W(two) ~= two then return false, "short lines changed: " .. W(two) end
+    if W("1  Anna (host) - connected") ~= "1 Anna (host) - connected" then return false, "double space kept" end
+    if W("") ~= "" or W("a\n\nb") ~= "a\n\nb" then return false, "empty lines: '" .. W("a\n\nb") .. "'" end
+    local word = string.rep("x", 60)
+    if W(word) ~= word then return false, "a word longer than the line is kept whole" end
+    if W(nil) ~= "nil" then return false, "nil" end
+    return true, string.format("100-character status -> %d lines of <= 52; short lines, empty lines and long words unchanged", n)
+)LUA";
+
 const char *kGuestMenu = R"LUA(
     requests = 0
     local damaged = true
@@ -667,7 +686,8 @@ void TestOverNetwork() {
     gFake = Fake{};
     lua_State *G = NewState();
     RunChunk(G, "helpers", kPump);
-    if (RunChunk(G, "load scripts", kStubs) && RunChunk(G, "guest: no save-slot screen", kGuestMenu)) {
+    if (RunChunk(G, "load scripts", kStubs) && RunChunk(G, "Menu.WrapText (0.4.1)", kWrapText) &&
+        RunChunk(G, "guest: no save-slot screen", kGuestMenu)) {
         // [8e] decision 11 item 5: the guest's own save-slot screen loads a save.
         ho::Log::Write("[8e] guest mode: this PC's own save-slot screen loads a save (decision 11 item 5)");
         const bool stashed = ho::lua::HasStash("HadesOnline.Session");

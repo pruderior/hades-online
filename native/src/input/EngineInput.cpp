@@ -586,13 +586,21 @@ void AfterUpdate(void *self) {
             pads->mCurrentPressedButtonCount[s] = 0;
         }
     }
-    if (background != module.LocalNeutral()) {
-        module.SetLocalNeutral(background);
-        Logf("[input] window %s: %s", background ? "in the background (session active)" : "active again",
-             background ? "local gamepad slots cleared each frame, neutral input frames sent to the peer"
-                        : "local input as usual");
+    // Decision 19: the pause menu is open during a session: the world runs on,
+    // the frames sent are neutral (the menu's clicks and keys are not the hero's).
+    const bool paused = app::PausedInSession();
+    const bool neutral = background || paused;
+    if (neutral != module.LocalNeutral()) {
+        module.SetLocalNeutral(neutral);
+        Logf("[input] %s: %s",
+             background ? "window in the background (session active)"
+                        : (paused ? "pause menu open (session active)" : "window active, no pause menu"),
+             neutral ? (background ? "local gamepad slots cleared each frame, neutral input frames sent to the peer"
+                                   : "neutral input frames sent to the peers (the local hero gets no input under the "
+                                     "menu)")
+                     : "local input as usual (buttons still held from then are sent after their release)");
     }
-    if (background && module.GetStats().capture)
+    if (neutral && module.GetStats().capture)
         app::CountNeutralFrame();
     LocalInput local;
     const bool want = module.WantsLocalInput();
