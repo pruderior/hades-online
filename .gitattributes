@@ -1,0 +1,3 @@
+# Files are stored and checked out byte for byte: the game's mod loader does not run Lua files with CRLF line ends
+# (0.5.1 was first packaged from a CRLF checkout and its scripts did not load).
+* -text
