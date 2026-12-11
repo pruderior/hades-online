@@ -108,33 +108,182 @@ local function SanitizeLoadout(lo)
 	return out
 end
 
+-- Decision 11 rule 2: equipping the puppet must not touch the local hero or this
+-- PC's GameState. A snapshot of everything the equip code could write, taken
+-- before and compared after every puppet create / re-equip.
+local function LocalHero()
+	return CoopPlayers.GetHero(1) or (CurrentRun and rawget(CurrentRun, "Hero"))
+end
+
+local function SortedKeys(t)
+	local out = {}
+	for k in pairs(type(t) == "table" and t or {}) do out[#out + 1] = tostring(k) end
+	table.sort(out)
+	return table.concat(out, ",")
+end
+
+local function LocalSnapshot()
+	local me = LocalHero()
+	local traits = {}
+	for _, tr in pairs(me and me.Traits or {}) do traits[#traits + 1] = tostring(tr.Name) end
+	table.sort(traits)
+	local gs = GameState or {}
+	local upgrades = {}
+	for w, d in pairs(gs.LastWeaponUpgradeData or {}) do
+		upgrades[#upgrades + 1] = tostring(w) .. "=" .. tostring(type(d) == "table" and d.Index)
+	end
+	table.sort(upgrades)
+	local lwu = gs.LastInteractedWeaponUpgrade
+	return {
+		hero = me,
+		key = me and LoadoutKey(LocalLoadout(me)) or "none",
+		weapons = me and SortedKeys(me.Weapons) or "",
+		traits = table.concat(traits, ","),
+		award = tostring(gs.LastAwardTrait), assist = tostring(gs.LastAssistTrait),
+		lastInteracted = type(lwu) == "table" and (tostring(lwu.WeaponName) .. "/" .. tostring(lwu.ItemIndex)) or tostring(lwu),
+		lastInteractedRaw = lwu,
+		upgrades = table.concat(upgrades, ","),
+		rawRunHero = CurrentRun and rawget(CurrentRun, "Hero"),
+	}
+end
+
+-- Returns a list of differences ("" if none).
+local function SnapshotDiff(a, b)
+	local out = {}
+	for _, f in ipairs({ "key", "weapons", "traits", "award", "assist", "lastInteracted", "upgrades" }) do
+		if a[f] ~= b[f] then out[#out + 1] = string.format("%s '%s' -> '%s'", f, a[f], b[f]) end
+	end
+	if a.hero ~= b.hero then out[#out + 1] = "local hero table replaced" end
+	if a.rawRunHero ~= b.rawRunHero then out[#out + 1] = "raw CurrentRun.Hero changed" end
+	return table.concat(out, "; ")
+end
+SyncHero.LocalSnapshot, SyncHero.SnapshotDiff = LocalSnapshot, SnapshotDiff
+
+local function CheckInvariant(what, before)
+	local ok, after = pcall(LocalSnapshot)
+	if not ok then
+		log("invariant check after %s failed: %s", what, tostring(after))
+		return
+	end
+	local diff = SnapshotDiff(before, after)
+	if diff == "" then
+		log("invariant ok after %s: local loadout %s unchanged", what, after.key)
+	else
+		OnlineLog(string.format("[sync] ERROR: %s changed the LOCAL hero/GameState: local loadout before %s after %s; %s",
+			what, before.key, after.key, diff))
+	end
+	return diff, after
+end
+
+-- Decision 11 rule 2: everything the game's equip/setup code writes outside the
+-- puppet's own table is put back afterwards, on every path (errors included):
+-- GameState.LastWeaponUpgradeData[weapon] (the aspect override below),
+-- LastInteractedWeaponUpgrade (EquipWeaponUpgrade), LastPickedTraitName
+-- (AddTraitToHero), LastAwardTrait / LastAssistTrait, CurrentRun.TraitCache
+-- (EquipKeepsake), CurrentRun.InvulnerableFlags / PhasingFlags (SetupAdditional
+-- replaces them), CurrentRun.CurrentRoom.AcquiredSlot (AddTraitToHero).
+-- override = { weapon = name, aspect = index } or nil.
+local function PuppetScope(override, fn, ...)
+	local gs, cr = GameState, CurrentRun
+	local s = {}
+	if gs then
+		s.upgrades = gs.LastWeaponUpgradeData
+		if override and s.upgrades then s.upgrade = s.upgrades[override.weapon] end
+		s.lastInteracted, s.lastPicked = gs.LastInteractedWeaponUpgrade, gs.LastPickedTraitName
+		s.award, s.assist = gs.LastAwardTrait, gs.LastAssistTrait
+	end
+	if cr then
+		s.traitCacheRef = rawget(cr, "TraitCache")
+		if s.traitCacheRef then
+			s.traitCache = {}
+			for k, v in pairs(s.traitCacheRef) do s.traitCache[k] = v end
+		end
+		s.invul, s.phasing = rawget(cr, "InvulnerableFlags"), rawget(cr, "PhasingFlags")
+		s.room = rawget(cr, "CurrentRoom")
+		s.slot = s.room and s.room.AcquiredSlot
+	end
+	if override and s.upgrades then
+		s.upgrades[override.weapon] = { Index = override.aspect }
+	end
+	local results = { pcall(fn, ...) }
+	if gs then
+		if override and s.upgrades then s.upgrades[override.weapon] = s.upgrade end
+		gs.LastInteractedWeaponUpgrade, gs.LastPickedTraitName = s.lastInteracted, s.lastPicked
+		gs.LastAwardTrait, gs.LastAssistTrait = s.award, s.assist
+	end
+	if cr then
+		if s.traitCacheRef then
+			for k in pairs(s.traitCacheRef) do s.traitCacheRef[k] = nil end
+			for k, v in pairs(s.traitCache) do s.traitCacheRef[k] = v end
+		end
+		rawset(cr, "TraitCache", s.traitCacheRef)
+		rawset(cr, "InvulnerableFlags", s.invul)
+		rawset(cr, "PhasingFlags", s.phasing)
+		if s.room then s.room.AcquiredSlot = s.slot end
+	end
+	if not results[1] then
+		error(results[2], 0)
+	end
+	return table.unpack(results, 2)
+end
+
+-- For coop/CoopPlayers.lua (the puppet unit's setup when a map loads).
+-- Global function on purpose (functions are not saved).
+function HadesOnlinePuppetScope(what, fn, ...)
+	local okBefore, before = pcall(LocalSnapshot)
+	local results = { pcall(PuppetScope, nil, fn, ...) }
+	if okBefore then CheckInvariant(what, before) end
+	if not results[1] then
+		error(results[2], 0)
+	end
+	return table.unpack(results, 2)
+end
+
 -- Used by coop/CoopPlayers.lua for every puppet hero it creates.
 -- Global function on purpose (functions are not saved; tables would be).
 -- The hero always records the loadout key it was made for (also when the remote
 -- loadout failed and the defaults were used), so ApplyLoadoutToPuppet tries
 -- every key only once.
+local CreatePuppetHeroUnchecked
 function HadesOnlineCreatePuppetHero(playerId, args)
+	local okBefore, before = pcall(LocalSnapshot)
+	local hero = CreatePuppetHeroUnchecked(playerId, args)
+	if okBefore then CheckInvariant("puppet hero creation", before) end
+	return hero
+end
+
+-- The puppet before (or without) a valid remote loadout: the first melee weapon,
+-- aspect 1, no keepsake, no assist - nothing taken from this PC's GameState
+-- (the coop fork's callers pass GameState.LastAwardTrait / LastAssistTrait,
+-- which are the LOCAL player's choices; decision 11 rule 2).
+local function DefaultPuppetArgs()
+	return { keepsake = nil, assist = nil, weaponName = WeaponSets.HeroMeleeWeapons[1], weaponVariant = 1, noDefaults = true }
+end
+
+CreatePuppetHeroUnchecked = function(playerId, args)
 	local lo = playerId == 2 and SanitizeLoadout(RemoteLoadout()) or nil
-	if not lo or not lo.weapon then
+	if playerId ~= 2 then
 		return HeroEx.CreateFreshHero(args)
+	end
+	local default = DefaultPuppetArgs()
+	if not lo or not lo.weapon then
+		return PuppetScope({ weapon = default.weaponName, aspect = 1 }, HeroEx.CreateFreshHero, default)
 	end
 	local remoteArgs = {
 		keepsake = lo.keepsake,
 		assist = lo.assist,
 		weaponName = lo.weapon,
 		weaponVariant = lo.aspect,
+		noDefaults = true,
 	}
 	-- EquipWeaponUpgrade reads the aspect from GameState.LastWeaponUpgradeData
-	-- (this PC's save): override it for the duration of the creation.
-	local upgrades = GameState.LastWeaponUpgradeData
-	local saved = upgrades[lo.weapon]
-	upgrades[lo.weapon] = { Index = lo.aspect }
-	local ok, hero = pcall(HeroEx.CreateFreshHero, remoteArgs)
-	upgrades[lo.weapon] = saved
+	-- (this PC's save): PuppetScope overrides it for the duration of the creation
+	-- and restores it (and everything else the equip code writes) afterwards.
+	local ok, hero = pcall(PuppetScope, { weapon = lo.weapon, aspect = lo.aspect }, HeroEx.CreateFreshHero, remoteArgs)
 	local key = LoadoutKey(lo)
 	if not ok then
 		log("puppet hero with remote loadout %s failed (%s); using defaults (not retried)", key, tostring(hero))
-		hero = HeroEx.CreateFreshHero(args)
+		hero = PuppetScope({ weapon = default.weaponName, aspect = 1 }, HeroEx.CreateFreshHero, default)
 	else
 		log("puppet hero created with remote loadout %s", key)
 	end
@@ -158,24 +307,25 @@ local function ApplyLoadoutToPuppet()
 	-- Record the key on the current hero first: whatever fails below, this key
 	-- is not tried again.
 	puppet.HadesOnlineLoadout = key
+	local okBefore, before = pcall(LocalSnapshot)
 	local unit = puppet.ObjectId
 	local oldWeapon = HeroEx.GetWeapon(puppet)
-	local hero = HadesOnlineCreatePuppetHero(2, {
-		keepsake = GameState.LastAwardTrait, assist = GameState.LastAssistTrait,
-		weaponName = WeaponSets.HeroMeleeWeapons[1], weaponVariant = 1,
-	})
+	local hero = HadesOnlineCreatePuppetHero(2, DefaultPuppetArgs())
 	hero.HadesOnlineLoadout = key
 	CoopPlayers.PlayerUnitIdToHero[unit] = hero
 	CoopPlayers.CoopHeroes[2] = hero
 	CurrentRun.Hero2 = hero
-	if oldWeapon then
-		UnequipWeapon { DestinationId = unit, Names = { oldWeapon }, UnloadPackages = false }
-	end
-	HeroContext.RunWithHeroContext(hero, GameModifed.SetupAdditional, CurrentRun, nil, hero, unit)
+	PuppetScope(nil, function()
+		if oldWeapon then
+			UnequipWeapon { DestinationId = unit, Names = { oldWeapon }, UnloadPackages = false }
+		end
+		HeroContext.RunWithHeroContext(hero, GameModifed.SetupAdditional, CurrentRun, nil, hero, unit)
+	end)
 	SetUntargetable { Id = unit }
 	SetUnitProperty { DestinationId = unit, Property = "FriendlyToPlayer", Value = true }
 	state.stats.reequips = state.stats.reequips + 1
 	log("puppet re-equipped: %s -> %s (re-equip #%d)", tostring(oldWeapon), key, state.stats.reequips)
+	if okBefore then CheckInvariant("puppet re-equip #" .. state.stats.reequips, before) end
 	return true
 end
 
@@ -526,6 +676,58 @@ function SyncHero.DevGoto(map)
 	end)
 end
 
+-- Dev switch puppetpos.flag (deploy.ps1 -PuppetPos "<steps>"): after a map load
+-- in the Online gamemode, teleport the PUPPET (not the local hero) onto
+-- objects, to test decision 11 rule 1 on one PC. Steps, space-separated:
+--   <seconds>:door:<objectId>   e.g. 12:door:391697 (RoomPreRun bedroom door)
+--   <seconds>:kit:<WeaponName>  the weapon rack of that weapon (MapState.WeaponKits)
+--   <seconds>:id:<objectId>     any object
+-- Seconds count from the map load. Every step logs the puppet's and the local
+-- hero's distance to the target. Once per map load.
+function SyncHero.DevPuppetPos(map)
+	local flag = OnlineFlag("puppetpos")
+	if not flag or not map then return end
+	local steps = {}
+	for t, kind, arg in flag:gmatch("(%d+):(%a+):([%w_]+)") do
+		steps[#steps + 1] = { t = tonumber(t), kind = kind, arg = arg }
+	end
+	if #steps == 0 then return end
+	log("dev puppetpos.flag on %s: %d step(s) (%s)", map, #steps, flag:gsub("%s+$", ""))
+	thread(function()
+		local elapsed = 0
+		for _, s in ipairs(steps) do
+			if s.t > elapsed then
+				wait(s.t - elapsed)
+				elapsed = s.t
+			end
+			if state.map ~= map then log("dev puppetpos: map changed to %s, stop", tostring(state.map)) return end
+			local puppet = CoopPlayers.GetHero(2)
+			local me = CoopPlayers.GetHero(1)
+			local target
+			if s.kind == "kit" then
+				for kitId, data in pairs(MapState and MapState.WeaponKits or {}) do
+					if data and data.Name == s.arg then target = kitId end
+				end
+			else
+				target = tonumber(s.arg)
+			end
+			if not (puppet and puppet.ObjectId and target) then
+				log("dev puppetpos: step %s:%s: no puppet or no target", s.kind, s.arg)
+			else
+				local tl = GetLocation { Id = target }
+				Teleport { Id = puppet.ObjectId, DestinationId = target }
+				wait(0.1)
+				local pl = GetLocation { Id = puppet.ObjectId }
+				local hl = me and me.ObjectId and GetLocation { Id = me.ObjectId }
+				local function d(a, b) return (a and b and a.X and b.X) and math.sqrt((a.X - b.X) ^ 2 + (a.Y - b.Y) ^ 2) or -1 end
+				log("dev puppetpos: puppet %s -> %s %s (id %s at %.0f,%.0f): puppet at %.0f,%.0f (d=%.0f), local hero at "
+					.. "%.0f,%.0f (d=%.0f)", tostring(puppet.ObjectId), s.kind, s.arg, tostring(target), tl and tl.X or 0,
+					tl and tl.Y or 0, pl and pl.X or 0, pl and pl.Y or 0, d(pl, tl), hl and hl.X or 0, hl and hl.Y or 0, d(hl, tl))
+			end
+		end
+	end)
+end
+
 -- Dev switch savetest.flag: once per game process, 8 s after a House map
 -- (DeathArea*, RoomPreRun) loaded in the Online gamemode, go through the door
 -- function into the same map (DeathLoop.lua DeathAreaSwitchRoom: SaveCheckpoint
@@ -556,7 +758,70 @@ function SyncHero.DevSaveTest(map)
 	end)
 end
 
+-- DIAG (0.3.1 investigation): who changes the local hero's loadout.
+local diag = { key = nil, tbl = nil }
+local function Role(hero)
+	if hero == nil then return "nil" end
+	if hero == CoopPlayers.GetHero(1) then return "main" end
+	if hero == CoopPlayers.GetHero(2) then return "puppet" end
+	return "other(" .. tostring(hero) .. ")"
+end
+SyncHero.Role = Role
+local function Weapons(hero)
+	if not hero or type(hero.Weapons) ~= "table" then return "?" end
+	local t = {}
+	for k in pairs(hero.Weapons) do t[#t + 1] = tostring(k) end
+	table.sort(t)
+	return table.concat(t, ",")
+end
+SyncHero.Weapons = Weapons
+local function Trace()
+	if type(debug) == "table" and type(debug.traceback) == "function" then
+		local tb = debug.traceback("", 3) or ""
+		tb = tb:gsub("\n%s*", " <- "):gsub("stack traceback:", "")
+		return tb:sub(1, 900)
+	end
+	return "(no traceback)"
+end
+SyncHero.Trace = Trace
+local function DiagLocalWatch(me)
+	if not me then return end
+	local key = LoadoutKey(LocalLoadout(me))
+	if key ~= diag.key or me ~= diag.tbl then
+		OnlineLog(string.format("[diag] local hero loadout %s -> %s (table %s%s; weapons %s; raw CurrentRun.Hero %s; ctx hero %s)",
+			tostring(diag.key), key, tostring(me), me ~= diag.tbl and " NEW" or "", Weapons(me),
+			Role(rawget(CurrentRun or {}, "Hero")), Role(CurrentRun and CurrentRun.Hero)))
+		diag.key, diag.tbl = key, me
+	end
+end
+local function DiagWrap(name)
+	local f = rawget(_G, name)
+	if type(f) ~= "function" then return end
+	_G[name] = function(...)
+		local a = select(1, ...)
+		local what = type(a) == "table" and (a.Name or a.WeaponName or tostring(a)) or tostring(a)
+		OnlineLog(string.format("[diag] %s(%s) ctx hero %s weapons %s | %s", name, tostring(what),
+			Role(CurrentRun and CurrentRun.Hero), Weapons(CurrentRun and CurrentRun.Hero), Trace()))
+		return f(...)
+	end
+end
+
 function SyncHero.Init()
+	-- Decision 11 rule 1: the second hero is the remote player's display-only puppet.
+	CoopPlayers.OnlinePuppets = true
+	local diagFlag = OnlineFlag("diag")
+	if diagFlag and diagFlag:find("noguard", 1, true) then
+		CoopPlayers.PuppetGuardDisabled = true
+		OnlineLog("[diag] diag.flag noguard: the puppet interaction gate is OFF (reproduces 0.3.0)")
+	end
+	if diagFlag then
+		for _, n in ipairs({ "EquipPlayerWeapon", "EquipWeaponUpgrade", "UnequipWeaponUpgrade", "PickupWeaponKit",
+			"DeathAreaSwitchRoom", "GatherAndEquipWeapons", "CreateNewHero", "SetupHeroObject" }) do
+			Online.Deferred.WhenDefined("diag " .. n, { n }, function() DiagWrap(n) end)
+		end
+		Online.Ticker.Add("diag", function() pcall(DiagLocalWatch, CoopPlayers.GetHero(1)) end)
+		OnlineLog("[diag] diag.flag: weapon/door function logging ON")
+	end
 	Online.Handlers.HeroSnap = function(d)
 		if d.p ~= Online.RemotePlayerId() then return end
 		-- Drop reordered/duplicate snapshots. The peer's sequence restarts at 1 when
@@ -589,6 +854,7 @@ function SyncHero.Init()
 				Online.Ticker.Install("map load " .. tostring(state.map))
 				SyncHero.DevGoto(state.map)
 				SyncHero.DevSaveTest(state.map)
+				SyncHero.DevPuppetPos(state.map)
 			end
 		}
 	end)

@@ -99,6 +99,40 @@ public static class HadesDev
         return string.Format("hwnd={0} pid={1} ({2}) title='{3}'", h, p, name, t);
     }
 
+    // Window calls only (no keyboard/mouse input): bring the Hades window to the
+    // front, or send it to the background (minimize). Used by in-run tests of
+    // the background behaviour (DESIGN.md 6.1 decision 11 rule 3).
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool attach);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+
+    public static string Focus(int pid)
+    {
+        IntPtr w = FindWindow(pid);
+        if (w == IntPtr.Zero) return "no Hades window";
+        if (IsIconic(w)) ShowWindow(w, 9); // SW_RESTORE
+        uint fgPid; uint fgThread = GetWindowThreadProcessId(GetForegroundWindow(), out fgPid);
+        uint me = GetCurrentThreadId();
+        bool attached = fgThread != 0 && fgThread != me && AttachThreadInput(me, fgThread, true);
+        BringWindowToTop(w);
+        bool ok = SetForegroundWindow(w);
+        if (attached) AttachThreadInput(me, fgThread, false);
+        Thread.Sleep(300);
+        return "focus: SetForegroundWindow=" + ok + "; foreground now " + Foreground();
+    }
+
+    public static string Minimize(int pid)
+    {
+        IntPtr w = FindWindow(pid);
+        if (w == IntPtr.Zero) return "no Hades window";
+        ShowWindow(w, 6); // SW_MINIMIZE
+        Thread.Sleep(300);
+        return "minimized; foreground now " + Foreground();
+    }
+
     public static bool IsHadesForeground(int pid)
     {
         IntPtr h = GetForegroundWindow(); uint p; GetWindowThreadProcessId(h, out p);

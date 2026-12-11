@@ -14,7 +14,9 @@
 //   OnlineGuestLoad()                        -> true | false, err
 //   OnlineGuestBegin()                                               guest protection on
 //   OnlineGuestEnd(why)                                              guest protection off
-//   OnlineGuestInfo()                        -> { mode, stores, loads, previousProfile, activeProfile, folder, lastError }
+//   OnlineGuestInfo()                        -> { mode, stores, loads, previousProfile, activeProfile, folder, lastError,
+//                                                 leftForOwnSave, leftWhy }
+//   OnlineGuestLeftAck()                                             Lua saw leftWhy (decision 11 item 5)
 #include "save/SaveBindings.h"
 
 #include "Log.h"
@@ -261,6 +263,11 @@ int L_GuestEnd(lua_State *L) {
     return 0;
 }
 
+int L_GuestLeftAck(lua_State *) {
+    AckGuestLeft();
+    return 0;
+}
+
 int L_GuestInfo(lua_State *L) {
     const GuestStats g = GetGuestStats();
     lua_createtable(L, 0, 8);
@@ -269,6 +276,9 @@ int L_GuestInfo(lua_State *L) {
     SetNum(L, t, "stores", g.stores);
     SetNum(L, t, "loads", g.loads);
     SetStr(L, t, "previousProfile", g.previousProfile);
+    SetNum(L, t, "leftForOwnSave", g.leftForOwnSave);
+    if (!g.leftWhy.empty())
+        SetStr(L, t, "leftWhy", g.leftWhy);
     SetStr(L, t, "profile", GuestProfileName());
     SetStr(L, t, "folder", ToUtf8(GuestDir()));
     if (GetEngine().debugState)
@@ -293,6 +303,7 @@ void RegisterSaveFunctions(lua_State *L) {
     lua_register(L, "OnlineGuestBegin", L_GuestBegin);
     lua_register(L, "OnlineGuestEnd", L_GuestEnd);
     lua_register(L, "OnlineGuestInfo", L_GuestInfo);
+    lua_register(L, "OnlineGuestLeftAck", L_GuestLeftAck);
 }
 
 } // namespace ho::save

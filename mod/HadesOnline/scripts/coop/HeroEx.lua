@@ -93,9 +93,17 @@ function HeroEx.CreateFreshHero(args)
         end
     end
 
-    HeroContext.RunWithHeroContext(hero, function()
-        EquipKeepsake(hero, args.keepsake, { SkipNewTraitHighlight = true })
-        EquipAssist(hero, args.assist, { SkipNewTraitHighlight = true })
+    -- HadesOnline: RunAsHero, not RunWithHeroContext - this runs while a save loads,
+    -- before the hero context exists (DESIGN.md 6.1 decision 11 rule 2).
+    HeroContext.RunAsHero(hero, function()
+        -- HadesOnline: with noDefaults a missing keepsake/assist stays missing
+        -- (EquipKeepsake/EquipAssist would fall back to this PC's GameState).
+        if args.keepsake or not args.noDefaults then
+            EquipKeepsake(hero, args.keepsake, { SkipNewTraitHighlight = true })
+        end
+        if args.assist or not args.noDefaults then
+            EquipAssist(hero, args.assist, { SkipNewTraitHighlight = true })
+        end
 
         EquipWeaponUpgrade(hero, { SkipTraitHighlight = true })
         InitHeroLastStands(hero)

@@ -56,9 +56,20 @@ Play
     "Loading the host's save...", and the guest's game loads that save by itself.
     If the guest joins while the host already plays, the guest gets the host's
     latest save (the last chamber or House visit).
-  * A player whose game window is in the background is shown as "not
+  * While you are connected, your game KEEPS RUNNING when its window is in the
+    background or minimised (since 0.3.1): your hero just stands still and the
+    other player keeps seeing it; keys and the gamepad do nothing for the game
+    while another window is in front. Sound pauses in the background as usual.
+    Without a connection the game pauses in the background as before.
+    If a game does stop (crash, PC asleep), the other player sees it as "not
     responding"; the session only ends when the connection breaks or a player
     leaves (config.lua Session.PeerTimeoutMs can set a time limit).
+  * The other player's hero on your screen never opens doors, uses weapon
+    racks, talks to characters or picks anything up on your PC.
+  * GUEST: if you go back to the main menu and choose "Play" and one of your
+    own saves while still connected, your game leaves the session first (the
+    host sees that you left) and then plays your own save normally.
+  * Pressing Host again while hosting or connected does nothing.
   * Errors shown on the Online page:
       "no answer from the host"  -> host not on the Online page / Host not
                                     pressed / wrong address / firewall blocks.
@@ -135,8 +146,16 @@ Logs (please send these back after a test)
     "Receiving the host's save: N%"（接收中）、"Loading the host's save..."（载入中），
     然后客机自动载入这个存档。如果主机已经在游戏中客机才加入，客机会收到主机最新的
     存档（最近一次进入房间或回到冥府时的状态）。
-  * 游戏窗口在后台的一方会显示为 "not responding"（没有响应）；只有连接断开或有人
-    退出时会话才结束（可在 config.lua 的 Session.PeerTimeoutMs 设置时间上限）。
+  * 联机期间，游戏窗口切到后台或最小化后游戏仍然继续运行（0.3.1 起）：你的角色
+    原地站着，对方照样能看到它；别的窗口在前台时，键盘和手柄对游戏不起作用。
+    后台时声音照常暂停。没有联机时，游戏在后台照旧暂停。
+    如果游戏真的停了（崩溃、电脑休眠），对方会看到 "not responding"（没有响应）；
+    只有连接断开或有人退出时会话才结束（可在 config.lua 的 Session.PeerTimeoutMs
+    设置时间上限）。
+  * 对方的角色在你的电脑上不会开门、不会使用武器架、不会和角色对话、不会拾取东西。
+  * 客机：如果在仍然连接时回到主菜单，按「Play」选了自己的存档，游戏会先退出联机
+   （主机会看到你离开），然后照常玩你自己的存档。
+  * 已经在主机等待或已连接时再按 Host 不会有任何作用。
   * Online 页面上的错误：
       "no answer from the host"  -> 主机没有在 Online 页面按 Host / 地址错误 /
                                     防火墙阻止。

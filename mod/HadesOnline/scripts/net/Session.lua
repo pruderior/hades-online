@@ -220,6 +220,18 @@ end
 ---------------------------------------------------------------- commands
 
 function Session:Host(port, bindAddr)
+	-- DESIGN.md 6.1 decision 11 (0.3.1): Host while already hosting (waiting, a
+	-- guest in the handshake, or connected) does nothing; 0.3.0 restarted the host
+	-- on every press ("Hosting -> Idle -> Hosting" a dozen times in 4 s).
+	local S = Session.State
+	if self.state == S.Hosting or self.state == S.Handshake or self.state == S.Connected then
+		if self.hostIgnoredIn ~= self.state then
+			self.hostIgnoredIn = self.state
+			log(self, "Host pressed while %s (role %s): ignored", self.state, tostring(self.role))
+		end
+		return true, "ignored"
+	end
+	self.hostIgnoredIn = nil
 	self:Leave("re-host")
 	local ok, err = OnlineHost(port, self.slot, bindAddr)
 	if not ok then

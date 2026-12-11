@@ -30,6 +30,7 @@
 #include "CoopContext.h"
 #pragma warning(pop)
 #include "Log.h"
+#include "app/EngineFocus.h"
 #include "dev/SlotGuard.h"
 #include "input/EngineInput.h"
 #include "input/InputModule.h"
@@ -222,7 +223,7 @@ void FirstLuaStateInit() {
     // (the user's real save) must also never be written or chosen.
     bool devKill = false;
     for (const char *flag : {"demo", "echo", "calibrate", "menutest", "slotguard", "goto", "savetest", "noloadout",
-                             "loopback"}) {
+                             "loopback", "diag", "puppetpos"}) {
         if (ho::lua::ReadFlag(flag, content)) {
             devKill = true;
             break;
@@ -241,6 +242,9 @@ void FirstLuaStateInit() {
         InstallLuaCloseHook();
         ho::input::engine::SetFrameCallback(&NativeTick);
     }
+    // DESIGN.md 6.1 decision 11 rule 3: keep running in the background while an
+    // online session exists (Lua switches it with OnlineBackgroundRun).
+    ho::app::engine::Install(&Resolve);
 }
 
 } // namespace

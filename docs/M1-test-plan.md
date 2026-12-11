@@ -160,16 +160,23 @@ Enable: `deploy.ps1 -Calibrate` (can be combined with `-Echo`).
 ## D. Two-PC session (exact steps; both PCs, about 30 minutes)
 
 PC 1 = host, PC 2 = guest. Both: Steam running, Hades V1.38290, no dev switches,
-the same package `dist\HadesOnline-0.3.0.zip` (`HadesOnline 0.3.0 loaded` in the log;
-0.2.x and 0.3.0 refuse each other with `version mismatch: protocol mismatch`).
+the same package `dist\HadesOnline-0.3.1.zip` (`HadesOnline 0.3.1 loaded` in the log;
+0.2.x refuses it with `protocol mismatch`, 0.3.0 with `mod version mismatch`).
+0.3.1 (DESIGN 6.1 decision 11): the puppet never uses anything on the other PC (doors,
+racks, NPCs: `[use] ignored: ... by unit <puppet> (online puppet)`), equipping it never
+changes the local hero (`[sync] invariant ok after ...`; an `[sync] ERROR: ... changed
+the LOCAL hero/GameState` line is a failure), and a game window in the background or
+minimised keeps running while the session exists (`[focus] ...` lines).
 0.3.0: only the HOST has a save (DESIGN 6.1 decision 9). The guest has no save-slot
 screen; its game plays a copy of the host's save, stored in
 `Documents\Saved Games\Hades\HadesOnline\Guest.sav`; the guest's own Profile1..4 files
 and `activeProfile` must not change.
-Keep the Hades window of both PCs in the foreground while connecting: a window in
-the background stops the game's main loop (decision 8). A guest waiting more than
-3 s sees `Reached the host, waiting for its answer... The host's game window may be
-in the background`; it gives up after 60 s.
+Keep the Hades window of both PCs in the foreground while connecting: before the
+session is Connected a window in the background still stops the game's main loop
+(decision 8; from Connected on it keeps running, decision 11). A guest waiting more
+than 3 s sees `Reached the host, waiting for its answer... The host's game window may
+be in the background`; it gives up after 60 s. Pressing Host again while hosting does
+nothing (`[session] Host pressed while Hosting (role host): ignored`, once).
 Log lines below are from `Documents\Saved Games\Hades\HadesOnline.log`; note the
 clock time of every step.
 
@@ -219,6 +226,14 @@ clock time of every step.
    `[sync] puppet hero created with remote loadout ...` or exactly one `puppet
    re-equipped` per change, then `[sync] puppet <id> auto-lock off: N properties changed: ...
    puppet false hero ...`. Any `FATAL`, `FAULT`, `rejected input packet` = fail.
+   0.3.1: both PCs send ONE loadout after loading (the save's hero, e.g. `BowWeapon|3|...`
+   for the dev slot 2; 0.3.0 first sent `SwordWeapon|4` = the saved puppet's), `[coop]
+   CoopInit: main hero ... (CurrentRun.CoopWorkaroundMainHero ...)` for saves made by
+   0.3.0, and `[sync] invariant ok after puppet hero creation / puppet unit setup / puppet
+   re-equip #n`. Both heroes with the same weapon and aspect is normal. Neither PC changes
+   room by itself (0.3.0: the host went to the bedroom 3 s after loading); if the guest's
+   hero walks out of the bedroom door, the host may log `[use] ignored: OnUsed
+   DeathAreaSwitchRoom by unit <puppet> (online puppet)` - that is the fix working.
 8. **Courtyard (RoomPreRun), 5 minutes.** Each player moves, dashes, attacks, uses the
    special and casts in several directions; also stand still and walk in circles.
    Look for: the other hero (green outline) follows with ~RTT/2 delay, faces the same
@@ -238,14 +253,30 @@ clock time of every step.
 10b. **Autosave on PC 2:** walk through a House door and back (or enter a chamber).
    `HadesOnline\Guest.sav` (and in a run `Guest_Temp.sav`) on PC 2 get a new time;
    PC 2's own `Profile*` files and `activeProfile` keep their hashes from step 1.
-11. **Background window (0.2.1/0.3.0):** PC 2 clicks another window for ~10 s, then back.
-   Pass on PC 1: `[session] peer stalled: no message for ... ms` after ~3 s, `[sync]
-   remote input not injected into the puppet: peer stalled` (the puppet stands still),
-   then `[session] peer resumed` and `remote input injected into the puppet again`;
-   the session stays Connected (0.3.0: also after minutes in the background; no time
-   limit unless config.lua `Session.PeerTimeoutMs` is set). On PC 2: `[session] own main loop paused for ... ms`,
-   and if PC 1 kept sending, `[input] burst of queued input ... jumped to the newest
-   frame` (no replay of old input).
+11. **Background window (0.3.1, decision 11 rule 3):** PC 2 clicks another window (or
+   minimises Hades) for ~60 s, then back; also once with a key held on PC 2 when it
+   loses focus, and with PC 2's gamepad touched while in the background. Pass on PC 2:
+   `Window Inactive` in Hades.log, `[focus] window inactive: online session active, the
+   game keeps running in the background ...` (a full-screen game also minimises itself:
+   `[focus] window minimised during an online session: the game keeps simulating`),
+   `[input] window in the background (session active): ... neutral input frames sent`,
+   `[tick] alive` and the `[sync] map ...; HeroSnap sent N` line every 5 s continue, NO
+   `[session] own main loop paused` line; back in front: `[focus] window active again
+   after ... ms in the background (N frames simulated meanwhile)` / `window no longer
+   minimised: N simulation steps`. Pass on PC 1: NO `peer stalled` line, the guest's hero
+   keeps standing (neutral input; it does not walk on with the held key, and PC 2's
+   gamepad does not move it) and comes back to life the moment PC 2 plays again.
+   Audio on PC 2 pauses in the background as in the unmodified game. Without a session
+   (main menu, Idle) the game pauses in the background as before.
+   If a PC's game process is stopped another way (crash, debugger), the 0.2.1/0.3.0 path
+   still applies: PC 1 `[session] peer stalled ...`, `peer resumed`, the session stays
+   Connected; PC 2 `own main loop paused ...` and possibly `[input] burst of queued input`.
+11b. **Guest plays its own save while connected (decision 11 item 5):** PC 2 quits to the
+   main menu (still Connected), then Play -> one of its own slots. Pass on PC 2: `[save]
+   guest: this PC loads its own save ProfileN.sav while in guest mode: ending the guest
+   session first`, `[save] guest mode OFF (...)`, no `[guard] guest: REFUSED` line, its
+   own save loads and later saves as usual. PC 1: `[session] Connected -> Lost (peer left:
+   the guest loads its own save)`, still hosting (`The guest can join again`).
 12. **Quit to the main menu on PC 2** (pause -> Quit -> OK): main menu, still Connected;
    Select gamemode -> Online on PC 2: `guest: already played the host's save in this
    session: loading the copy again` and the copy loads (no slot screen).

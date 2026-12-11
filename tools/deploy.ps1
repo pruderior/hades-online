@@ -27,7 +27,11 @@
 #   <Game>\Content\Mods\TN_MainMenuAPI\*                          (HadesMainMenuAPI bin)
 #   <Game>\Content\Mods\HadesOnline\HadesOnline.dll + mod\HadesOnline\** (init.lua, config.lua,
 #                                                                  meta.sjson, scripts\coop\**, scripts\net\**)
-#   <Game>\Content\Mods\HadesOnline\{selftest,demo,echo,noloadout,calibrate,menutest,slotguard,goto,savetest,loopback}.flag
+#              [-Diag ""|noguard]   (diag: log every weapon/door function and local-loadout change; "noguard" also turns
+#                            the puppet interaction gate OFF, to reproduce 0.3.0 defects A/B)
+#              [-PuppetPos "12:door:391697 30:kit:BowWeapon"]   (puppetpos: teleport the PUPPET onto objects after a
+#                            map load, seconds from the load; door:<id> | kit:<WeaponName> | id:<id>)
+#   <Game>\Content\Mods\HadesOnline\{selftest,demo,echo,noloadout,calibrate,menutest,slotguard,goto,savetest,loopback,diag,puppetpos}.flag
 #                                                                  (dev switches, only if asked)
 #   Every dev switch except selftest also turns on the native save-slot guard (slot 1 is never written).
 #   <Game>\Content\Mods\HadesOnline.deploy-manifest.json           (what we installed; used by -Uninstall)
@@ -63,6 +67,8 @@ param(
     [string]$Loopback = '',
     [ValidatePattern('^Profile[1-4](_Temp)?\.sav$')]
     [string]$LoopbackSource = 'Profile2.sav',
+    [AllowEmptyString()][string]$Diag = $null,
+    [string]$PuppetPos = '',
     [string]$SourceDir = '',
     [ValidateSet('Release', 'Debug', 'RelWithDebInfo')]
     [string]$Config = 'Release'
@@ -196,7 +202,7 @@ foreach ($variant in 'x64', 'x64Vk') {
 Add-Tree $menuApiDir 'Content\Mods\TN_MainMenuAPI'
 Add-File $onlineDll 'Content\Mods\HadesOnline\HadesOnline.dll'
 # The mod tree; *.flag files are dev switches and only come from the switches below.
-Add-Tree $onlineDir 'Content\Mods\HadesOnline' @('selftest.flag', 'demo.flag', 'echo.flag', 'calibrate.flag', 'menutest.flag', 'slotguard.flag', 'goto.flag', 'savetest.flag', 'noloadout.flag', 'loopback.flag')
+Add-Tree $onlineDir 'Content\Mods\HadesOnline' @('selftest.flag', 'demo.flag', 'echo.flag', 'calibrate.flag', 'menutest.flag', 'slotguard.flag', 'goto.flag', 'savetest.flag', 'noloadout.flag', 'loopback.flag', 'diag.flag', 'puppetpos.flag')
 
 $flags = [ordered]@{}
 if ($SelfTest) { $flags['selftest'] = 'run the HadesOnline loopback self-test once per game start' }
@@ -211,6 +217,11 @@ if ($Loopback) {
     if ($Loopback -eq 'guest' -and $LoopbackSource -match '^Profile1') { throw 'slot 1 is the real save: -LoopbackSource must not be Profile1*' }
     $port = if ($Loopback -eq 'guest') { 27018 } else { 27016 }
     $flags['loopback'] = "role=$Loopback port=$port source=$LoopbackSource"
+}
+if ($PSBoundParameters.ContainsKey('Diag')) { $flags['diag'] = "diag $Diag (dev switch: weapon/door/use logging)" }
+if ($PuppetPos) {
+    if ($PuppetPos -notmatch '^(\s*\d+:(door|kit|id):[\w]+\s*)+$') { throw "-PuppetPos: steps like '12:door:391697 30:kit:BowWeapon'" }
+    $flags['puppetpos'] = $PuppetPos
 }
 if ($MenuTest) { $flags['menutest'] = 'open the Online page and press Host once, without input (dev switch)' }
 

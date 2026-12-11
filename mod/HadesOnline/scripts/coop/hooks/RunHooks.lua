@@ -55,6 +55,17 @@ function RunHooks.DeathAreaRoomTransitionPreHook()
     if not HeroContext.GetDefaultHero() then
         HeroContext.InitRunHook()
     end
+    -- HadesOnline (0.3.1): SetupHeroObject (next) equips and attaches the main
+    -- hero's table to the local unit. If the main hero is not the run's hero and
+    -- not one of the players' heroes (a stale table from the save), use the run's.
+    local runHero = HeroContext.GetDefaultHero()
+    if runHero and CoopPlayers.GetMainHero() ~= runHero and not CoopPlayers.IsPlayerHero(runHero) then
+        if OnlineLog then
+            OnlineLog(string.format("[coop] House transition: main hero %s is not the run's hero %s: fixed",
+                tostring(CoopPlayers.GetMainHero()), tostring(runHero)))
+        end
+        CoopPlayers.SetMainHero(runHero)
+    end
 end
 
 ---@private

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(HadesOnline VERSION 0.3.0 LANGUAGES C CXX)
+project(HadesOnline VERSION 0.3.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -80,6 +80,7 @@ target_compile_options(ho_detours PRIVATE /W0)
 # ---------------------------------------------------------------------------
 add_library(ho_core STATIC
     src/Log.cpp
+    src/app/Focus.cpp
     src/net/EnetTransport.cpp
     src/net/Slots.cpp
     src/lua/LuaApi.cpp
@@ -114,7 +115,8 @@ target_link_libraries(ho_coop PUBLIC ho_core)
 target_compile_options(ho_coop PRIVATE /W3 /permissive- /utf-8 /wd4267 /wd4018 /wd4244)
 
 # The mod DLL loaded by HadesModCore (meta.sjson: Library = "HadesOnline.dll").
-add_library(HadesOnline SHARED src/main.cpp src/input/EngineInput.cpp src/dev/SlotGuard.cpp src/save/EngineSave.cpp)
+add_library(HadesOnline SHARED src/main.cpp src/input/EngineInput.cpp src/dev/SlotGuard.cpp src/save/EngineSave.cpp
+    src/app/EngineFocus.cpp)
 target_link_libraries(HadesOnline PRIVATE ho_core ho_coop ho_detours)
 
 # Native self-test (no game needed); binds the shim to a real Lua 5.2.

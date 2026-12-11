@@ -12,17 +12,36 @@ local HookUtils = ModRequire "../HookUtils.lua"
 ---@type GameModifed
 local GameModifed = ModRequire "../GameModifed.lua"
 
+-- HadesOnline (DESIGN.md 6.1 decision 11, rule 1): controls a puppet may press
+-- on this PC. Everything else (Gift, Codex, AdvancedTooltip, ...) is a local
+-- interaction or opens a screen on this PC and goes through the interaction gate.
+local PUPPET_CONTROLS = { Rush = true, Attack1 = true, Attack2 = true, Attack3 = true, AutoLock = true, Shout = true,
+    Reload = true }
+local function CombatOnly(names)
+    for name in tostring(names):gmatch("%S+") do
+        if not PUPPET_CONTROLS[name] then
+            return false
+        end
+    end
+    return true
+end
+
 local _OnControlPressed = OnControlPressed
 OnControlPressed = function(args)
     if args[1] == "AdvancedTooltip" then
         -- override control here
         args[2] = GameModifed.AdvancedTooltipModifedHandler
     end
+    local combat = CombatOnly(args[1])
     _OnControlPressed {
         args[1],
         function(triggerArgs)
             local hero = CoopPlayers.GetHero(triggerArgs.mPlayerIndex)
             if hero then
+                if not combat and hero ~= CoopPlayers.GetMainHero()
+                    and not CoopPlayers.InteractionAllowed(hero.ObjectId or -1, "control " .. tostring(args[1])) then
+                    return
+                end
                 HeroContext.RunWithHeroContext(hero, args[2], triggerArgs)
             end
         end

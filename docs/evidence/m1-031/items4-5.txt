@@ -1,0 +1,44 @@
+# Item 5 (guest loads its own save) and item 4 (Host while hosting), 0.3.1, run 6 (deploy.ps1 -Loopback guest -MenuTest -Diag on)
+02:26:34.624 [34948] [net] hosting on 127.0.0.1:27018 (max 8 peers)
+02:26:34.624 [34948] [lua] [session loopback host] Idle -> Hosting
+02:26:34.624 [34948] [lua] [session] Idle -> Connecting
+02:26:34.656 [34948] [lua] [session] Connecting -> Handshake
+02:26:34.656 [34948] [lua] [session loopback host] Hosting -> Handshake
+02:26:34.690 [34948] [lua] [session loopback host] Handshake -> Connected
+02:26:34.723 [34948] [lua] [session] Handshake -> Connected
+02:26:34.723 [34948] [guard] guest protection ON
+02:26:34.723 [34948] [save] guest mode ON: this PC's own profile files ('Profile2' is the active one) and activeProfile are not written while this PC is the guest
+02:26:34.723 [34948] [lua] [save] guest: asked the host for its save (connected, try 1)
+02:26:34.789 [34948] [save] guest: offer 12080129 from the host: Profile2.sav, 621273 bytes in 19 chunks, SHA-256 bf2116ab9c905d6f01159eb23c2674303cc54cbc16379234c3173472ea28db8b
+02:26:34.791 [34948] [save] guest: transfer 12080129 complete: 621273 bytes, SHA-256 verified (bf2116ab9c905d6f01159eb23c2674303cc54cbc16379234c3173472ea28db8b)
+02:26:34.799 [34948] [save] guest: stored the host's save (621273 bytes, SHA-256 bf2116ab9c905d6f01159eb23c2674303cc54cbc16379234c3173472ea28db8b, from Profile2.sav) as C:\Users\89718\OneDrive\文档\Saved Games\Hades\HadesOnline\Guest.sav; options C:\Users\89718\OneDrive\文档\Saved Games\Hades\HadesOnline\Guest.sjson (this PC's Profile2 options + host EasyMode true)
+02:26:34.799 [34948] [save] engine: profile 'Profile2' -> 'HadesOnline\Guest', ValidCheckpoint = true, DefaultLoadDevice 0000000000000000 -> local 000001A118D5E890, SetDoLoadName('HadesOnline\Guest.sav'): the game loads the copy once the main menu has gone (as after the save-slot screen)
+02:26:34.799 [34948] [lua] [save] guest: loading the host's save Profile2.sav (621273 bytes, SHA-256 bf2116ab9c905d6f01159eb23c2674303cc54cbc16379234c3173472ea28db8b, EasyMode true) from C:\Users\89718\OneDrive\文档\Saved Games\Hades\HadesOnline\Guest.sav
+02:26:34.853 [34948] [lua] [session] restored: state Connected, role guest, player 2, transport connected
+02:26:34.854 [34948] [lua] [session loopback host] restored: state Connected, role host, player 1, transport connected
+02:26:34.854 [34948] [lua] [loopback] peer restored in this Lua state: Connected
+02:26:34.977 [34948] [guard] guest: MarkAsLastLoaded('HadesOnline\Guest') skipped: activeProfile is not written while this PC plays the host's save
+02:26:35.538 [34948] [lua] [online] map RoomPreRun loaded; config option EasyMode (God Mode) = true
+02:27:41.974 [34948] [lua] [session] own main loop paused for 12281 ms (state Connected): not counted as the peer's silence
+02:27:41.974 [34948] [lua] [session loopback host] own main loop paused for 12281 ms (state Connected): not counted as the peer's silence
+02:28:06.692 [34948] [guard] guest: MarkAsLastLoaded('Profile2') skipped: activeProfile is not written while this PC plays the host's save
+02:28:13.157 [34948] [save] engine: SetDoLoadName('Profile2.sav') (ACTIVE_PROFILE 'Profile2')
+02:28:13.157 [34948] [save] guest: this PC loads its own save Profile2.sav while in guest mode: ending the guest session first (Bye to the host, disconnect, guest mode off), then the game loads it as usual
+02:28:13.181 [34948] [save] guest: stashed session, remote loadout and save-transfer state dropped (this PC loads its own save Profile2.sav)
+02:28:13.181 [34948] [guard] guest protection OFF
+02:28:13.181 [34948] [save] guest mode OFF (this PC loads its own save Profile2.sav): engine profile back to 'Profile2'
+02:28:13.181 [34948] [save] guest: session ended (Bye sent); guest mode off; the engine profile is 'Profile2'
+02:28:13.214 [34948] [lua] [online] guest session ended natively (this PC loads its own save Profile2.sav); session Idle -> Idle
+02:28:13.214 [34948] [lua] [session loopback host] restored: state Connected, role host, player 1, transport listening
+02:28:13.214 [34948] [lua] [session loopback host] Connected -> Lost (connection lost while loading)
+02:28:13.214 [34948] [lua] [loopback] peer restored in this Lua state: Lost
+02:28:13.335 [34948] [guard] sgg::ProfileManager::MarkAsLastLoaded: ACTIVE_PROFILE 'Profile2' slot 2 (guard armed)
+02:28:13.591 [34948] [lua] [online] map RoomPreRun loaded; config option EasyMode (God Mode) = true
+02:28:49.966 [34948] [lua] [session] own main loop paused for 15687 ms (state Idle): not counted as the peer's silence
+02:28:49.966 [34948] [lua] [session loopback host] own main loop paused for 15687 ms (state Lost): not counted as the peer's silence
+02:29:07.609 [34948] [lua] [session] own main loop paused for 4219 ms (state Idle): not counted as the peer's silence
+02:29:07.609 [34948] [lua] [session loopback host] own main loop paused for 4219 ms (state Lost): not counted as the peer's silence
+02:29:30.245 [34948] [net] hosting on *:27016 (max 8 peers)
+02:29:30.245 [34948] [lua] [session] Idle -> Hosting
+02:29:30.245 [34948] [lua] [menu] Host pressed
+02:29:30.662 [34948] [lua] [session] Host pressed while Hosting (role host): ignored

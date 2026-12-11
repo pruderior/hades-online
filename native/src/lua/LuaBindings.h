@@ -27,6 +27,11 @@ bool ReadFlag(const std::string &name, std::string &content);
 // Can be called again after the game recreates its state.
 void Register(lua_State *L);
 
+// Removes a key of the native stash (OnlineStash), e.g. when native code ends a
+// session that Lua would otherwise restore in the next Lua state.
+void Unstash(const std::string &key);
+bool HasStash(const std::string &key);
+
 // Closes every transport and stops input capture (mod stop / process exit).
 void Shutdown();
 

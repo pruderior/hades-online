@@ -218,6 +218,17 @@ std::vector<uint8_t> EncodeChunkMessage(uint32_t id, uint32_t index, const uint8
     return out;
 }
 
+std::vector<uint8_t> EncodeByeMessage(int playerId, const std::string &reason) {
+    std::vector<uint8_t> out;
+    PutStr(out, "Bye");
+    PutMap(out, 2);
+    PutStr(out, "p");
+    PutUInt(out, static_cast<uint64_t>(playerId));
+    PutStr(out, "reason");
+    PutStr(out, reason);
+    return out;
+}
+
 std::vector<std::vector<uint8_t>> EncodeTransfer(const Offer &offer, const std::vector<uint8_t> &bytes, int playerId) {
     std::vector<std::vector<uint8_t>> out;
     out.push_back(EncodeOfferMessage(offer, playerId));

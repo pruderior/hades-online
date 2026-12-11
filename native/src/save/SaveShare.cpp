@@ -25,6 +25,7 @@ HostStats gHost;
 
 std::array<Receiver, net::kSlotCount> gReceivers;
 GuestStats gGuest;
+std::function<void(const std::string &)> gGuestLeaveHook;
 
 uint32_t NextId() {
     if (gNextId == 0)
@@ -208,7 +209,46 @@ void ArmHostPick(bool on, int slot) {
     gHost.armed = on;
 }
 
+void SetGuestLeaveHook(std::function<void(const std::string &why)> hook) { gGuestLeaveHook = std::move(hook); }
+
+bool IsGuestCopyName(const std::string &doLoadName) {
+    return Lower(NormalizeSaveName(doLoadName)) == Lower(GuestSaveFileName());
+}
+
+// DESIGN.md 6.1 decision 11 item 5: this PC is the guest and its own save-slot
+// screen loads a save that is not the guest copy (Play -> a slot while the
+// session is still connected). The guest session ends first, so that the
+// player's own game saves as usual: Bye to the host, disconnect, guest mode off
+// (guard off, profile name restored), Lua's session forgotten.
+void LeaveGuestSessionForOwnSave(const std::string &file) {
+    const std::string why = "this PC loads its own save " + file;
+    Logf("[save] guest: %s while in guest mode: ending the guest session first (Bye to the host, disconnect, guest "
+         "mode off), then the game loads it as usual",
+         why.c_str());
+    bool byeSent = false;
+    if (auto *t = net::FindSlotTransport(net::kSessionSlot); t && t->GetState() == net::TransportState::Connected) {
+        byeSent = t->Send(net::kAllPeers, net::kChannelReliable, true, EncodeByeMessage(2, "the guest loads its own save"));
+        if (byeSent)
+            Sleep(20); // let the Bye leave before the graceful disconnect (as Session:Leave)
+    }
+    net::CloseSlot(net::kSessionSlot);
+    SlotReceiver(net::kSessionSlot).Reset();
+    ++gGuest.leftForOwnSave;
+    gGuest.leftWhy = why;
+    if (gGuestLeaveHook)
+        gGuestLeaveHook(why);
+    EndGuestMode(why);
+    Logf("[save] guest: session ended (%s); guest mode %s; the engine profile is '%s'",
+         byeSent ? "Bye sent" : "no connection to say Bye on", gGuest.mode ? "STILL ON" : "off",
+         gEngine.activeProfile ? gEngine.activeProfile().c_str() : "?");
+}
+
 void OnEngineLoadName(const std::string &doLoadName) {
+    if (gGuest.mode && !doLoadName.empty()) {
+        if (!IsGuestCopyName(doLoadName))
+            LeaveGuestSessionForOwnSave(NormalizeSaveName(doLoadName));
+        return; // a guest never sends a save
+    }
     if (!gHostArmed || doLoadName.empty())
         return;
     const std::string file = NormalizeSaveName(doLoadName);
@@ -339,6 +379,7 @@ void EndGuestMode(const std::string &why) {
 }
 
 GuestStats GetGuestStats() { return gGuest; }
+void AckGuestLeft() { gGuest.leftWhy.clear(); }
 
 void ResetForTest() {
     gHostArmed = false;

@@ -2,6 +2,13 @@
 -- Copyright (c) Uladzislau Nikalayevich <thenormalnij@gmail.com>. All rights reserved.
 -- Licensed under the MIT license. See LICENSE file in the project root for details.
 --
+-- HadesOnline: every OnUsed / OnActiveUseTarget / OnActiveUseTargetLost handler
+-- of the game goes through CoopPlayers.InteractionAllowed first (DESIGN.md 6.1
+-- decision 11, rule 1: an online puppet never triggers a local interaction - no
+-- Use, no auto-use door, weapon rack, NPC, pickup, loot or room switch, no use
+-- prompt). One choke point for all of them instead of special cases per object;
+-- upstream's UseEscapeDoor special case stays for the same-screen path.
+--
 
 ---@type CoopPlayers
 local CoopPlayers = ModRequire "../CoopPlayers.lua"
@@ -10,10 +17,18 @@ local HeroContext = ModRequire "../HeroContext.lua"
 ---@type ILootDelivery
 local LootDelivery = ModRequire "../loot/LootInterface.lua"
 
+local function Allowed(triggerArgs, kind)
+    return CoopPlayers.InteractionAllowed(triggerArgs and triggerArgs.UserId,
+        CoopPlayers.DescribeUse(triggerArgs, kind))
+end
+
 local _OnUsed = OnUsed
 OnUsed = function(args)
     if type(args[1]) == "function" then
         _OnUsed { function(triggerArgs)
+            if not Allowed(triggerArgs, "OnUsed") then
+                return
+            end
             local hero = CoopPlayers.GetHeroByUnit(triggerArgs.UserId)
             local mainHero = HeroContext.GetDefaultHero()
 
@@ -36,13 +51,11 @@ OnUsed = function(args)
         _OnUsed {
             args[1],
             function(triggerArgs)
-                local hero = CoopPlayers.GetHeroByUnit(triggerArgs.UserId)
-                local item = triggerArgs.AttachedTable
-
-                -- HadesOnline: no item sync yet (M1): the puppet never picks up items here.
-                if hero and hero ~= CoopPlayers.GetMainHero() then
+                if not Allowed(triggerArgs, "OnUsed ConsumableItems") then
                     return
                 end
+                local hero = CoopPlayers.GetHeroByUnit(triggerArgs.UserId)
+                local item = triggerArgs.AttachedTable
 
                 if not LootDelivery.CanUseHeroLoot(item, hero) then
                     return
@@ -95,11 +108,10 @@ OnUsed = function(args)
         _OnUsed({
             args[1],
             function(triggerArgs)
-                local hero = CoopPlayers.GetHeroByUnit(triggerArgs.UserId)
-                -- HadesOnline: no loot sync yet (M1): the puppet never opens boons here.
-                if hero and hero ~= CoopPlayers.GetMainHero() then
+                if not Allowed(triggerArgs, "OnUsed Loot") then
                     return
                 end
+                local hero = CoopPlayers.GetHeroByUnit(triggerArgs.UserId)
                 if not LootDelivery.CanUseHeroLoot(triggerArgs.AttachedTable, hero) then
                     return
                 end
@@ -120,6 +132,9 @@ OnUsed = function(args)
         _OnUsed({
             args[1],
             function(triggerArgs)
+                if not Allowed(triggerArgs, "OnUsed " .. tostring(args[1])) then
+                    return
+                end
                 HeroContext.RunWithHeroContext(
                     CoopPlayers.GetHeroByUnit(triggerArgs.UserId),
                     args[2],
@@ -135,6 +150,10 @@ OnActiveUseTarget = function(args)
     if type(args[1]) == "function" then
         _OnActiveUseTarget{
             function (triggerArgs)
+                -- No use prompt on this PC for what a puppet stands next to.
+                if not Allowed(triggerArgs, "OnActiveUseTarget") then
+                    return
+                end
                 local hero = CoopPlayers.GetHeroByUnit(triggerArgs.UserId)
                 local mainHero = HeroContext.GetDefaultHero()
                 local functionName = triggerArgs.AttachedTable and triggerArgs.AttachedTable.OnUsedFunctionName
@@ -149,6 +168,16 @@ OnActiveUseTarget = function(args)
                 )
             end
         }
+    elseif type(args[2]) == "function" then
+        _OnActiveUseTarget{
+            args[1],
+            function(triggerArgs)
+                if not Allowed(triggerArgs, "OnActiveUseTarget " .. tostring(args[1])) then
+                    return
+                end
+                return args[2](triggerArgs)
+            end
+        }
     else
         _OnActiveUseTarget(args)
     end
@@ -159,6 +188,9 @@ OnActiveUseTargetLost = function(args)
     if type(args[1]) == "function" then
         _OnActiveUseTargetLost {
             function(triggerArgs)
+                if not Allowed(triggerArgs, "OnActiveUseTargetLost") then
+                    return
+                end
                 local hero = CoopPlayers.GetHeroByUnit(triggerArgs.UserId)
                 local mainHero = HeroContext.GetDefaultHero()
                 local functionName = triggerArgs.AttachedTable and triggerArgs.AttachedTable.OnUsedFunctionName
@@ -171,6 +203,16 @@ OnActiveUseTargetLost = function(args)
                     args[1],
                     triggerArgs
                 )
+            end
+        }
+    elseif type(args[2]) == "function" then
+        _OnActiveUseTargetLost{
+            args[1],
+            function(triggerArgs)
+                if not Allowed(triggerArgs, "OnActiveUseTargetLost " .. tostring(args[1])) then
+                    return
+                end
+                return args[2](triggerArgs)
             end
         }
     else

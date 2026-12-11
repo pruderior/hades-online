@@ -60,6 +60,12 @@ end
 ---@private
 function SaveHooks.ApplyMainHeroDeathWorkaround()
     local hero = CurrentRun and CurrentRun.Hero
+    -- HadesOnline (0.3.1, decision 11): the second hero is the remote player's
+    -- puppet; it is never saved as this PC's hero. (The main hero is "dead" in
+    -- every House save after a run; the vanilla game saves it like that too.)
+    if CoopPlayers.OnlinePuppets then
+        return
+    end
     if hero.IsDead then
         CurrentRun.CoopWorkaroundMainHero = hero
         local safeHero = CoopPlayers.GetFirstAliveHero() or hero

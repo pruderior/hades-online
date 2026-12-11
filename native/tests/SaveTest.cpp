@@ -561,6 +561,27 @@ const char *kGuestMenu = R"LUA(
         results, requests, gi.profile, calls.profiles)
 )LUA";
 
+// [8e] after OnEngineLoadName("Profile2.sav") in guest mode (native): the host
+// got the Bye (Lost, keeps listening), this Lua state notices and goes Idle.
+const char *kGuestOwnSave = R"LUA(
+    pump({ fakeHost }, 3000, function() return fakeHost.state == "Lost" end)
+    local hostState, hostErr, listening = fakeHost.state, tostring(fakeHost.error), OnlineState(2)
+    if hostState ~= "Lost" or not hostErr:find("the guest loads its own save", 1, true) then
+        return false, "host: " .. hostState .. " (" .. hostErr .. ")"
+    end
+    if listening ~= "listening" then return false, "host transport " .. tostring(listening) end
+    local before = Online.Session.state
+    tickAll()
+    local gi = OnlineGuestInfo()
+    if Online.Session.state ~= "Idle" or gi.mode or gi.leftWhy ~= nil or gi.leftForOwnSave ~= 1 then
+        return false, string.format("guest Lua session %s -> %s, mode %s, leftWhy %s", before, Online.Session.state,
+            tostring(gi.mode), tostring(gi.leftWhy))
+    end
+    if OnlineState(1) ~= "idle" then return false, "guest transport " .. OnlineState(1) end
+    return true, string.format("host: Lost ('%s'), still listening; guest: Lua session %s -> Idle after one tick, "
+        .. "transport idle, guest mode off", hostErr, before)
+)LUA";
+
 const char *kGuestLeave = R"LUA(
     Online.Session:Leave("test")
     fakeHost:Leave()
@@ -617,6 +638,11 @@ void TestOverNetwork() {
         Check(gFake.loads == 1 && gFake.loadProfile == "HadesOnline\\Guest" && gFake.loadFile == "HadesOnline\\Guest.sav" &&
                   gFake.guestOn == 1 && GetGuestStats().previousProfile == "Profile1",
               "engine asked to load HadesOnline\\Guest.sav as profile HadesOnline\\Guest; guest mode on, own profile Profile1");
+        // This process played the guest above; the host part below needs the
+        // guest mode off (0.3.1: a save picked in guest mode ends the guest session).
+        gFake.active = GuestProfileName();
+        EndGuestMode("test");
+        Check(!gFake.guest && gFake.active == "Profile1", "EndGuestMode: protection off, engine profile back to Profile1");
         // newest-of rule and pick-time send
         fs::last_write_time(dir / "Profile2_Temp.sav", fs::file_time_type::clock::now());
         gFake.active = "Profile2";
@@ -626,9 +652,7 @@ void TestOverNetwork() {
         OnEngineLoadName("Profile9"); // not a save slot: nothing sent
         RunChunk(L, "pick-time send", kPickReceived);
         ArmHostPick(false, 2);
-        gFake.active = GuestProfileName();
-        EndGuestMode("test");
-        Check(!gFake.guest && gFake.active == "Profile1", "EndGuestMode: protection off, engine profile back to Profile1");
+        gFake.active = "Profile1";
     }
     lua_close(L);
     // own profile files: the transfer only read them (Profile2_Temp.sav: only its time was changed, by the test itself)
@@ -643,8 +667,25 @@ void TestOverNetwork() {
     gFake = Fake{};
     lua_State *G = NewState();
     RunChunk(G, "helpers", kPump);
-    if (RunChunk(G, "load scripts", kStubs) && RunChunk(G, "guest: no save-slot screen", kGuestMenu))
+    if (RunChunk(G, "load scripts", kStubs) && RunChunk(G, "guest: no save-slot screen", kGuestMenu)) {
+        // [8e] decision 11 item 5: the guest's own save-slot screen loads a save.
+        ho::Log::Write("[8e] guest mode: this PC's own save-slot screen loads a save (decision 11 item 5)");
+        const bool stashed = ho::lua::HasStash("HadesOnline.Session");
+        OnEngineLoadName("HadesOnline\\Guest.sav"); // the copy itself (quit + Online again): nothing ends
+        Check(GetGuestStats().mode && GetGuestStats().leftForOwnSave == 0 && ho::net::FindSlotTransport(1) &&
+                  ho::net::FindSlotTransport(1)->GetState() == ho::net::TransportState::Connected,
+              "loading the guest copy keeps the guest session and guest mode");
+        OnEngineLoadName("Profile2.sav"); // Play -> slot 2 while still connected
+        const auto gs = GetGuestStats();
+        Check(stashed && !gs.mode && gs.leftForOwnSave == 1 && !gFake.guest && gFake.active == "Profile1" &&
+                  !ho::lua::HasStash("HadesOnline.Session") && !ho::lua::HasStash("HadesOnline.SaveShare"),
+              "own save while guest: guest mode off, profile name back to Profile1, stashed session/save state dropped");
+        ho::Logf("  %s: own save picked in guest mode: guest mode %s, left %d ('%s'), engine profile %s, stash dropped",
+                 !gs.mode ? "ok" : "FAIL", gs.mode ? "on" : "off", gs.leftForOwnSave, gs.leftWhy.c_str(),
+                 gFake.active.c_str());
+        RunChunk(G, "host sees the guest leave, guest Lua session Idle", kGuestOwnSave);
         RunChunk(G, "guest leaves", kGuestLeave);
+    }
     lua_close(G);
     Check(gFake.loads == 1 && !gFake.guest && gFake.active == "Profile1",
           "state machine: one load of the copy, guest mode off at the end");

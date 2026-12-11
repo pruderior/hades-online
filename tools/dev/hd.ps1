@@ -4,6 +4,7 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\dev\hd.ps1 start [-Vk]       start the game (x64 or x64Vk), print pid
 #   ... hd.ps1 capture -Out <file.jpg|png> [-Scale 0.25] [-Full]
 #   ... hd.ps1 fg | windows
+#   ... hd.ps1 focus | minimize           window calls only (no input): Hades to the front / to the background
 #   ... hd.ps1 script -File <steps.txt>  |  -Steps "move 0.5 0.5","click"
 #   ... hd.ps1 close                      WM_CLOSE to the Hades window (clean shutdown)
 # Input is sent only while the Hades process owns the foreground window
@@ -41,6 +42,8 @@ if ($HadesPid -eq 0) {
 switch ($Cmd) {
     'capture' { [HadesDev]::Capture($HadesPid, $Out, $Scale, [bool]$Full) }
     'fg' { [HadesDev]::Foreground() }
+    'focus' { [HadesDev]::Focus($HadesPid) }        # window call only: bring Hades to the front
+    'minimize' { [HadesDev]::Minimize($HadesPid) }  # window call only: send Hades to the background
     'windows' { [HadesDev]::ListWindows($HadesPid) }
     'script' {
         # -Steps through "powershell -File" arrives as one string: ';' or ',' separate steps.

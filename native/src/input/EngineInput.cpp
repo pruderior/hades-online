@@ -13,6 +13,7 @@
 #include <cstring>
 
 #include "Log.h"
+#include "app/Focus.h"
 #include "input/InputModule.h"
 
 namespace ho::input::engine {
@@ -525,6 +526,29 @@ void AfterUpdate(void *self) {
         Logf("[input] control -> pad button: %s; lock-on button %s", map,
              drop ? "dropped from sent frames" : "NOT dropped (shared with another control or unbound)");
     }
+    // DESIGN.md 6.1 decision 11 rule 3: the game keeps running in the background
+    // while a session exists. The engine sets SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS,
+    // so a local gamepad would still drive the local hero then (keyboard/mouse
+    // events only reach the focused window): clear every physical pad slot (not
+    // the puppet's virtual one) and send neutral frames to the peer.
+    const bool background = app::RunInBackground();
+    if (background) {
+        auto *pads = static_cast<GamePadStateLayout *>(self);
+        for (int s = 0; s < kPadSlots; ++s) {
+            if (s == module.GetStats().slot)
+                continue;
+            std::memset(pads->mCurrent[s], 0, sizeof(pads->mCurrent[s]));
+            pads->mCurrentPressedButtonCount[s] = 0;
+        }
+    }
+    if (background != module.LocalNeutral()) {
+        module.SetLocalNeutral(background);
+        Logf("[input] window %s: %s", background ? "in the background (session active)" : "active again",
+             background ? "local gamepad slots cleared each frame, neutral input frames sent to the peer"
+                        : "local input as usual");
+    }
+    if (background && module.GetStats().capture)
+        app::CountNeutralFrame();
     LocalInput local;
     const bool want = module.WantsLocalInput();
     if (want)

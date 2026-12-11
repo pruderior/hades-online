@@ -101,6 +101,17 @@ Frame InputModule::BuildLocalFrame(const GamePadStateLayout &state, const LocalI
         f.buttons |= local.kbButtons;
     }
     f.buttons &= ~m_droppedButtons;
+    if (m_localNeutral) {
+        // Window in the background (decision 11 rule 3): nothing of what the
+        // player types or clicks in other programs reaches the peer.
+        const Frame neutral;
+        f.moveX = neutral.moveX;
+        f.moveY = neutral.moveY;
+        f.trigL = neutral.trigL;
+        f.trigR = neutral.trigR;
+        f.buttons = 0;
+        f.flags = 0;
+    }
     if (local.facingValid) {
         f.facing = WrapAngle(local.facing);
         f.flags |= kFlagFacing;

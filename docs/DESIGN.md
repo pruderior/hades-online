@@ -146,6 +146,37 @@ hades-online/
   - 待验证：自定义存档名/内存载入是否可行；Steam 云同步会不会把客机的副本传上去（两台用同一个 Steam 账号时尤其要查）；游戏内“退出到主菜单”“放弃本次逃脱”在客机上的行为。
 - 决定 10（2026-12-11，修订决定 8 的 120 秒上限）：对端 Lua 消息静默不再导致 Lost。只要传输层连着（对端进程和网络线程还在），就一直是“对端暂停”；Lost 只来自传输层断开或对端发 Bye。原因：一个人操作两台电脑、或任一台上有别的窗口抢焦点时，Hades 在后台超过两分钟很常见（0.2.1 实测即因此断线）。`PeerTimeoutMs` 改为配置项，默认 0 = 不限。
 
+- 决定 11（首次双机测试 0.3.0 之后，2026-12-11，0.3.1；证据见 `docs/M1-results.md`「0.3.1」）：
+  - 事实：(a) 0.3.0 双机测试里“换装傀儡把本机英雄的武器改了”并不是换装造成的：同屏 fork 存档时，若主英雄 `IsDead`（冥府里跑完一局后总是如此），`SaveHooks` 把第一个活着的英雄——也就是傀儡——存成 `CurrentRun.Hero`，真主英雄放进 `CurrentRun.CoopWorkaroundMainHero`；读档时 `CoopInit`（OnPreThingCreation）比 `DoPatches` 把它换回来更早，于是本机“主英雄”先是上一局的傀儡表（默认剑，aspect 按本档 `LastWeaponUpgradeData.SwordWeapon` = 4），直到庭院的 `DeathAreaRoomTransition` 才换成真英雄（弓，aspect 3）。两台读同一个档，所以都先发 `SwordWeapon|4` 再发 `BowWeapon|3`，本机单元在下一次换图前一直拿着剑。(b) 同时确有一处泄漏：读档时第二英雄在英雄上下文建立之前创建，`EquipWeaponUpgrade/AddTraitToHero` 落到本机英雄上（多出 `SwordConsecrationTrait`，`GameState.LastInteractedWeaponUpgrade` 被改）。(c) pc1 被切到卧室：pc2 的英雄读档后从卧室门口（`HeroStartPoint`）走出来，它的 HeroSnap 把 pc1 上的傀儡瞬移进庭院卧室门 421119 的自动使用范围（`AutoActivate`，140），引擎对傀儡单元触发 `OnUsed`，fork 只拦 `UseEscapeDoor`，`DeathAreaSwitchRoom` 在傀儡上下文里执行，存档并换图。单机复现：把傀儡放到门上，1.3 s 后存档、进卧室。
+  - 规则 1（傀儡只是显示）：在本机是傀儡的英雄不触发任何本机交互：Use、自动使用/触碰、门、武器架、NPC、拾取、祝福选择、换房间、使用提示都不行。唯一关口是 `CoopPlayers.InteractionAllowed(unitId)`：联机模式下（`SyncHero.Init` 打开）只有本机主英雄的单元可以，`UseHooks` 的所有 `OnUsed / OnActiveUseTarget / OnActiveUseTargetLost` 分支、`ControlHooks` 的非战斗按键（Gift、Codex、AdvancedTooltip……）都先问它，被拒的记一行日志（同一单元同一对象 5 秒一次）。同屏模式（没有 SyncHero）不受影响。远端玩家的交互以后（M2/M3）只通过显式消息到达本机。
+  - 规则 2（给傀儡换装不碰本机）：傀儡的创建和换装不读不写本机英雄和本机 GameState。`HeroContext.RunAsHero` 在上下文元表还没装上时也把 `CurrentRun.Hero` 临时设成傀儡；`SyncHero` 的 `PuppetScope` 在每条路径（包括出错）上恢复 `LastWeaponUpgradeData[武器]`（aspect 覆盖）、`LastInteractedWeaponUpgrade`、`LastPickedTraitName`、`LastAwardTrait/LastAssistTrait`、`CurrentRun.TraitCache / InvulnerableFlags / PhasingFlags`、`CurrentRoom.AcquiredSlot`；没有远端 loadout 的默认傀儡不再用本机的信物/援助（`noDefaults`）。每次创建/换装/单元初始化之后比较本机 loadout 键、武器、祝福列表和上述 GameState 字段，不同就记 `[sync] ERROR: ... changed the LOCAL hero/GameState` 两个键都写上。联机模式下存档不再把傀儡存成 `CurrentRun.Hero`；`CoopInit` 优先取 `CoopWorkaroundMainHero`，冥府换图前若主英雄不是本局英雄就纠正（兼容 0.3.0 写的档）。两人同武器同 aspect 是正常情况。
+  - 规则 3（后台继续跑）：引擎在失焦时（`WinSubProc` 处理 `WM_ACTIVATE` 记 “Window Inactive”，`sgg::App`+0x18 = 0）靠 `ConfigOptions::RequireFocusToUpdate`（默认 true）让 `ScreenManager::Update` 直接返回（不更新游戏、不调 Lua `update()`）、`App::Update` 暂停全部 FMOD 事件、渲染线程不画；全屏时 `WM_KILLFOCUS` 还会最小化窗口。会话存在时（`Connected`，含对端暂停和离线测试；由 Lua 用 `OnlineBackgroundRun` 通知原生）detour `ScreenManager::Update`，只在这一次调用期间把 `RequireFocusToUpdate` 置 false，所以模拟、Lua tick、输入复制继续，音频暂停和最小化保持原样；没有会话时行为与原版相同。窗口不在前台时，本机所有实体手柄槽每帧清零（引擎设置了 `SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS`，否则后台手柄会驱动本机英雄），发给对端的输入帧只保留朝向；键鼠事件 SDL 只发给有焦点的窗口。
+  - 规则 4：已在 Hosting / Handshake / Connected 时再按 Host 什么也不做（日志记一次），不再重启主机。
+  - 规则 5（补 0.3.0 的缺口）：本机处于客机模式时，若自己的存档界面让引擎读一个不是客机副本的存档（`SetDoLoadName` 钩子），先结束客机会话：发 Bye、断开、关客机模式（关保护、恢复 profile 名）、丢掉 stash 里的会话，然后照常读档，玩家自己的存档照常保存。主机显示客机离开并继续监听（0.3.0 行为）。
+  - 协议版本仍为 3（没有新消息、没有改消息）；mod 版本 0.3.1，与 0.3.0 互相拒绝（mod version mismatch）。
+  - 规则 3 的补充（实现时发现）：全屏失焦会最小化，而最小化时 The Forge 的主循环根本不调 `Update`，所以另 detour `handleMessages`，会话存在且窗口最小化时每 16 ms 调一次 `sgg::App::Update`（只模拟，不画）。任何一处读写出错就关闭该功能，退回原版行为。
+- 决定 12（用户 2026-12-11 提出：最多 4 人；取代第 3 节的“2 人”）：
+  - 规模：主机 + 最多 3 个客机。星形拓扑：客机只连主机，客机之间的 `Input / HeroSnap / Loadout / HeroEvent` 由主机按 `playerId` 转发（不可靠消息原样转发、保留原序号，不在主机上重排）。主机分配 `playerId` 1..4，1 是主机。
+  - 每台电脑：1 个本机英雄 + 最多 3 个傀儡。傀儡的虚拟手柄槽按 `playerId` 固定分配（引擎 4 个手柄槽；本机用键鼠或实体手柄占 1 个，其余给傀儡；本机实体手柄所在槽与傀儡槽冲突时把傀儡挪到空槽）。原生的输入发送/注入/抖动缓冲、`SyncHero` 的 loadout、快照、纠正、统计全部按 `playerId` 建表；fork 里写死“第 2 人”的地方（`Hero2`、`GetHero(2)`、`SecondPlayerUI`、`DamageHooks`、`UIHooks`，约 25 处）改成遍历。
+  - 会话：主机端按对端各有一套握手/存活状态；客机中途加入、离开只增删对应傀儡，不影响其他人。存档（决定 9）发给每个新加入的客机。敌人血量倍率 = 1 + 0.5 ×（人数 − 1），在主机上乘。
+  - 以后所有协议（M2 的房间/敌人同步在内）都按 N 人设计：消息带 `playerId`，主机是唯一权威和唯一转发点。
+  - 验证方式：用户只有两台电脑，3–4 人用单进程回环（一个游戏里跑主机 + 多个客机端）和自测覆盖，真实 4 人要等 Steam 好友联机。
+- 决定 13（用户 2026-12-11 提出：主机建房，其他人通过 Steam 好友加入；原属 M4，提前）：
+  - 传输：新增 `SteamTransport`，与 `EnetTransport` 并列在 `ITransport` 之后，上层不变。用游戏自带的 `steam_api64.dll`（SteamNetworkingSockets012、ISteamMatchmaking、ISteamFriends，扁平 C 接口，自己写最小声明，不引入也不分发 Steamworks SDK 头文件）。连接用 `ISteamNetworkingSockets::CreateListenSocketP2P / ConnectP2P`（按 SteamID，走 Steam 中继，不需要 IP 和端口映射）。
+  - 发现与加入：主机建好友可见的大厅（`CreateLobby`，上限 4，大厅数据里写 mod 版本和协议版本）；主机在 Online 页面点“邀请好友”打开 Steam 邀请界面（`ActivateGameOverlayInviteDialog`），并设置 rich presence 让好友列表出现“加入游戏”。客机通过 `GameLobbyJoinRequested_t` / `GameRichPresenceJoinRequested_t` 回调得到大厅，进大厅读主机 SteamID 后 P2P 连接；游戏未启动时点加入，Steam 会带 `+connect_lobby` 启动，mod 启动后读启动参数自动加入。
+  - 回调：游戏自己调用 `SteamAPI_RunCallbacks`，mod 用 `SteamAPI_RegisterCallback` 注册（需要与 `CCallbackBase` 二进制布局一致的对象）。若不可行，退路是自己轮询大厅状态。
+  - 玩家名用 Steam 昵称（`GetFriendPersonaName`）。IP 直连保留为局域网/开发用的备选入口。
+  - 前提：每人一个拥有 Hades 的 Steam 账号。pc1（…7244）与 pc2（…6585）是不同账号，可以在这两台上测。
+  - 待验证：在本游戏 appid 下建大厅和中继连通是否实际可用；Steam overlay 未启用时的邀请途径；回调注册的二进制兼容。
+- 决定 14（用户 2026-12-11 提出：别人的血条界面可以简化）：
+  - 联机模式下不显示 fork 的第二玩家整套 HUD（右下角的血条、死亡抗拒、弹药等）。每个远端英雄只有头顶一条细血条加名字，跟随单位；血量来自 `HeroSnap`（已含血量，补上最大血量）。倒地/死亡用血条变灰表示。本机 HUD 不变。
+  - 同屏模式（非联机）保留 fork 原有界面。
+- 决定 15（0.3.1 留下的三个问题，定给 M2/M3）：
+  - 本机英雄死亡而傀儡还活着时，fork 会把英雄上下文切给傀儡：联机模式下禁止。本机英雄的死亡只由本机处理；其余玩家都活着时的观战/复活规则在 M3 定。
+  - 联机模式下存档不保存任何傀儡（`CurrentRun.Hero2` 等），读档时遇到旧档里的傀儡数据直接丢弃；傀儡永远由会话状态重建。
+  - 需要“第二个英雄”参与的流程（出口门、祝福掉落）一律通过显式消息，由主机裁决，不靠傀儡触发本机交互。
+- 顺序（2026-12-11）：0.3.1 缺陷修复 → 0.4.0 多人（决定 12）+ 简化血条（决定 14）→ 0.5.0 Steam 建房与好友加入（决定 13）→ M2 房间/敌人同步 → M3。把多人放在 M2 之前，是因为同步协议要按 N 人设计。
+
 ## 7. 主要风险
 
 | 风险 | 应对 |

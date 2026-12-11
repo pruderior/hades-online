@@ -15,6 +15,7 @@
 #include <sstream>
 
 #include "Log.h"
+#include "app/Focus.h"
 #include "input/InputModule.h"
 #include "lua/LuaApi.h"
 #include "lua/LuaCodec.h"
@@ -499,6 +500,31 @@ int L_OnlineInputStats(lua_State *L) {
     return 1;
 }
 
+// ------------------------------------------------------------ background running
+
+// OnlineBackgroundRun(on [, why]) -- decision 11 rule 3: keep the game running
+// while its window is in the background (on while the session is Connected).
+int L_OnlineBackgroundRun(lua_State *L) {
+    app::SetSessionActive(lua_toboolean(L, 1) != 0, lua_type(L, 2) == LUA_TSTRING ? StringArg(L, 2) : "lua");
+    return 0;
+}
+
+// OnlineFocusInfo() -> { session, hooked, window (-1 unknown | 0 inactive | 1 active), backgroundFrames,
+//                        backgroundSpells, pausedSpells, neutralFrames }
+int L_OnlineFocusInfo(lua_State *L) {
+    const auto s = app::GetStats();
+    lua_createtable(L, 0, 8);
+    const int t = lua_gettop(L);
+    SetBoolField(L, t, "session", s.session);
+    SetBoolField(L, t, "hooked", s.hooked);
+    SetNumberField(L, t, "window", s.window);
+    SetNumberField(L, t, "backgroundFrames", static_cast<double>(s.backgroundFrames));
+    SetNumberField(L, t, "backgroundSpells", static_cast<double>(s.backgroundSpells));
+    SetNumberField(L, t, "pausedSpells", static_cast<double>(s.pausedSpells));
+    SetNumberField(L, t, "neutralFrames", static_cast<double>(s.neutralFrames));
+    return 1;
+}
+
 struct Fn {
     const char *name;
     lua_CFunction fn;
@@ -527,6 +553,8 @@ constexpr Fn kFunctions[] = {
     {"OnlineInputConfigure", L_OnlineInputConfigure},
     {"OnlineInputCalibrate", L_OnlineInputCalibrate},
     {"OnlineInputStats", L_OnlineInputStats},
+    {"OnlineBackgroundRun", L_OnlineBackgroundRun},
+    {"OnlineFocusInfo", L_OnlineFocusInfo},
 };
 
 } // namespace
@@ -546,6 +574,9 @@ bool ReadFlag(const std::string &name, std::string &content) {
     return true;
 }
 
+void Unstash(const std::string &key) { gStash.erase(key); }
+bool HasStash(const std::string &key) { return gStash.count(key) != 0; }
+
 void SetConfig(const BindingConfig &config) { gConfig = config; }
 const BindingConfig &GetConfig() { return gConfig; }
 void SetInputHooked(bool hooked) { gConfig.inputHooked = hooked; }
@@ -554,6 +585,13 @@ void Register(lua_State *L) {
     for (const auto &f : kFunctions)
         lua_register(L, f.name, f.fn);
     save::RegisterSaveFunctions(L);
+    // Decision 11 item 5: when native code ends the guest session (the guest loads
+    // its own save), the next Lua state must not restore it from the stash.
+    save::SetGuestLeaveHook([](const std::string &why) {
+        for (const char *key : {"HadesOnline.Session", "HadesOnline.RemoteLoadout", "HadesOnline.SaveShare"})
+            gStash.erase(key);
+        Logf("[save] guest: stashed session, remote loadout and save-transfer state dropped (%s)", why.c_str());
+    });
 }
 
 void Shutdown() {
@@ -565,6 +603,7 @@ void ResetForTest() {
     gSelfTestClaimed = false;
     gStash.clear();
     save::ResetForTest();
+    app::ResetForTest();
 }
 
 } // namespace ho::lua

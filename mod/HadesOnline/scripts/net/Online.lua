@@ -98,11 +98,22 @@ local SaveShare = ModRequire "SaveShare.lua"
 Online.SaveShare = SaveShare
 SaveShare.Init(Online)
 
+-- DESIGN.md 6.1 decision 11 rule 3: while the session is Connected (peer
+-- stalled included, offline test included) the game keeps running when its
+-- window is in the background; otherwise it pauses as shipped. Native state,
+-- so it survives Lua state rebuilds; set on every change and after a restore.
+local function UpdateBackgroundRun(session, why)
+	if type(OnlineBackgroundRun) == "function" then
+		OnlineBackgroundRun(session.state == Session.State.Connected, why)
+	end
+end
+
 Online.Session = Session.new {
 	slot = 1,
 	timeouts = { PeerTimeoutMs = peerTimeoutMs },
 	onMessage = dispatch,
 	onStateChanged = function(session, old, new)
+		UpdateBackgroundRun(session, "session " .. tostring(old) .. " -> " .. tostring(new))
 		if new == Session.State.Idle or new == Session.State.Lost or new == Session.State.Error then
 			ClearRemoteLoadout("session " .. tostring(old) .. " -> " .. tostring(new))
 		end
@@ -118,6 +129,7 @@ Online.Session = Session.new {
 	end,
 }
 Online.Session:Restore()
+UpdateBackgroundRun(Online.Session, "session " .. tostring(Online.Session.state) .. " in a new Lua state")
 -- A stash left from a session that ended in an earlier Lua state.
 if Online.Session.state ~= Session.State.Connected and Online.Session.state ~= Session.State.Handshake then
 	ClearRemoteLoadout("no session after restore (" .. tostring(Online.Session.state) .. ")")
@@ -145,7 +157,25 @@ function Online.DevMode()
 	return nil
 end
 
+-- Decision 11 item 5: HadesOnline.dll ended the guest session because this PC's
+-- own save-slot screen loaded one of its own saves (Bye sent, disconnected,
+-- guest mode off). This Lua state (if it still ticks) forgets it too.
+local function CheckGuestLeft()
+	if type(OnlineGuestInfo) ~= "function" then return end
+	local gi = OnlineGuestInfo()
+	if not gi or not gi.leftWhy then return end
+	OnlineGuestLeftAck()
+	OnlineLog("[online] guest session ended natively (" .. tostring(gi.leftWhy) .. "); session " .. tostring(Online.Session.state)
+		.. " -> Idle")
+	if Online.Session.state ~= Session.State.Idle then
+		Online.Session:Leave("the guest loads its own save")
+	end
+end
+Online.CheckGuestLeft = CheckGuestLeft
+pcall(CheckGuestLeft)
+
 Ticker.Add("session", function()
+	CheckGuestLeft()
 	Online.Session:Tick()
 	SaveShare.Tick(Online.Session)
 end)

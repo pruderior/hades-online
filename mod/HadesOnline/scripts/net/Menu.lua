@@ -196,8 +196,9 @@ function Menu.OpenPage(name)
 	local hostBtn = CreateGUIComponentButton(menu)
 	hostBtn:SetText(string.format("Host (UDP port %d)", cfg.Host.Port))
 	Menu.PressHost = function()
-		OnlineLog("[menu] Host pressed")
-		Online.Session:Host(cfg.Host.Port, cfg.Host.BindAddress ~= "" and cfg.Host.BindAddress or nil)
+		-- 0.3.1: Host while hosting / connected is a no-op (Session:Host logs it once).
+		local _, ignored = Online.Session:Host(cfg.Host.Port, cfg.Host.BindAddress ~= "" and cfg.Host.BindAddress or nil)
+		if not ignored then OnlineLog("[menu] Host pressed") end
 		Menu.Tick()
 	end
 	hostBtn:AddActivationHandler(Menu.PressHost)

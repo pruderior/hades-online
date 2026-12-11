@@ -23,12 +23,16 @@
 #include <lua.hpp>
 
 #include <cstdio>
+#include <cmath>
 #include <cstring>
+#include <memory>
 #include <random>
 #include <string>
 #include <vector>
 
 #include "Log.h"
+#include "app/Focus.h"
+#include "input/InputModule.h"
 #include "TestUtil.h"
 #include "dev/SaveGuardRules.h"
 #include "lua/LuaApi.h"
@@ -629,6 +633,159 @@ int main(int argc, char **argv) {
         Check(!ReadEastlString(junk, s3) && !ReadEastlString(nullptr, s3), "eastl junk rejected");
         ho::Logf("  %s: %zu path cases, profile names, write-open rules, eastl SSO/heap strings", bad ? "FAIL" : "ok",
                  std::size(cases));
+    }
+
+    // [9] background running state (app/Focus.h, decision 11 rule 3) and its Lua side
+    {
+        ho::Log::Write("[9] background running while a session exists (decision 11 rule 3)");
+        ho::app::ResetForTest();
+        int window = -1;
+        Check(!ho::app::RunInBackground() && ho::app::WindowActive() == -1, "focus: no reader -> unknown, not in background");
+        ho::app::SetWindowActiveReader([&window] { return window; });
+        window = 1;
+        ho::app::SetSessionActive(true, "test");
+        Check(!ho::app::RunInBackground(), "focus: session + active window -> runs normally");
+        window = 0;
+        Check(ho::app::RunInBackground(), "focus: session + inactive window -> runs in the background");
+        ho::app::NoteFrame(1, false, 1000);
+        ho::app::NoteFrame(0, true, 1016);
+        ho::app::NoteFrame(0, true, 1032);
+        ho::app::NoteFrame(1, false, 1048);
+        ho::app::SetSessionActive(false, "test");
+        Check(!ho::app::RunInBackground(), "focus: no session + inactive window -> paused as shipped");
+        ho::app::NoteFrame(0, false, 2000);
+        const auto st = ho::app::GetStats();
+        Check(st.backgroundFrames == 2 && st.backgroundSpells == 1 && st.pausedSpells == 1 && !st.session,
+              "focus stats: 2 background frames, 1 background spell, 1 paused spell");
+        // Lua: Online.lua drives it from the session state (Connected = on).
+        lua_State *L = luaL_newstate();
+        luaL_openlibs(L);
+        ho::lua::Register(L);
+        const char *code = R"LUA(
+            OnlineBackgroundRun(true, "test on")
+            local a = OnlineFocusInfo()
+            OnlineBackgroundRun(false, "test off")
+            local b = OnlineFocusInfo()
+            if not a.session or b.session or b.window ~= 0 then return false, "OnlineFocusInfo: " .. tostring(a.session) .. "/" .. tostring(b.session) end
+            return true, "OnlineBackgroundRun / OnlineFocusInfo: session on/off seen, window " .. b.window
+        )LUA";
+        if (luaL_loadstring(L, code) != LUA_OK || lua_pcall(L, 0, 2, 0) != LUA_OK) {
+            Check(false, std::string("focus Lua test error: ") + lua_tostring(L, -1));
+        } else {
+            Check(lua_toboolean(L, -2) != 0, std::string("focus Lua: ") + lua_tostring(L, -1));
+            ho::Logf("  %s: %s", lua_toboolean(L, -2) ? "ok" : "FAIL", lua_tostring(L, -1));
+        }
+        lua_close(L);
+        ho::app::ResetForTest();
+        ho::Logf("  ok: RunInBackground only with a session and an inactive window; frames/spells counted");
+
+        // Neutral input frames while in the background: buttons and sticks cleared, facing kept.
+        {
+            auto &m = ho::input::InputModule::Instance();
+            auto pads = std::make_unique<ho::input::GamePadStateLayout>();
+            std::memset(pads.get(), 0, sizeof(*pads));
+            ho::input::LocalInput local;
+            local.kbValid = true;
+            local.kbMoveX = 1.0f;
+            local.kbButtons = ho::input::ButtonBit(52);
+            local.facingValid = true;
+            local.facing = 1.0f;
+            const auto a = m.BuildLocalFrame(*pads, local);
+            m.SetLocalNeutral(true);
+            const auto b = m.BuildLocalFrame(*pads, local);
+            m.SetLocalNeutral(false);
+            const bool ok = a.buttons != 0 && a.moveX == 1.0f && b.buttons == 0 && b.moveX == 0.0f && b.moveY == 0.0f &&
+                            b.trigL == 0.0f && b.trigR == 0.0f && std::fabs(b.facing - 1.0f) < 1e-6f;
+            Check(ok, "neutral frame in the background: buttons/sticks cleared, facing kept");
+            ho::Logf("  %s: frame normally buttons 0x%08x move %.1f; in the background buttons 0x%08x move %.1f, facing %.2f kept",
+                     ok ? "ok" : "FAIL", a.buttons, a.moveX, b.buttons, b.moveX, b.facing);
+        }
+    }
+
+    // [10] decision 11 rule 1: the interaction gate of the coop fork (CoopPlayers +
+    // hooks/UseHooks.lua + hooks/ControlHooks.lua) with stubbed engine triggers.
+    {
+        ho::Log::Write("[10] puppet interaction gate (decision 11 rule 1)");
+        lua_State *L = luaL_newstate();
+        luaL_openlibs(L);
+        ho::lua::Register(L);
+        const char *code = R"LUA(
+            local root = OnlineModDir() .. "/scripts/coop/"
+            local cache, stack = {}, { root }
+            function ModRequire(p)
+                local full = stack[#stack] .. p
+                local n
+                repeat full, n = full:gsub("/[^/%.][^/]*/%.%./", "/", 1) until n == 0
+                if cache[full] == nil then
+                    stack[#stack + 1] = full:match("^(.*/)")
+                    local f = assert(loadfile(full))
+                    local r = f()
+                    stack[#stack] = nil
+                    cache[full] = r == nil and true or r
+                end
+                return cache[full]
+            end
+            -- engine triggers: remember the handlers the game would register
+            local reg = {}
+            local function trigger(kind)
+                return function(args) reg[#reg + 1] = { kind = kind, name = type(args[1]) == "string" and args[1] or nil,
+                    fn = type(args[1]) == "function" and args[1] or args[2] } end
+            end
+            OnUsed, OnActiveUseTarget, OnActiveUseTargetLost, OnControlPressed = trigger("OnUsed"), trigger("OnActiveUseTarget"),
+                trigger("OnActiveUseTargetLost"), trigger("OnControlPressed")
+            for _, n in ipairs({ "AddInputBlock", "RemoveInputBlock", "NotifyOnControlPressed" }) do _G[n] = function() end end
+            _threads = {}
+            function resume(co, t) return coroutine.resume(co) end
+            local CoopPlayers = ModRequire "CoopPlayers.lua"
+            ModRequire "hooks/UseHooks.lua"
+            ModRequire "hooks/ControlHooks.lua"
+            -- what the game registers (after the fork wrapped the triggers)
+            local calls = {}
+            local function h(tag) return function(t) calls[#calls + 1] = tag end end
+            OnUsed { h("generic") }                        -- obstacles: doors (DeathAreaSwitchRoom), statues, ...
+            OnUsed { "WeaponKit01", h("rack") }
+            OnUsed { "Loot", h("loot") }
+            OnUsed { "ConsumableItems", h("item") }
+            OnUsed { "NPCs", h("npc") }
+            OnActiveUseTarget { h("prompt") }
+            OnControlPressed { "Gift", h("gift") }
+            OnControlPressed { "Rush Attack1 Attack2 Attack3 AutoLock Shout", h("combat") }
+            local main, puppet = { ObjectId = 40000, Weapons = {} }, { ObjectId = 39999, Weapons = {} }
+            CoopPlayers.CoopHeroes[1], CoopPlayers.CoopHeroes[2] = main, puppet
+            CoopPlayers.PlayerUnitIdToHero[40000], CoopPlayers.PlayerUnitIdToHero[39999] = main, puppet
+            local LootDelivery = ModRequire "loot/LootInterface.lua"
+            LootDelivery.CanUseHeroLoot = function() return true end
+            local function fire(user, playerIndex)
+                calls = {}
+                for _, r in ipairs(reg) do
+                    local args = { UserId = user, mPlayerIndex = playerIndex,
+                        AttachedTable = { Name = r.name or "Obstacle", OnUsedFunctionName = r.name == nil and "DeathAreaSwitchRoom" or nil } }
+                    r.fn(args)
+                end
+                table.sort(calls)
+                return table.concat(calls, ",")
+            end
+            local sameScreen = fire(39999, 2)               -- upstream same-screen coop: everyone may act
+            CoopPlayers.OnlinePuppets = true                -- SyncHero.Init (online session)
+            local byPuppet = fire(39999, 2)
+            local byUnknown = fire(12345, 3)
+            local byMain = fire(40000, 1)
+            local all = "combat,generic,gift,item,loot,npc,prompt,rack"
+            if sameScreen ~= all then return false, "same-screen: " .. sameScreen end
+            if byPuppet ~= "combat" then return false, "online puppet triggered: " .. byPuppet end
+            if byUnknown ~= "" then return false, "unknown unit triggered: " .. byUnknown end
+            if byMain ~= all then return false, "local hero: " .. byMain end
+            return true, string.format("%d engine handlers: same-screen puppet -> %s; online puppet -> '%s' only (blocked %d, "
+                .. "logged); unknown unit -> none; this PC's hero -> all", #reg, sameScreen, byPuppet, CoopPlayers.BlockedCount)
+        )LUA";
+        if (luaL_loadstring(L, code) != LUA_OK || lua_pcall(L, 0, 2, 0) != LUA_OK) {
+            Check(false, std::string("gate Lua test error: ") + lua_tostring(L, -1));
+            ho::Logf("  FAIL: gate test error: %s", lua_tostring(L, -1));
+        } else {
+            Check(lua_toboolean(L, -2) != 0, std::string("gate: ") + lua_tostring(L, -1));
+            ho::Logf("  %s: %s", lua_toboolean(L, -2) ? "ok" : "FAIL", lua_tostring(L, -1));
+        }
+        lua_close(L);
     }
 
     ho::Logf("RESULT: %s (%d checks, %d failed)", gFailures ? "FAIL" : "PASS", gChecks, gFailures);

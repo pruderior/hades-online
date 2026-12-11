@@ -117,8 +117,19 @@ struct GuestStats {
     int stores = 0, loads = 0;
     std::string previousProfile; // the guest's own profile before the switch (never written)
     std::string lastError;
+    int leftForOwnSave = 0;      // guest sessions ended because this PC loaded its own save
+    std::string leftWhy;         // ... the last reason (Lua acknowledges it, see OnlineGuestLeftAck)
 };
 GuestStats GetGuestStats();
+void AckGuestLeft(); // clears leftWhy
+
+// DESIGN.md 6.1 decision 11 item 5. Called from OnEngineLoadName when the engine
+// is told to load a save while this PC is in guest mode: anything but the guest
+// copy ends the guest session first (Bye on the session transport slot,
+// disconnect, `hook` (Lua bindings: forget the stashed session), guest mode off).
+bool IsGuestCopyName(const std::string &doLoadName);
+void LeaveGuestSessionForOwnSave(const std::string &file);
+void SetGuestLeaveHook(std::function<void(const std::string &why)> hook);
 
 void ResetForTest();
 

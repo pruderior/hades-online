@@ -1,0 +1,87 @@
+# Rule 3 (background running), 0.3.1
+## run 5, echo session, Hades minimised 02:24:14-02:24:50 (hd.ps1 minimize/focus, window calls only)
+02:24:07.667 [32584] [lua] [sync] offline map RoomPreRun; snaps 0 applied 0; corrections smooth 0 teleport 0, last drift 0; input sent 1351 packets 1351/1339 recv 1339 injected 1337 lost 0 skipped 0 held 0 late 0 dup 2675 depth 2; puppet re-equips 1
+02:24:11.685 [32584] [lua] [tick] alive: 1237 ticks so far (calls from update(): 1807, native: 0)
+02:24:12.667 [32584] [lua] [sync] offline map RoomPreRun; snaps 0 applied 0; corrections smooth 0 teleport 0, last drift 0; input sent 1801 packets 1801/1789 recv 1789 injected 1787 lost 0 skipped 0 held 0 late 0 dup 3575 depth 2; puppet re-equips 1
+02:24:14.387 [32584] [focus] window minimised during an online session: the game keeps simulating (sgg::App::Update every 16 ms, nothing drawn)
+02:24:14.404 [32584] [input] window in the background (session active): local gamepad slots cleared each frame, neutral input frames sent to the peer
+02:24:14.404 [32584] [focus] window inactive: online session active, the game keeps running in the background (local input neutral; the engine pauses audio as shipped)
+02:24:17.656 [32584] [lua] [sync] offline map RoomPreRun; snaps 0 applied 0; corrections smooth 0 teleport 0, last drift 0; input sent 2087 packets 2087/2081 recv 2081 injected 2073 lost 0 skipped 6 held 0 late 0 dup 4159 depth 2; puppet re-equips 1
+02:24:21.687 [32584] [lua] [tick] alive: 1696 ticks so far (calls from update(): 2342, native: 0)
+02:24:22.655 [32584] [lua] [sync] offline map RoomPreRun; snaps 0 applied 0; corrections smooth 0 teleport 0, last drift 0; input sent 2287 packets 2287/2281 recv 2281 injected 2273 lost 0 skipped 6 held 0 late 0 dup 4559 depth 2; puppet re-equips 1
+02:24:27.655 [32584] [lua] [sync] offline map RoomPreRun; snaps 0 applied 0; corrections smooth 0 teleport 0, last drift 0; input sent 2487 packets 2487/2481 recv 2481 injected 2473 lost 0 skipped 6 held 0 late 0 dup 4959 depth 2; puppet re-equips 1
+02:24:31.686 [32584] [lua] [tick] alive: 2096 ticks so far (calls from update(): 2742, native: 0)
+02:24:32.654 [32584] [lua] [sync] offline map RoomPreRun; snaps 0 applied 0; corrections smooth 0 teleport 0, last drift 0; input sent 2687 packets 2687/2681 recv 2681 injected 2673 lost 0 skipped 6 held 0 late 0 dup 5359 depth 2; puppet re-equips 1
+02:24:37.655 [32584] [lua] [sync] offline map RoomPreRun; snaps 0 applied 0; corrections smooth 0 teleport 0, last drift 0; input sent 2887 packets 2887/2881 recv 2881 injected 2873 lost 0 skipped 6 held 0 late 0 dup 5759 depth 2; puppet re-equips 1
+02:24:41.687 [32584] [lua] [tick] alive: 2496 ticks so far (calls from update(): 3142, native: 0)
+02:24:42.655 [32584] [lua] [sync] offline map RoomPreRun; snaps 0 applied 0; corrections smooth 0 teleport 0, last drift 0; input sent 3087 packets 3087/3081 recv 3081 injected 3073 lost 0 skipped 6 held 0 late 0 dup 6159 depth 2; puppet re-equips 1
+02:24:47.654 [32584] [lua] [sync] offline map RoomPreRun; snaps 0 applied 0; corrections smooth 0 teleport 0, last drift 0; input sent 3287 packets 3287/3281 recv 3281 injected 3273 lost 0 skipped 6 held 0 late 0 dup 6559 depth 2; puppet re-equips 1
+02:24:50.140 [32584] [focus] window no longer minimised: 1430 simulation steps were run while it was
+02:24:50.140 [32584] [input] window active again: local input as usual
+02:24:50.140 [32584] [focus] window active again after 35734 ms in the background (1430 frames simulated meanwhile)
+02:24:51.687 [32584] [lua] [tick] alive: 2929 ticks so far (calls from update(): 3621, native: 0)
+02:24:52.670 [32584] [lua] [sync] offline map RoomPreRun; snaps 0 applied 0; corrections smooth 0 teleport 0, last drift 0; input sent 3615 packets 3615/3604 recv 3604 injected 3601 lost 0 skipped 6 held 6 late 0 dup 7205 depth 3; puppet re-equips 1
+02:24:57.670 [32584] [lua] [sync] offline map RoomPreRun; snaps 0 applied 0; corrections smooth 0 teleport 0, last drift 0; input sent 4065 packets 4065/4054 recv 4054 injected 4051 lost 0 skipped 6 held 6 late 0 dup 8105 depth 3; puppet re-equips 1
+02:25:01.685 [32584] [lua] [tick] alive: 3546 ticks so far (calls from update(): 4520, native: 0)
+02:25:02.670 [32584] [lua] [sync] offline map RoomPreRun; snaps 0 applied 0; corrections smooth 0 teleport 0, last drift 0; input sent 4515 packets 4515/4504 recv 4504 injected 4501 lost 0 skipped 6 held 6 late 0 dup 9005 depth 3; puppet re-equips 1
+02:25:07.671 [32584] [lua] [sync] offline map RoomPreRun; snaps 0 applied 0; corrections smooth 0 teleport 0, last drift 0; input sent 4965 packets 4965/4953 recv 4953 injected 4951 lost 0 skipped 6 held 6 late 0 dup 9903 depth 2; puppet re-equips 1
+02:25:11.685 [32584] [lua] [tick] alive: 4167 ticks so far (calls from update(): 5420, native: 0)
+02:25:12.671 [32584] [lua] [sync] offline map RoomPreRun; snaps 0 applied 0; corrections smooth 0 teleport 0, last drift 0; input sent 5415 packets 5415/5404 recv 5404 injected 5401 lost 0 skipped 6 held 6 late 0 dup 10805 depth 3; puppet re-equips 1
+02:25:17.670 [32584] [lua] [sync] offline map RoomPreRun; snaps 0 applied 0; corrections smooth 0 teleport 0, last drift 0; input sent 5865 packets 5865/5854 recv 5854 injected 5851 lost 0 skipped 6 held 6 late 0 dup 11705 depth 3; puppet re-equips 1
+02:25:21.685 [32584] [lua] [tick] alive: 4786 ticks so far (calls from update(): 6320, native: 0)
+02:25:22.671 [32584] [lua] [sync] offline map RoomPreRun; snaps 0 applied 0; corrections smooth 0 teleport 0, last drift 0; input sent 6315 packets 6315/6303 recv 6303 injected 6301 lost 0 skipped 6 held 6 late 0 dup 12603 depth 2; puppet re-equips 1
+02:25:27.671 [32584] [lua] [sync] offline map RoomPreRun; snaps 0 applied 0; corrections smooth 0 teleport 0, last drift 0; input sent 6765 packets 6765/6754 recv 6754 injected 6751 lost 0 skipped 6 held 6 late 0 dup 13505 depth 3; puppet re-equips 1
+02:25:31.687 [32584] [lua] [tick] alive: 5405 ticks so far (calls from update(): 7220, native: 0)
+02:25:32.671 [32584] [lua] [sync] offline map RoomPreRun; snaps 0 applied 0; corrections smooth 0 teleport 0, last drift 0; input sent 7215 packets 7215/7204 recv 7204 injected 7201 lost 0 skipped 6 held 6 late 0 dup 14405 depth 3; puppet re-equips 1
+02:25:37.672 [32584] [lua] [sync] offline map RoomPreRun; snaps 0 applied 0; corrections smooth 0 teleport 0, last drift 0; input sent 7665 packets 7665/7654 recv 7654 injected 7651 lost 0 skipped 6 held 6 late 0 dup 15305 depth 3; puppet re-equips 1
+02:25:41.687 [32584] [lua] [tick] alive: 6025 ticks so far (calls from update(): 8120, native: 0)
+02:25:42.671 [32584] [lua] [sync] offline map RoomPreRun; snaps 0 applied 0; corrections smooth 0 teleport 0, last drift 0; input sent 8115 packets 8115/8104 recv 8104 injected 8101 lost 0 skipped 6 held 6 late 0 dup 16205 depth 3; puppet re-equips 1
+02:25:47.671 [32584] [lua] [sync] offline map RoomPreRun; snaps 0 applied 0; corrections smooth 0 teleport 0, last drift 0; input sent 8565 packets 8565/8553 recv 8553 injected 8551 lost 0 skipped 6 held 6 late 0 dup 17103 depth 2; puppet re-equips 1
+## run 6, loopback guest session (real ENet session, Connected), minimised 02:26:47-02:27:23
+02:26:20.723 [34948] [focus] detour on sgg::ScreenManager::Update; RequireFocusToUpdate = true, window active = -1: while an online session exists the game keeps running in the background
+02:26:20.723 [34948] [focus] detour on handleMessages (The Forge main loop); minimised now = -1: while an online session exists a minimised game keeps simulating without drawing
+02:26:23.925 [34948] [lua] [tick] alive: 1 ticks so far (calls from update(): 0, native: 1)
+02:26:33.923 [34948] [lua] [tick] alive: 316 ticks so far (calls from update(): 0, native: 316)
+02:26:34.723 [34948] [focus] online session active (session Handshake -> Connected): the game keeps running while its window is in the background
+02:26:35.683 [34948] [lua] [sync] sent loadout BowWeapon|3|ShopDurationTrait|ThanatosAssistTrait
+02:26:35.683 [34948] [lua] [sync] map RoomPreRun; HeroSnap sent 1 recv 0; corrections smooth 0 teleport 0 (other map 0), last drift 0; input sent 0 recv 0 injected 0 dropped 0 depth 0; RTT nil ms; peer ok; re-equips 0
+02:26:35.683 [34948] [lua] [tick] alive: 1 ticks so far (calls from update(): 1, native: 0)
+02:26:40.672 [34948] [lua] [sync] map RoomPreRun; HeroSnap sent 80 recv 0; corrections smooth 0 teleport 0 (other map 0), last drift 0; input sent 360 recv 0 injected 0 dropped 0 depth 0; RTT 32 ms; peer ok; re-equips 0
+02:26:45.672 [34948] [lua] [sync] map RoomPreRun; HeroSnap sent 159 recv 0; corrections smooth 0 teleport 0 (other map 0), last drift 0; input sent 810 recv 0 injected 0 dropped 0 depth 0; RTT 32 ms; peer ok; re-equips 0
+02:26:45.672 [34948] [lua] [tick] alive: 619 ticks so far (calls from update(): 904, native: 0)
+02:26:47.727 [34948] [focus] window minimised during an online session: the game keeps simulating (sgg::App::Update every 16 ms, nothing drawn)
+02:26:47.745 [34948] [input] window in the background (session active): local gamepad slots cleared each frame, neutral input frames sent to the peer
+02:26:47.745 [34948] [focus] window inactive: online session active, the game keeps running in the background (local input neutral; the engine pauses audio as shipped)
+02:26:50.674 [34948] [lua] [sync] map RoomPreRun; HeroSnap sent 239 recv 0; corrections smooth 0 teleport 0 (other map 0), last drift 0; input sent 1174 recv 0 injected 0 dropped 0 depth 0; RTT 31 ms; peer ok; re-equips 0
+02:26:55.679 [34948] [lua] [sync] map RoomPreRun; HeroSnap sent 318 recv 0; corrections smooth 0 teleport 0 (other map 0), last drift 0; input sent 1477 recv 0 injected 0 dropped 0 depth 0; RTT 47 ms; peer ok; re-equips 0
+02:26:55.679 [34948] [lua] [tick] alive: 1227 ticks so far (calls from update(): 1571, native: 0)
+02:27:00.670 [34948] [lua] [sync] map RoomPreRun; HeroSnap sent 396 recv 0; corrections smooth 0 teleport 0 (other map 0), last drift 0; input sent 1780 recv 0 injected 0 dropped 0 depth 0; RTT 47 ms; peer ok; re-equips 0
+02:27:05.671 [34948] [lua] [sync] map RoomPreRun; HeroSnap sent 474 recv 0; corrections smooth 0 teleport 0 (other map 0), last drift 0; input sent 2084 recv 0 injected 0 dropped 0 depth 0; RTT 31 ms; peer ok; re-equips 0
+02:27:05.671 [34948] [lua] [tick] alive: 1831 ticks so far (calls from update(): 2178, native: 0)
+02:27:10.677 [34948] [lua] [sync] map RoomPreRun; HeroSnap sent 553 recv 0; corrections smooth 0 teleport 0 (other map 0), last drift 0; input sent 2388 recv 0 injected 0 dropped 0 depth 0; RTT 31 ms; peer ok; re-equips 0
+02:27:15.675 [34948] [lua] [sync] map RoomPreRun; HeroSnap sent 632 recv 0; corrections smooth 0 teleport 0 (other map 0), last drift 0; input sent 2692 recv 0 injected 0 dropped 0 depth 0; RTT 31 ms; peer ok; re-equips 0
+02:27:15.675 [34948] [lua] [tick] alive: 2438 ticks so far (calls from update(): 2786, native: 0)
+02:27:20.672 [34948] [lua] [sync] map RoomPreRun; HeroSnap sent 711 recv 0; corrections smooth 0 teleport 0 (other map 0), last drift 0; input sent 2995 recv 0 injected 0 dropped 0 depth 0; RTT 47 ms; peer ok; re-equips 0
+02:27:23.403 [34948] [input] window active again: local input as usual
+02:27:23.403 [34948] [focus] window active again after 35656 ms in the background (2166 frames simulated meanwhile)
+02:27:23.411 [34948] [focus] window no longer minimised: 2167 simulation steps were run while it was
+02:27:25.674 [34948] [lua] [sync] map RoomPreRun; HeroSnap sent 791 recv 0; corrections smooth 0 teleport 0 (other map 0), last drift 0; input sent 3366 recv 0 injected 0 dropped 0 depth 0; RTT 31 ms; peer ok; re-equips 0
+02:27:25.674 [34948] [lua] [tick] alive: 3047 ticks so far (calls from update(): 3460, native: 0)
+## run 6, after the guest left (session Idle), vanilla slot 2, minimised 02:28:34-02:28:50: pauses as shipped
+02:28:13.214 [34948] [focus] online session over (session Idle in a new Lua state): the game pauses as shipped while its window is in the background
+02:28:13.704 [34948] [lua] [tick] alive: 1 ticks so far (calls from update(): 1, native: 0)
+02:28:23.710 [34948] [lua] [tick] alive: 616 ticks so far (calls from update(): 906, native: 0)
+02:28:33.709 [34948] [lua] [tick] alive: 1233 ticks so far (calls from update(): 1806, native: 0)
+02:28:49.966 [34948] [lua] [session] own main loop paused for 15687 ms (state Idle): not counted as the peer's silence
+02:28:49.966 [34948] [lua] [session loopback host] own main loop paused for 15687 ms (state Lost): not counted as the peer's silence
+02:28:49.966 [34948] [lua] [tick] alive: 1270 ticks so far (calls from update(): 1860, native: 0)
+02:28:59.976 [34948] [lua] [tick] alive: 1887 ticks so far (calls from update(): 2760, native: 0)
+## Hades.log of run 6 (game log, 1 s resolution)
+2026-12-11 02:28:06 [MainThread     ]      configoptions.cpp:1567  INFO| ConfigOption: WindowWidth = 3840
+2026-12-11 02:28:06 [MainThread     ]      configoptions.cpp:1567  INFO| ConfigOption: WindowHeight = 2160
+2026-12-11 02:28:06 [MainThread     ]      configoptions.cpp:1567  INFO| ConfigOption: WindowWidth = 3840
+2026-12-11 02:28:13 [MainThread     ]      configoptions.cpp:1567  INFO| ConfigOption: WindowHeight = 2160
+2026-12-11 02:28:13 [MainThread     ]      configoptions.cpp:1567  INFO| ConfigOption: WindowWidth = 3840
+2026-12-11 02:28:34 [MainThread     ]            program.cpp:369   INFO| Window Inactive
+2026-12-11 02:28:49 [MainThread     ]            program.cpp:352   INFO| Window Active
+2026-12-11 02:28:49 [MainThread     ]            program.cpp:352   INFO| Window Active

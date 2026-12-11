@@ -677,3 +677,205 @@ Package `dist\HadesOnline-0.3.0.zip` (667,893 bytes, 70 files, no `*.flag`), SHA
 `388BAE11D1F468752BF6F8E4404CC83012BC5908768C11609CF968985D7A06C9`. Deployed state: `deploy.ps1`
 without switches (no flags); `activeProfile` = Profile1; the loopback guest copy is left in
 `Saved Games\Hades\HadesOnline\` (Guest.sav 621009, Guest.sav.bak 629377, Guest.sjson 237, Guest.sjson.bak 237 bytes).
+
+## 0.3.1 (DESIGN 6.1 decision 11; 2026-12-11, 02:00-02:35, this PC)
+
+Fixes after the first two-PC test of 0.3.0 (host log `hades-online-logs/pc1/20261211-015207`).
+Save slot 2 only, x64, 6 game sessions, dev slot guard on in each; `Profile1.sav` /
+`Profile1_Temp.sav` equal to the 18:18 backup after every session. For the reproductions
+`Profile2.sav` was set to `Profile2.sav.bak2` (SHA-256 `bf2116ab...db8b`), the save both
+PCs loaded in the two-PC test. Log excerpts: `evidence/m1-031/*.txt`.
+
+### Defect A: "re-equipping the puppet changes the local hero's weapon" - cause
+
+Not the re-equip. Reproduced with the 0.3.0 code + diagnostics (`deploy.ps1 -Echo -Diag
+noguard`; `diag.flag` logs every weapon function with the hero it acts on, the local
+loadout on every change and the table behind it):
+
+```
+02:05:27.867 [diag] local hero loadout nil -> SwordWeapon|4|... (table 0000022210921AC0 NEW; weapons ...SwordWeapon; raw CurrentRun.Hero nil; ctx hero other(00000222D1F1E5A0))
+02:05:28.022 [diag] EquipWeaponUpgrade(DefaultHero) ctx hero other(00000222D1F1E5A0) weapons BowSplitShot,BowWeapon,...   (DeathAreaRoomTransition events)
+02:05:28.883 [diag] local hero loadout SwordWeapon|4|... -> BowWeapon|3|... (table 00000222D1F1E5A0 NEW ...)
+02:08:57.624 [coop] CoopInit: CurrentRun 0000023C55F8B1D0, CurrentRun.Hero 0000023B9C1824C0
+02:08:59.325 [coop] RoomPreRun transition: CurrentRun 0000023C55F8B1D0, default hero 0000023C55F91C50, main hero 0000023B9C1824C0
+```
+The local hero TABLE changes, not its weapon. The coop fork's `SaveHooks.SaveWrapper`
+saves, when the main hero `IsDead` (always so in the House after a run, also in vanilla),
+the first alive hero - the puppet - as `CurrentRun.Hero` and the real hero as
+`CurrentRun.CoopWorkaroundMainHero`; `DoPatches` swaps them back on load, but
+`CoopPlayers.CoopInit` (OnPreThingCreation) runs before and takes `CurrentRun.Hero`. So
+after loading, this PC's "main hero" was the previous session's puppet table (the default
+`SwordWeapon`; aspect from this save's `LastWeaponUpgradeData.SwordWeapon` = 4) until
+GamemodeInit's post-`DeathAreaRoomTransition` hook set the real hero (`BowWeapon`, aspect
+3 = `LastWeaponUpgradeData.BowWeapon`). `SetupHeroObject` ran with the stale table as
+context, so the local UNIT was equipped with the sword (the 0.2.1 note "the save's Lua
+hero says Bow while the resumed unit holds the Sword") until the next House transition
+(on pc1: the bedroom). Both PCs loaded the same save, hence both sent `SwordWeapon|4`
+first and `BowWeapon|3` ~2 s later (pc1 56.121 / 58.114; pc2 the same), and each puppet
+got whatever loadout the other PC had sent last. The 0.3.0 loopback guest showed the same
+sequence without any remote loadout (`sent loadout SwordWeapon|4 ... (then BowWeapon|3)`).
+
+A real leak was found on the way: the puppet hero is created during the load (CoopInit)
+before the hero context exists, so `RunWithHeroContext` leaves `CurrentRun.Hero` = the
+local hero and `EquipWeaponUpgrade/AddTraitToHero` acted on it:
+`[sync] ERROR: puppet hero creation changed the LOCAL hero/GameState: ... traits
+'GodModeTrait,ShopDurationTrait,ThanatosAssistTrait' -> '...,SwordConsecrationTrait,...';
+lastInteracted 'BowWeapon/3' -> 'SwordWeapon/4'` (02:05:27.191, 02:08:57.627).
+
+Fix (rule 2): `CoopPlayers.CoopInit` takes `CoopWorkaroundMainHero` when present;
+`RunHooks.DeathAreaRoomTransitionPreHook` corrects a main hero that is not the run's hero;
+`SaveHooks` never saves the puppet as `CurrentRun.Hero` in online mode;
+`HeroContext.RunAsHero` (used by `HeroEx.CreateFreshHero`) swaps `CurrentRun.Hero` itself
+when the context metatable is not installed yet; `SyncHero.PuppetScope` restores
+`LastWeaponUpgradeData[w]`, `LastInteractedWeaponUpgrade`, `LastPickedTraitName`,
+`LastAwardTrait`, `LastAssistTrait`, `CurrentRun.TraitCache/InvulnerableFlags/PhasingFlags`,
+`CurrentRoom.AcquiredSlot` on every path (pcall); the default puppet takes no keepsake/assist
+from this PC (`noDefaults`); invariant check after every creation, unit setup and re-equip.
+After (02:18-02:24, same save):
+```
+02:18:54.652 [coop] CoopInit: main hero 0000026633375110 (CurrentRun.CoopWorkaroundMainHero of a save made while the main hero was dead)
+02:18:54.653 [sync] invariant ok after puppet hero creation: local loadout BowWeapon|3|ShopDurationTrait|ThanatosAssistTrait unchanged
+02:18:55.304 [diag] local hero loadout nil -> BowWeapon|3|... (table 0000026633375110 NEW ...)   (no further change)
+02:18:56.300 [sync] invariant ok after puppet unit setup: ...
+02:18:56.304 [sync] puppet re-equipped: SwordWeapon -> BowWeapon|3|... (re-equip #1)   (same weapon and aspect as the local hero)
+02:18:56.304 [sync] invariant ok after puppet re-equip #1: local loadout BowWeapon|3|... unchanged
+02:26:35.683 [sync] sent loadout BowWeapon|3|ShopDurationTrait|ThanatosAssistTrait   (loopback guest: one loadout, the right one)
+```
+
+### Defect B: pc1 switched to the bedroom - cause
+
+The puppet auto-used the courtyard bedroom door. `DeathLoopData.RoomPreRun` obstacle 421119
+(`OnUsedFunctionName = "DeathAreaSwitchRoom"`, Name DeathAreaBedroom, `AutoActivate`,
+`InteractDistance` 140) at (5429,4596). The engine fires `OnUsed` for any player unit in
+range; the fork's UseHooks only refused `UseEscapeDoor`, so `DeathAreaSwitchRoom` ran in the
+puppet's context: `SaveCheckpoint` + `LoadMap`. In the two-PC test pc1's puppet stood at
+(5315,4585) (115 from the door) at 57.399: pc2 had loaded the same save ~1 s later and its
+hero entered the courtyard from the bedroom door (HeroStartPoint 40009 -> HeroEndPoint
+40012); its HeroSnaps teleported pc1's puppet there (`teleport 1`), DeathAreaSwitchRoom at
+~57.45, Save() 1.3 s later (58.751) - the same 1.3 s as in the reproduction:
+```
+02:09:10.206 [use] NOT blocked (dev noguard): OnUsed DeathAreaSwitchRoom by unit 39999 (main hero unit 40000)
+02:09:10.206 [diag] DeathAreaSwitchRoom(...) ctx hero puppet ... <- Content/Scripts/Interactables.lua:563
+02:09:11.514 [online] Save(): ...
+02:09:11.839 [online] map DeathAreaBedroom loaded
+```
+(`deploy.ps1 -PuppetPos "12:door:421119"` teleports the puppet, not the local hero; the local
+hero stood 355 away.) Walking back into the courtyard later did nothing because the puppet
+stood still elsewhere. Defect A was not involved.
+
+Fix (rule 1): one gate, `CoopPlayers.InteractionAllowed(unitId)`, used by every
+`OnUsed` / `OnActiveUseTarget` / `OnActiveUseTargetLost` branch of UseHooks and by
+ControlHooks for non-combat controls (Gift, Codex, AdvancedTooltip ...). Online mode
+(SyncHero.Init) allows only this PC's main hero's unit; same-screen mode is unchanged.
+After:
+```
+02:19:07.190 [use] ignored: OnActiveUseTarget DeathAreaSwitchRoom (auto-use) by unit 39999 (online puppet), not this PC's hero 40000
+02:19:07.190 [use] ignored: OnUsed DeathAreaSwitchRoom by unit 39999 (online puppet) ...      (no Save, no map change)
+02:24:01.552 [use] ignored: OnActiveUseTarget SpearWeapon by unit 39999 (online puppet) ...    (no use prompt for the puppet)
+02:24:02.868 [use] ignored: OnUsed WeaponKit01 SpearWeapon by unit 39999 (online puppet) ...  (E pressed on this PC at 02:24:02.70,
+02:24:02.868 [use] ignored: OnUsed SpearWeapon by unit 39999 (online puppet) ...               echoed to the puppet standing on the rack)
+```
+No PickupWeaponKit / EquipPlayerWeapon call, local loadout unchanged.
+
+### Rule 3: running in the background
+
+What the shipped game does (EngineWin64s.dll and EngineWin64sv.dll, disassembly by symbol):
+* `WinSubProc` WM_ACTIVATE(WA_INACTIVE): logs `Window Inactive` (program.cpp:369), sets
+  `sgg::App` +0x18 (window active) = 0; WM_KILLFOCUS with a full-screen window:
+  `ShowWindow(SW_MINIMIZE)`.
+* `sgg::ConfigOptions::RequireFocusToUpdate` (default true; only the dev AutoPlaySaveQueue
+  mode clears it): `ScreenManager::Update` returns right after CheckToasts (no screens, no
+  world, no Lua `update()`) when the window is inactive; `App::Update` pauses all FMOD event
+  instances on the change; `RenderCommands::Run` draws nothing.
+* The Forge's `WindowsMain` loop: `handleMessages(); if (gWindow->minimized) Sleep(1); else
+  pApp->Update(dt)`; `minimized` (WindowsDesc +0x40) is set by `WinProc` on WM_SIZE /
+  SIZE_MINIMIZED. A minimised game therefore runs NOTHING (not even our input hook).
+* Input: SDL keyboard/mouse events reach only the focused window, but the engine sets
+  `SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS = 1`: a gamepad keeps working in the background.
+
+0.3.1 (`native/src/app/EngineFocus.cpp`, state in `app/Focus.cpp`; Lua `Online.lua` calls
+`OnlineBackgroundRun(state == Connected)` on every session change and in every new Lua state):
+* detour `sgg::ScreenManager::Update`: while a session exists and the window is inactive,
+  `RequireFocusToUpdate` is false for the duration of that call only (audio pause in
+  App::Update and the render thread keep the shipped value except during that call);
+* detour `handleMessages`: while a session exists and `gWindow->minimized`, it calls
+  `sgg::App::Update(dt)` (simulation only: input, screens, Lua, audio manager) at most
+  every 16 ms (QueryPerformanceCounter), with App +0x52 cleared so World::StartPreDraw is
+  skipped; App::Draw and the render-thread hand-off are NOT called (nothing drawn while
+  minimised); App +0x4F / +0x54 must be set;
+* `EngineInput.cpp` AfterUpdate: while running in the background, every physical pad slot
+  (not the puppet's virtual slot) is cleared each frame and the frames sent to the peer are
+  neutral (`InputModule::SetLocalNeutral`: no buttons, centred sticks, facing kept).
+
+In game: the first attempt (only the ScreenManager hook) did not run while minimised
+(`own main loop paused for 27250 ms (state Connected)`, 02:19:56), which found the
+WindowsMain path. With both hooks:
+```
+echo session, minimised 02:24:14-02:24:50:
+02:24:14.387 [focus] window minimised during an online session: the game keeps simulating (sgg::App::Update every 16 ms, nothing drawn)
+02:24:14.404 [input] window in the background (session active): local gamepad slots cleared each frame, neutral input frames sent to the peer
+02:24:14.404 [focus] window inactive: online session active, the game keeps running in the background (...)
+02:24:21.687 / 31.686 / 41.687 [tick] alive ...;  offline stats every 5 s, input sent 2087 -> 3287
+02:24:50.140 [focus] window no longer minimised: 1430 simulation steps were run while it was   (GetTickCount64 timing, then QPC)
+loopback guest session (ENet, Connected), minimised 02:26:47-02:27:23:
+02:26:50.674 [sync] map RoomPreRun; HeroSnap sent 239 ... input sent 1174 ... RTT 31 ms; peer ok
+02:27:20.672 [sync] map RoomPreRun; HeroSnap sent 711 ... input sent 2995 ... RTT 47 ms; peer ok
+02:27:23.411 [focus] window no longer minimised: 2167 simulation steps were run while it was   (61 per second)
+no "own main loop paused" line in either spell.
+session Idle (after the guest left), minimised 02:28:34-02:28:50:
+02:28:49.966 [session] own main loop paused for 15687 ms (state Idle)     (pauses as shipped)
+```
+Memory (private bytes) while minimised 35 s: 4599 -> 4607 MB; in the foreground afterwards
+35 s: 4612 -> 4625 MB (the same slow growth, not caused by the background steps). Audio:
+the engine's own pause (App::Update) is untouched; not listened to. Not verified on one PC:
+a WINDOWED game behind another window (this PC's game is full screen and minimises itself;
+the ScreenManager hook is the same code path and ran in every minimised step), Vulkan
+(offsets checked statically: WindowsMain/WinProc +0x40, App +0x18/+0x52/+0x54/+0x74,
+ScreenManager +0x160/+0x18 identical in EngineWin64sv.dll), a held key or gamepad at the
+moment of focus loss (SendInput only goes to the foreground Hades window), a real peer
+seeing the guest's hero stand still.
+
+### Items 4 and 5
+
+* Host while Hosting / Handshake / Connected is ignored (`Session:Host` returns `true,
+  "ignored"`, logged once per state): 12 clicks on Host at 02:29:30 -> `[session] Idle ->
+  Hosting`, one `[session] Host pressed while Hosting (role host): ignored`, no restart.
+* Guest loads its own save while connected (`SaveShare.cpp OnEngineLoadName` ->
+  `LeaveGuestSessionForOwnSave`): loopback guest, quit to the main menu (still Connected,
+  guest mode on), Play -> slot 2:
+```
+02:28:06.692 [guard] guest: MarkAsLastLoaded('Profile2') skipped ...   (slot card activated while still the guest)
+02:28:13.157 [save] engine: SetDoLoadName('Profile2.sav') (ACTIVE_PROFILE 'Profile2')
+02:28:13.157 [save] guest: this PC loads its own save Profile2.sav while in guest mode: ending the guest session first (Bye to the host, disconnect, guest mode off) ...
+02:28:13.181 [guard] guest protection OFF
+02:28:13.181 [save] guest: session ended (Bye sent); guest mode off; the engine profile is 'Profile2'
+02:28:13.214 [online] guest session ended natively (...); session Idle -> Idle   (new Lua state: nothing restored)
+02:28:13.335 [guard] sgg::ProfileManager::MarkAsLastLoaded: ACTIVE_PROFILE 'Profile2' slot 2 (guard armed)   (written, not skipped)
+02:28:13.591 [online] map RoomPreRun loaded
+```
+  No `REFUSED` line. The in-process loopback host lost the connection while the game loaded
+  (`Connected -> Lost (connection lost while loading)`: it is part of the same process, its
+  Lua state was rebuilt before it could read the Bye); with a real host the Bye arrives:
+  self-test [8e] `host: Lost ('peer left: the guest loads its own save'), still listening`.
+
+### Offline
+
+`net_selftest`: RESULT: PASS (50439 checks, 0 failed), was 50427. New: [5] 0.3.1 vs 0.3.0
+(mod version mismatch) and 0.2.1 (protocol mismatch) both ways; Host while Hosting (13
+presses) / Connected (5) / as a connected guest: no state change, transport listening, then
+Host after Lost hosts again; [8e] guest mode + `OnEngineLoadName("HadesOnline\Guest.sav")`
+keeps the session, `OnEngineLoadName("Profile2.sav")` -> Bye, host Lost (keeps listening),
+guest mode off, profile name back, stash dropped, Lua session Idle after one tick; [9]
+`app/Focus` state (session x window -> run in background, stats), `OnlineBackgroundRun` /
+`OnlineFocusInfo`, neutral frames (buttons 0x100 -> 0, move 1 -> 0, facing kept); [10] the
+gate with stubbed engine triggers: 8 handlers (generic obstacle, rack, loot, item, NPC, use
+prompt, Gift, combat controls): same-screen puppet -> all, online puppet -> combat only,
+unknown unit -> none, local hero -> all. [8c] was reordered (the test process plays guest
+and host; guest mode now ends before the host part).
+
+Dev: `deploy.ps1 -Diag [noguard]` (`diag.flag`), `-PuppetPos "<s>:door:<id> <s>:kit:<Weapon>
+<s>:id:<id>"` (`puppetpos.flag`), both arm the slot guard; `hd.ps1 focus | minimize`
+(window calls, no input).
+
+Protocol 3 unchanged (no message added or changed); mod 0.3.1 (`meta.sjson`,
+`native/CMakeLists.txt`).

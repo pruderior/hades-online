@@ -95,6 +95,62 @@ function CoopPlayers.GetHeroByUnit(unitId)
     return CoopPlayers.PlayerUnitIdToHero[unitId]
 end
 
+-- HadesOnline (DESIGN.md 6.1 decision 11, rule 1): in an online session every
+-- hero except this PC's own (CoopHeroes[1]) is a display-only puppet of the
+-- remote player. A puppet never triggers a local interaction: no Use, no
+-- auto-use (doors), no weapon rack, NPC, pickup, loot, room switch, no use
+-- prompt. Every OnUsed / OnActiveUseTarget(Lost) path of the coop fork asks this
+-- one function (hooks/UseHooks.lua), and OnControlPressed asks it for the
+-- non-combat controls (hooks/ControlHooks.lua). SyncHero.lua switches the
+-- online rule on; without it (upstream same-screen coop) every hero may act.
+CoopPlayers.OnlinePuppets = false
+CoopPlayers.PuppetGuardDisabled = false -- dev only (diag.flag "noguard"): reproduce 0.3.0
+CoopPlayers.BlockedLog = {}             -- "unit|what" -> last log time (ms)
+CoopPlayers.BlockedCount = 0
+
+---@param unitId integer? the unit that uses / touches something (triggerArgs.UserId)
+---@param what string? what is used (for the log)
+---@return boolean allowed
+function CoopPlayers.InteractionAllowed(unitId, what)
+    if not CoopPlayers.OnlinePuppets or unitId == nil then
+        return true
+    end
+    local main = CoopPlayers.CoopHeroes[1]
+    if main and main.ObjectId == unitId then
+        return true
+    end
+    if CoopPlayers.PuppetGuardDisabled then
+        if OnlineLog then
+            OnlineLog(string.format("[use] NOT blocked (dev noguard): %s by unit %s (main hero unit %s)", tostring(what),
+                tostring(unitId), tostring(main and main.ObjectId)))
+        end
+        return true
+    end
+    -- Not this PC's own hero (a puppet, or a player unit we do not know): ignore.
+    CoopPlayers.BlockedCount = CoopPlayers.BlockedCount + 1
+    local key = tostring(unitId) .. "|" .. tostring(what)
+    local now = OnlineTimeMs and OnlineTimeMs() or 0
+    local last = CoopPlayers.BlockedLog[key]
+    if not last or now - last > 5000 then
+        CoopPlayers.BlockedLog[key] = now
+        if OnlineLog then
+            local hero = CoopPlayers.PlayerUnitIdToHero[unitId]
+            OnlineLog(string.format("[use] ignored: %s by unit %s (%s), not this PC's hero %s (blocked %d so far)",
+                tostring(what), tostring(unitId), hero and "online puppet" or "unknown unit",
+                tostring(main and main.ObjectId), CoopPlayers.BlockedCount))
+        end
+    end
+    return false
+end
+
+-- A short description of a use target for the log.
+function CoopPlayers.DescribeUse(triggerArgs, kind)
+    local t = triggerArgs and triggerArgs.AttachedTable
+    local name = t and (t.OnUsedFunctionName or t.Name) or (triggerArgs and triggerArgs.triggeredById)
+    return string.format("%s %s%s", tostring(kind), tostring(name),
+        (triggerArgs and triggerArgs.AutoActivate) and " (auto-use)" or "")
+end
+
 ---@return table<number>
 function CoopPlayers.GetUnits()
     local out = {}
@@ -198,7 +254,15 @@ function CoopPlayers.InitCoopUnit(playerId)
 
     PlayerVisibilityHelper.AddPlayerMarkers(playerId, unit)
 
-    HeroContext.RunWithHeroContext(hero, GameModifed.SetupAdditional, CurrentRun, nil, hero, unit)
+    if HadesOnlinePuppetScope and playerId ~= 1 then
+        -- HadesOnline: the setup of the puppet must not change the local hero or
+        -- this PC's GameState (DESIGN.md 6.1 decision 11 rule 2; checked and logged).
+        HadesOnlinePuppetScope("puppet unit setup", function()
+            HeroContext.RunWithHeroContext(hero, GameModifed.SetupAdditional, CurrentRun, nil, hero, unit)
+        end)
+    else
+        HeroContext.RunWithHeroContext(hero, GameModifed.SetupAdditional, CurrentRun, nil, hero, unit)
+    end
 
     SetUntargetable { Id = hero.ObjectId }
     -- Disables bow arrow bounces
@@ -250,7 +314,20 @@ function CoopPlayers.CoopInit()
         return
     end
 
-    CoopPlayers.CoopHeroes[1] = CurrentRun.Hero
+    -- HadesOnline (0.3.1): a save written while the main hero was dead (always the
+    -- case in the House after a run) holds the first alive hero - the second
+    -- player's - in CurrentRun.Hero and the real one in CoopWorkaroundMainHero
+    -- (hooks/SaveHooks.lua); DoPatches puts it back only after this runs. Taking
+    -- CurrentRun.Hero here made the OTHER player's old hero this PC's main hero
+    -- until the next House transition (0.3.0 two-PC test: first loadout
+    -- SwordWeapon|4 = the saved puppet's, then BowWeapon|3 = the real one).
+    local savedMain = rawget(CurrentRun, "CoopWorkaroundMainHero")
+    CoopPlayers.CoopHeroes[1] = savedMain or CurrentRun.Hero
+    if OnlineLog then
+        OnlineLog(string.format("[coop] CoopInit: main hero %s (%s)", tostring(CoopPlayers.CoopHeroes[1]),
+            savedMain and "CurrentRun.CoopWorkaroundMainHero of a save made while the main hero was dead"
+            or "CurrentRun.Hero"))
+    end
 
     if RunEx.IsRunEnded() then
         -- Create fresh hero for all players

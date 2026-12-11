@@ -82,6 +82,10 @@ OnAnyLoad {
                 if not HeroContext.GetDefaultHero() then
                     HeroContext.InitRunHook()
                 end
+                if OnlineLog and CoopPlayers.GetMainHero() ~= HeroContext.GetDefaultHero() then
+                    OnlineLog(string.format("[coop] RoomPreRun: main hero %s replaced by the run's hero %s",
+                        tostring(CoopPlayers.GetMainHero()), tostring(HeroContext.GetDefaultHero())))
+                end
                 CoopPlayers.SetMainHero(HeroContext.GetDefaultHero())
                 CoopPlayers.UpdateMainHero()
                 CoopPlayers.InitCoopUnit(2)

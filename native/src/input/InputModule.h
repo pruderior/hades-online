@@ -82,6 +82,11 @@ class InputModule {
     // already contains its effect; on the puppet it would lock onto this PC's
     // enemies and turn it away from the owner's facing).
     void SetDroppedButtons(uint32_t mask) { m_droppedButtons = mask; }
+    // DESIGN.md 6.1 decision 11 rule 3: while the game runs with its window in
+    // the background, the frames sent to the peer carry no buttons and centred
+    // sticks (only the facing), whatever the engine reports.
+    void SetLocalNeutral(bool on) { m_localNeutral = on; }
+    bool LocalNeutral() const { return m_localNeutral; }
     // Which angle of the local hero is sent as the facing (read by the engine
     // layer): the goal angle (default; the direction the engine is turning the
     // hero to, e.g. the mouse direction the moment an attack is clicked) or the
@@ -126,6 +131,7 @@ class InputModule {
     uint8_t m_localPlayerId = 0;
     AxisConfig m_axes;
     uint32_t m_droppedButtons = 0;
+    bool m_localNeutral = false;
     bool m_facingFromGoal = true;
     JitterBuffer m_jitter{2, 8, 2};
     DemoDriver m_demo;
