@@ -1,0 +1,79 @@
+# Echo-mode keyboard/mouse sequence (dev). Hero is at the screen centre (camera follows it).
+mark start
+move 0.5 0.5
+wait 500
+mark walk-W
+hold W 1200
+wait 800
+mark walk-D
+hold D 1200
+wait 800
+mark walk-S
+hold S 1200
+wait 800
+mark walk-A
+hold A 1200
+wait 800
+mark walk-WD
+down W
+down D
+wait 1000
+up W
+up D
+wait 800
+mark attack-right
+move 0.75 0.5
+wait 300
+click
+wait 900
+mark attack-up
+move 0.5 0.2
+wait 300
+click
+wait 900
+mark attack-left
+move 0.25 0.5
+wait 300
+click
+wait 900
+mark attack-down
+move 0.5 0.8
+wait 300
+click
+wait 900
+mark attack-upright
+move 0.7 0.3
+wait 300
+click
+wait 900
+mark special-right
+move 0.75 0.5
+wait 300
+rclick
+wait 1200
+mark special-up
+move 0.5 0.2
+wait 300
+rclick
+wait 1200
+mark cast-left
+move 0.25 0.5
+wait 300
+tap Q 80
+wait 1200
+mark cast-down
+move 0.5 0.8
+wait 300
+tap Q 80
+wait 1200
+mark dash-idle
+tap SPACE 60
+wait 800
+mark dash-moving-D
+down D
+wait 300
+tap SPACE 60
+wait 500
+up D
+wait 800
+mark end

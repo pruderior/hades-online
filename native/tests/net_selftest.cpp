@@ -1,0 +1,494 @@
+// Hades Online - MIT License, Copyright (c) Hades Online contributors
+//
+// Native self-test, no game needed:
+//   1. codec: exact msgpack bytes for known values, Lua round-trips, malformed
+//      and random input must be rejected without crashing;
+//   2. transport: two ENet transports on 127.0.0.1 exchange bytes (ordering,
+//      both directions, disconnect detection, port-in-use error);
+//   3. the mod's own SelfTest.lua, run against the same Online* bindings the
+//      game gets;
+//   0. the engine-Lua shim: binding by symbol name (all-or-nothing), using a
+//      resolver over the real lua52.dll exports;
+//   4. input frames: wire format, redundancy, jitter buffer, injection, demo
+//      driver, echo loop, routing over the session slot (tests/InputTest.cpp);
+//   5. session handshake with scripts/net/Session.lua (tests/SessionTest.cpp);
+//   6. every mod Lua file compiles; OnlineLoadModFile;
+//   7. dev save-slot guard rules (dev/SaveGuardRules.cpp).
+// The shim table (lua/LuaApi.h) is bound to the real Lua 5.2 library here; in
+// the game the same table is bound to the engine's Lua by PDB symbol.
+// Usage: net_selftest.exe [path\to\SelfTest.lua]
+#include <windows.h>
+
+#include <lua.hpp>
+
+#include <cstdio>
+#include <cstring>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "Log.h"
+#include "TestUtil.h"
+#include "dev/SaveGuardRules.h"
+#include "lua/LuaApi.h"
+#include "lua/LuaBindings.h"
+#include "lua/LuaCodec.h"
+#include "net/ITransport.h"
+
+namespace {
+int gFailures = 0;
+int gChecks = 0;
+} // namespace
+
+namespace ho::test {
+void Check(bool cond, const std::string &what) {
+    ++gChecks;
+    if (!cond) {
+        ++gFailures;
+        ho::Logf("  FAIL: %s", what.c_str());
+    }
+}
+int Failures() { return gFailures; }
+int Checks() { return gChecks; }
+} // namespace ho::test
+
+namespace {
+
+using ho::test::Check;
+
+HMODULE gLuaDll = nullptr;
+const char *gHideSymbol = nullptr;
+
+uint64_t __cdecl DllResolver(const char *name) {
+    if (gHideSymbol && strcmp(name, gHideSymbol) == 0)
+        return 0;
+    return reinterpret_cast<uint64_t>(GetProcAddress(gLuaDll, name));
+}
+
+void TestShim() {
+    ho::Log::Write("[0] engine-Lua shim binding");
+    gLuaDll = GetModuleHandleW(L"lua52.dll");
+    Check(gLuaDll != nullptr, "lua52.dll loaded");
+    std::vector<std::string> missing;
+    gHideSymbol = "lua_next";
+    const bool partial = ho::lua::BindApi(&DllResolver, missing);
+    Check(!partial && !ho::lua::IsApiBound() && missing.size() == 1 && missing[0] == "lua_next",
+          "a missing symbol leaves the shim unbound and is reported");
+    Check(ho::lua::g_api.gettop == nullptr, "failed bind leaves the table untouched");
+    ho::Logf("  ok: hiding lua_next -> bind refused, missing = {%s}", missing.empty() ? "" : missing[0].c_str());
+    gHideSymbol = nullptr;
+    const bool full = ho::lua::BindApi(&DllResolver, missing);
+    Check(full && ho::lua::IsApiBound() && missing.empty(), "all shim symbols resolve by name");
+    ho::Logf("  ok: all %zu shim symbols resolved by name from lua52.dll exports", ho::lua::ApiSlots().size());
+    // a call through the table works
+    lua_State *L = luaL_newstate();
+    ho::lua::g_api.pushnumber(L, 42);
+    Check(ho::lua::g_api.gettop(L) == 1 && ho::lua::g_api.tonumberx(L, -1, nullptr) == 42, "call through the shim");
+    lua_close(L);
+    // From here on the shim is bound to the same library as a static table.
+    ho::lua::BindApi(ho::test::RealLuaApi());
+    Check(ho::lua::IsApiBound(), "static table bind");
+}
+
+std::string Hex(const std::vector<uint8_t> &v) {
+    std::string s;
+    char b[4];
+    for (uint8_t x : v) {
+        snprintf(b, sizeof(b), "%02x ", x);
+        s += b;
+    }
+    if (!s.empty())
+        s.pop_back();
+    return s;
+}
+
+// Evaluates a Lua expression, encodes the result, compares with expected hex.
+void ExpectBytes(lua_State *L, const char *expr, const char *expectedHex) {
+    const std::string chunk = std::string("return ") + expr;
+    if (luaL_loadstring(L, chunk.c_str()) != LUA_OK || lua_pcall(L, 0, 1, 0) != LUA_OK) {
+        Check(false, std::string("lua error for ") + expr + ": " + lua_tostring(L, -1));
+        lua_settop(L, 0);
+        return;
+    }
+    std::vector<uint8_t> out;
+    std::string err;
+    const bool ok = ho::codec::Encode(L, -1, out, err);
+    const std::string got = ok ? Hex(out) : ("error: " + err);
+    Check(got == expectedHex, std::string("encode ") + expr + " -> [" + got + "], expected [" + expectedHex + "]");
+    lua_settop(L, 0);
+}
+
+void ExpectDecodeError(lua_State *L, std::vector<uint8_t> bytes, const char *what) {
+    size_t pos = 0;
+    std::string err;
+    const int top = lua_gettop(L);
+    const bool ok = ho::codec::Decode(L, bytes.data(), bytes.size(), pos, err);
+    Check(!ok, std::string("decode must fail: ") + what);
+    Check(lua_gettop(L) == top, std::string("stack balanced after failed decode: ") + what);
+    if (!ok)
+        ho::Logf("  ok: %-28s rejected (%s)", what, err.c_str());
+    lua_settop(L, top);
+}
+
+void TestCodec() {
+    ho::Log::Write("[1] codec");
+    lua_State *L = luaL_newstate();
+    luaL_openlibs(L);
+
+    const int before = gFailures;
+    ExpectBytes(L, "nil", "c0");
+    ExpectBytes(L, "false", "c2");
+    ExpectBytes(L, "true", "c3");
+    ExpectBytes(L, "0", "00");
+    ExpectBytes(L, "127", "7f");
+    ExpectBytes(L, "128", "cc 80");
+    ExpectBytes(L, "65535", "cd ff ff");
+    ExpectBytes(L, "65536", "ce 00 01 00 00");
+    ExpectBytes(L, "2^53", "cf 00 20 00 00 00 00 00 00");
+    ExpectBytes(L, "-1", "ff");
+    ExpectBytes(L, "-32", "e0");
+    ExpectBytes(L, "-33", "d0 df");
+    ExpectBytes(L, "-129", "d1 ff 7f");
+    ExpectBytes(L, "-2^31", "d2 80 00 00 00");
+    ExpectBytes(L, "1.5", "cb 3f f8 00 00 00 00 00 00");
+    ExpectBytes(L, "-0.0", "cb 80 00 00 00 00 00 00 00");
+    ExpectBytes(L, "'a'", "a1 61");
+    ExpectBytes(L, "''", "a0");
+    std::string str8 = "d9 20";
+    for (int i = 0; i < 32; ++i)
+        str8 += " 7a";
+    ExpectBytes(L, "string.rep('z', 32)", str8.c_str());
+    ExpectBytes(L, "{}", "80");
+    ExpectBytes(L, "{1, 2}", "92 01 02");
+    ExpectBytes(L, "{a = 1}", "81 a1 61 01");
+    ExpectBytes(L, "{[2] = 'x'}", "81 02 a1 78");          // not 1..n -> map
+    ExpectBytes(L, "{{}, {true}}", "92 80 91 c3");
+    ho::Logf("  exact-byte vectors: %d checks, %s", gChecks, gFailures == before ? "all match" : "MISMATCH");
+
+    // unsupported values
+    {
+        luaL_loadstring(L, "local t = {} t.self = t return t");
+        lua_pcall(L, 0, 1, 0);
+        std::vector<uint8_t> out;
+        std::string err;
+        Check(!ho::codec::Encode(L, -1, out, err), "cyclic table must be rejected");
+        ho::Logf("  ok: cyclic table rejected (%s)", err.c_str());
+        lua_settop(L, 0);
+        lua_pushcfunction(L, [](lua_State *) { return 0; });
+        out.clear();
+        Check(!ho::codec::Encode(L, -1, out, err), "function must be rejected");
+        ho::Logf("  ok: function rejected (%s)", err.c_str());
+        lua_settop(L, 0);
+    }
+
+    // malformed input
+    ExpectDecodeError(L, {}, "empty input");
+    ExpectDecodeError(L, {0xc1}, "reserved tag 0xc1");
+    ExpectDecodeError(L, {0xcd, 0x01}, "truncated uint16");
+    ExpectDecodeError(L, {0xa5, 'a', 'b'}, "truncated fixstr");
+    ExpectDecodeError(L, {0xdd, 0xff, 0xff, 0xff, 0xff}, "array32 of 4G elements");
+    ExpectDecodeError(L, {0x81, 0xc0, 0x01}, "nil map key");
+    ExpectDecodeError(L, {0x81, 0xcb, 0x7f, 0xf8, 0, 0, 0, 0, 0, 0, 0x01}, "NaN map key");
+    {
+        std::vector<uint8_t> deep(100, 0x91);
+        deep.push_back(0xc0);
+        ExpectDecodeError(L, deep, "100 nested arrays");
+    }
+
+    // random garbage must never crash
+    std::mt19937 rng(12345);
+    int accepted = 0;
+    for (int i = 0; i < 50000; ++i) {
+        std::vector<uint8_t> buf(rng() % 64);
+        for (auto &b : buf)
+            b = static_cast<uint8_t>(rng());
+        size_t pos = 0;
+        std::string err;
+        if (ho::codec::Decode(L, buf.data(), buf.size(), pos, err)) {
+            ++accepted;
+            lua_pop(L, 1);
+        }
+        Check(lua_gettop(L) == 0, "stack balanced after random decode");
+        if (lua_gettop(L) != 0)
+            break;
+    }
+    ho::Logf("  ok: 50000 random buffers decoded without crash (%d happened to be valid msgpack)", accepted);
+
+    // Lua-level round-trips through the same path the game uses
+    ho::lua::Register(L);
+    const char *roundTrip = R"(
+        local function eq(a, b)
+            if type(a) ~= type(b) then return false end
+            if type(a) ~= 'table' then return a == b end
+            for k, v in pairs(a) do if not eq(v, b[k]) then return false end end
+            for k in pairs(b) do if a[k] == nil then return false end end
+            return true
+        end
+        local cases = {
+            { 1, 2, 3 }, { x = 1.25, y = -3, name = 'n' }, { 1, nil, 3 }, { [1] = 'a', [3] = 'c' },
+            { 1e300, -1e-300, 2^63, -2^63, 2^64, 0.1 }, { true, false, { {}, { {} } } },
+            { [true] = 'yes', [false] = 'no', [-1] = 'neg', [0] = 'zero' },
+            { s = string.rep('\0\1\255', 30000) },
+        }
+        local n = 0
+        for i, c in ipairs(cases) do
+            local copy, bytes = OnlineCodecRoundTrip(c)
+            if not copy or not eq(c, copy) then return 'case ' .. i .. ' failed: ' .. tostring(bytes) end
+            n = n + 1
+        end
+        local big = {} for i = 1, 70000 do big[i] = i end
+        local copy, bytes = OnlineCodecRoundTrip(big)
+        if not copy or #copy ~= 70000 or copy[70000] ~= 70000 then return 'array32 case failed' end
+        return 'ok: ' .. (n + 1) .. ' Lua round-trip cases equal (incl. 70000-element array, ' .. bytes .. ' bytes)'
+    )";
+    if (luaL_loadstring(L, roundTrip) != LUA_OK || lua_pcall(L, 0, 1, 0) != LUA_OK) {
+        Check(false, std::string("round-trip script error: ") + lua_tostring(L, -1));
+    } else {
+        const std::string res = lua_tostring(L, -1);
+        Check(res.rfind("ok:", 0) == 0, res);
+        ho::Logf("  %s", res.c_str());
+    }
+    lua_close(L);
+}
+
+bool WaitFor(ho::net::ITransport &t, std::vector<ho::net::NetEvent> &log, ho::net::NetEvent::Type type,
+             DWORD timeoutMs, ho::net::NetEvent *out = nullptr) {
+    const ULONGLONG deadline = GetTickCount64() + timeoutMs;
+    size_t seen = log.size();
+    while (GetTickCount64() < deadline) {
+        t.Poll(log);
+        for (; seen < log.size(); ++seen) {
+            if (log[seen].type == type) {
+                if (out)
+                    *out = log[seen];
+                return true;
+            }
+        }
+        Sleep(2);
+    }
+    return false;
+}
+
+void TestTransport() {
+    ho::Log::Write("[2] ENet transport on 127.0.0.1:27017");
+    using namespace ho::net;
+    auto host = CreateEnetTransport();
+    auto client = CreateEnetTransport();
+    std::vector<NetEvent> hostLog, clientLog;
+
+    Check(host->Host(27017, 4, "127.0.0.1"), "host on 27017: " + host->GetLastError());
+    {
+        auto clash = CreateEnetTransport();
+        Check(!clash->Host(27017, 4, "127.0.0.1"), "second host on the same port must fail");
+        ho::Logf("  ok: second Host() on the same port fails: %s", clash->GetLastError().c_str());
+    }
+    const ULONGLONG t0 = GetTickCount64();
+    Check(client->Connect("127.0.0.1", 27017), "connect: " + client->GetLastError());
+    NetEvent hostConn, clientConn;
+    Check(WaitFor(*host, hostLog, NetEvent::Type::Connected, 3000, &hostConn), "host sees connect");
+    Check(WaitFor(*client, clientLog, NetEvent::Type::Connected, 3000, &clientConn), "client sees connect");
+    ho::Logf("  connected in %llu ms; host=%s client=%s", GetTickCount64() - t0, ToString(host->GetState()),
+             ToString(client->GetState()));
+
+    // 200 reliable messages client->host must arrive complete and in order
+    constexpr int kCount = 200;
+    for (int i = 0; i < kCount; ++i) {
+        std::vector<uint8_t> payload(4 + (i % 50) * 37);
+        memcpy(payload.data(), &i, 4);
+        Check(client->Send(kAllPeers, kChannelReliable, true, std::move(payload)), "client send");
+    }
+    const ULONGLONG deadline = GetTickCount64() + 5000;
+    std::vector<NetEvent> received;
+    while (received.size() < kCount && GetTickCount64() < deadline) {
+        std::vector<NetEvent> evs;
+        host->Poll(evs);
+        for (auto &e : evs)
+            if (e.type == NetEvent::Type::Message)
+                received.push_back(std::move(e));
+        Sleep(1);
+    }
+    bool inOrder = received.size() == kCount;
+    for (int i = 0; inOrder && i < kCount; ++i) {
+        int v = -1;
+        memcpy(&v, received[i].data.data(), 4);
+        inOrder = v == i && received[i].data.size() == 4 + (i % 50) * 37u && received[i].channel == kChannelReliable;
+    }
+    Check(inOrder, "200 reliable messages complete and ordered (got " + std::to_string(received.size()) + ")");
+    ho::Logf("  %s: %zu/%d reliable client->host messages, in order", inOrder ? "ok" : "FAIL", received.size(),
+             kCount);
+
+    // host -> specific peer, unreliable channel
+    Check(host->Send(hostConn.peer, kChannelUnreliable, false, {1, 2, 3}), "host send unreliable");
+    NetEvent got;
+    const bool gotIt = WaitFor(*client, clientLog, NetEvent::Type::Message, 2000, &got);
+    Check(gotIt && got.data == std::vector<uint8_t>{1, 2, 3} && got.channel == kChannelUnreliable,
+          "host->client unreliable message");
+    ho::Logf("  %s: host->client unreliable message on channel %u", gotIt ? "ok" : "FAIL", got.channel);
+
+    client->Close();
+    const bool noticed = WaitFor(*host, hostLog, NetEvent::Type::Disconnected, 3000);
+    Check(noticed, "host notices client Close()");
+    ho::Logf("  %s: host noticed disconnect; host state now %s", noticed ? "ok" : "FAIL",
+             ToString(host->GetState()));
+    host->Close();
+
+    // connecting to a port nobody listens on must end up "disconnected"
+    auto lonely = CreateEnetTransport();
+    lonely->Connect("127.0.0.1", 27018);
+    const ULONGLONG d2 = GetTickCount64() + 8000;
+    while (lonely->GetState() == TransportState::Connecting && GetTickCount64() < d2)
+        Sleep(10);
+    Check(lonely->GetState() == TransportState::Disconnected, "connect to closed port ends disconnected");
+    ho::Logf("  ok: connect to closed port -> state %s (%s)", ToString(lonely->GetState()),
+             lonely->GetLastError().c_str());
+}
+
+void TestLuaSelfTest(const std::string &path) {
+    ho::Logf("[3] mod SelfTest.lua (%s)", path.c_str());
+    lua_State *L = luaL_newstate();
+    luaL_openlibs(L);
+    ho::lua::Register(L);
+    if (luaL_loadfile(L, path.c_str()) != LUA_OK || lua_pcall(L, 0, 1, 0) != LUA_OK) {
+        Check(false, std::string("cannot load SelfTest.lua: ") + lua_tostring(L, -1));
+        lua_close(L);
+        return;
+    }
+    if (lua_pcall(L, 0, 1, 0) != LUA_OK) {
+        Check(false, std::string("SelfTest.lua error: ") + lua_tostring(L, -1));
+    } else {
+        Check(lua_toboolean(L, -1) != 0, "SelfTest.lua returned false");
+    }
+    lua_close(L);
+    ho::lua::Shutdown();
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+    SetConsoleOutputCP(CP_UTF8);
+    ho::Log::SetEcho(true);
+    wchar_t exe[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    ho::Log::Open(std::filesystem::path(exe).parent_path() / L"net_selftest.log");
+
+    const std::string selfTest = argc > 1 ? argv[1] : HO_SELFTEST_LUA;
+    ho::Logf("net_selftest (HadesOnline %s, %s)", HO_VERSION, LUA_RELEASE);
+    ho::lua::BindingConfig cfg;
+    cfg.modDir = HO_MOD_DIR;
+    cfg.gameVariant = "test";
+    cfg.gameBuild = "scripts-test";
+    ho::lua::SetConfig(cfg);
+
+    TestShim();
+    TestCodec();
+    TestTransport();
+    TestLuaSelfTest(selfTest);
+    ho::test::TestInput();
+    ho::test::TestSession(std::string(HO_MOD_DIR) + "/scripts/net/Session.lua");
+
+    // [6] every Lua file of the mod must at least compile (Lua 5.2 syntax).
+    {
+        ho::Log::Write("[6] mod Lua files compile");
+        lua_State *L = luaL_newstate();
+        int n = 0, bad = 0;
+        for (const auto &e : std::filesystem::recursive_directory_iterator(HO_MOD_DIR)) {
+            if (!e.is_regular_file() || e.path().extension() != ".lua")
+                continue;
+            ++n;
+            const std::string p = ho::ToUtf8(e.path());
+            if (luaL_loadfile(L, p.c_str()) != LUA_OK) {
+                ++bad;
+                Check(false, std::string("compile ") + lua_tostring(L, -1));
+            }
+            lua_settop(L, 0);
+        }
+        lua_close(L);
+        Check(bad == 0 && n > 40, "all mod Lua files compile");
+        ho::Logf("  %s: %d Lua files, %d failed to compile", bad ? "FAIL" : "ok", n, bad);
+
+        // OnlineLoadModFile: loads config.lua through the shim, never raises
+        L = luaL_newstate();
+        luaL_openlibs(L);
+        ho::lua::Register(L);
+        const char *code = R"LUA(
+            local f, e = OnlineLoadModFile("config.lua")
+            if not f then return false, "load failed: " .. tostring(e) end
+            local c = f()
+            if type(c) ~= "table" or c.Host.Port ~= 27016 or c.Input.VirtualSlot ~= 3 then return false, "bad config" end
+            local g1, e1 = OnlineLoadModFile("../meta.sjson")
+            local g2, e2 = OnlineLoadModFile("C:/Windows/win.ini")
+            local g3, e3 = OnlineLoadModFile("does-not-exist.lua")
+            local g4, e4 = OnlineLoadModFile("meta.sjson") -- not Lua: syntax error returned, not raised
+            if g1 or g2 or g3 or g4 then return false, "bad path accepted" end
+            return true, "config.lua loaded (Host.Port 27016, VirtualSlot 3); rejected: " .. e1 .. " | " .. e3 .. " | " .. e4
+        )LUA";
+        if (luaL_loadstring(L, code) != LUA_OK || lua_pcall(L, 0, 2, 0) != LUA_OK) {
+            Check(false, std::string("OnlineLoadModFile test error: ") + lua_tostring(L, -1));
+        } else {
+            Check(lua_toboolean(L, -2) != 0, std::string("OnlineLoadModFile: ") + lua_tostring(L, -1));
+            ho::Logf("  ok: OnlineLoadModFile: %s", lua_tostring(L, -1));
+        }
+        lua_close(L);
+    }
+
+    // [7] dev save-slot guard rules (dev/SaveGuardRules.cpp)
+    {
+        ho::Log::Write("[7] dev save-slot guard rules");
+        using namespace ho::dev;
+        struct C { const wchar_t *path; int slot; };
+        const C cases[] = {
+            {L"C:\\Users\\x\\OneDrive\\\x6587\x6863\\Saved Games\\Hades\\Profile1.sav", 1},
+            {L"C:/a/Profile1_Temp.sav", 1}, {L"PROFILE1.V.SAV", 1}, {L"x\\profile1.sav.tmp", 1},
+            {L"x\\Profile2.sav", 2}, {L"x\\Profile2_Temp.sav", 2}, {L"x\\Profile4.sav", 4},
+            {L"x\\Profile1.sjson", 0}, {L"x\\Profile1.sjson.bak", 0}, {L"x\\Profile12.sav", 0},
+            {L"x\\Profile5.sav", 0}, {L"x\\activeProfile", 0}, {L"x\\Profile1\\other.txt", 0},
+            {L"Profile1.sav\\..\\HadesOnline.log", 0}, {L"", 0}, {nullptr, 0},
+        };
+        int bad = 0;
+        for (const auto &c : cases) {
+            const int got = SaveSlotOfPath(c.path);
+            if (got != c.slot) {
+                ++bad;
+                Check(false, "SaveSlotOfPath(" + ho::ToUtf8(c.path ? c.path : L"(null)") + ") = " + std::to_string(got));
+            }
+        }
+        Check(SaveSlotOfPath("C:\\x\\Profile1_Temp.sav") == 1 && SaveSlotOfPath("Profile3.sav") == 3 &&
+                  SaveSlotOfPath("Profile1.sjson") == 0,
+              "SaveSlotOfPath(char)");
+        Check(ProfileSlotOfName("Profile1") == 1 && ProfileSlotOfName("Profile2") == 2 &&
+                  ProfileSlotOfName("C:/x/Profile2.sav") == 2 && ProfileSlotOfName("Profile12") == 0 &&
+                  ProfileSlotOfName("activeProfile") == 0 && ProfileSlotOfName("") == 0,
+              "ProfileSlotOfName");
+        // GENERIC_READ + OPEN_EXISTING is a read; write access / truncating dispositions are writes
+        Check(!IsWriteOpen(0x80000000u, 3, 0x80) && IsWriteOpen(0x40000000u, 3, 0) && IsWriteOpen(0x80000000u, 2, 0) &&
+                  IsWriteOpen(0x80000000u, 5, 0) && IsWriteOpen(0x10000u, 3, 0) && IsWriteOpen(0x80000000u, 3, 0x04000000) &&
+                  !IsWriteOpen(0x80000000u, 4, 0),
+              "IsWriteOpen");
+        // eastl::basic_string<char> layouts
+        uint8_t sso[24]{};
+        std::memcpy(sso, "Profile2", 8);
+        sso[23] = 23 - 8;
+        uint8_t heap[24]{};
+        const char *longName = "C:/some/long/path/to/Profile1.sav";
+        const char *ptr = longName;
+        const size_t len = std::strlen(longName), cap = 0x8000000000000000ull | 40;
+        std::memcpy(heap, &ptr, 8);
+        std::memcpy(heap + 8, &len, 8);
+        std::memcpy(heap + 16, &cap, 8);
+        uint8_t junk[24]{};
+        junk[23] = 60; // remaining size > 23: not a string
+        const char *buf3 = "Profile2xxxx";
+        const uint64_t three[3] = {reinterpret_cast<uint64_t>(buf3), reinterpret_cast<uint64_t>(buf3) + 8,
+                                   reinterpret_cast<uint64_t>(buf3) + 12};
+        std::string s1, s2, s3, s4;
+        Check(ReadEastlString(three, s4) && s4 == "Profile2", "eastl begin/end/capacity string: '" + s4 + "'");
+        Check(ReadEastlString(sso, s1) && s1 == "Profile2", "eastl SSO string: '" + s1 + "'");
+        Check(ReadEastlString(heap, s2) && s2 == longName, "eastl heap string: '" + s2 + "'");
+        Check(!ReadEastlString(junk, s3) && !ReadEastlString(nullptr, s3), "eastl junk rejected");
+        ho::Logf("  %s: %zu path cases, profile names, write-open rules, eastl SSO/heap strings", bad ? "FAIL" : "ok",
+                 std::size(cases));
+    }
+
+    ho::Logf("RESULT: %s (%d checks, %d failed)", gFailures ? "FAIL" : "PASS", gChecks, gFailures);
+    return gFailures ? 1 : 0;
+}

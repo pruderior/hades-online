@@ -1,0 +1,10 @@
+{
+	Name = "Hades Online"
+	Library = "HadesOnline.dll"
+	Priority = 0
+	Version = "0.2.0"
+	Author = "Hades Online contributors; includes HadesCoopMod by Uladzislau 'TheNormalnij' Nikalayevich (MIT)"
+	Localization = [
+		"scripts/net/Localization.sjson"
+	]
+}

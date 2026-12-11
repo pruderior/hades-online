@@ -1,0 +1,280 @@
+# Hades Online - MIT License, Copyright (c) Hades Online contributors
+#
+# Installs the mod loader + mods into a Hades (Steam) folder, or removes exactly
+# what a previous run installed.
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tools\deploy.ps1 [-GameDir <dir>]
+#              [-SelfTest] [-Demo | -Echo [-EchoDelayMs 120] [-EchoLossPct 0] [-EchoSnap]] [-Calibrate] [-MenuTest]
+#              [-SlotGuard] [-Goto RoomPreRun]   (goto: in the Online gamemode, switch from the House to that map once)
+#              [-SaveTest [-SaveTestDelayS 8]]   (savetest: in the Online gamemode, once, N s after a House map loaded,
+#                            re-enter it through the door function = the game's own save + load)
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tools\deploy.ps1 -Uninstall [-GameDir <dir>]
+#
+# The same script is shipped as install.ps1 inside the zip made by
+# tools\package.ps1. It runs in one of two modes:
+#   * repository mode (default): files come from the build outputs
+#     (upstream\*\bin, native\build\bin\<Config>, mod\HadesOnline);
+#   * package mode: the script's folder contains loader\ and Mods\ (the zip
+#     layout), or -SourceDir points to such a folder.
+#
+# Layout written (both renderer folders get the loader):
+#   <Game>\x64\Xinput9_1_0.dll, <Game>\x64\HadesModCore.dll        (HadesModLoader)
+#   <Game>\x64Vk\Xinput9_1_0.dll, <Game>\x64Vk\HadesModCore.dll
+#   <Game>\Content\Mods\TN_MainMenuAPI\*                          (HadesMainMenuAPI bin)
+#   <Game>\Content\Mods\HadesOnline\HadesOnline.dll + mod\HadesOnline\** (init.lua, config.lua,
+#                                                                  meta.sjson, scripts\coop\**, scripts\net\**)
+#   <Game>\Content\Mods\HadesOnline\{selftest,demo,echo,calibrate,menutest,slotguard}.flag   (dev switches, only if asked)
+#   Every dev switch except selftest also turns on the native save-slot guard (slot 1 is never written).
+#   <Game>\Content\Mods\HadesOnline.deploy-manifest.json           (what we installed; used by -Uninstall)
+#
+# M1: TN_CoopMod is no longer deployed (its code is merged into HadesOnline,
+# DESIGN.md 6.1 decision 3). A previous deployment that contains it is removed
+# through its manifest before installing, so the old files and the folders we
+# created for them disappear.
+#
+# Safety rules: never overwrite or delete a file we did not install. If a target
+# file already exists and is not listed in our manifest, nothing is copied and the
+# script stops. -Uninstall removes only manifest files (and directories we created,
+# if they are empty afterwards). The script refuses to run while Hades.exe runs.
+[CmdletBinding()]
+param(
+    [string]$GameDir = '',
+    [switch]$Uninstall,
+    [switch]$SelfTest,
+    [switch]$Demo,
+    [switch]$Echo,
+    [int]$EchoDelayMs = 120,
+    [int]$EchoLossPct = 0,
+    [switch]$EchoSnap,
+    [switch]$SlotGuard,
+    [string]$Goto = '',
+    [switch]$Calibrate,
+    [switch]$MenuTest,
+    [switch]$SaveTest,
+    [int]$SaveTestDelayS = 8,
+    [string]$SourceDir = '',
+    [ValidateSet('Release', 'Debug', 'RelWithDebInfo')]
+    [string]$Config = 'Release'
+)
+
+$ErrorActionPreference = 'Stop'
+
+if ($Demo -and $Echo) { throw '-Demo and -Echo are exclusive (demo.flag wins in the game)' }
+
+function Find-HadesDir {
+    $candidates = @('C:\Program Files (x86)\Steam\steamapps\common\Hades')
+    try {
+        $steam = (Get-ItemProperty -Path 'HKCU:\Software\Valve\Steam' -Name SteamPath -ErrorAction Stop).SteamPath
+        if ($steam) {
+            $candidates += (Join-Path $steam 'steamapps\common\Hades')
+            $vdf = Join-Path $steam 'steamapps\libraryfolders.vdf'
+            if (Test-Path -LiteralPath $vdf) {
+                foreach ($m in [regex]::Matches((Get-Content -LiteralPath $vdf -Raw), '"path"\s+"([^"]+)"')) {
+                    $candidates += (Join-Path ($m.Groups[1].Value -replace '\\\\', '\') 'steamapps\common\Hades')
+                }
+            }
+        }
+    } catch { }
+    foreach ($c in $candidates) { if (Test-Path -LiteralPath (Join-Path $c 'x64\Hades.exe')) { return $c } }
+    return $null
+}
+
+if (-not $GameDir) {
+    $GameDir = Find-HadesDir
+    if (-not $GameDir) { throw 'Hades folder not found; pass -GameDir "<...>\steamapps\common\Hades"' }
+}
+$GameDir = (Resolve-Path -LiteralPath $GameDir).Path.TrimEnd('\')
+$modsDir = Join-Path $GameDir 'Content\Mods'
+$manifestPath = Join-Path $modsDir 'HadesOnline.deploy-manifest.json'
+Write-Host "game folder: $GameDir"
+
+foreach ($probe in 'x64\Hades.exe', 'x64Vk\Hades.exe', 'Content\Scripts\Main.lua') {
+    if (-not (Test-Path (Join-Path $GameDir $probe))) { throw "$GameDir does not look like a Hades install (missing $probe)" }
+}
+$running = Get-Process -Name Hades -ErrorAction SilentlyContinue
+if ($running) { throw "Hades is running (pid $($running.Id -join ', ')); close it first" }
+
+function Get-Sha256([string]$path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash }
+
+function Read-Manifest {
+    if (-not (Test-Path -LiteralPath $manifestPath)) { return $null }
+    return (Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json)
+}
+
+function Remove-Installed($manifest) {
+    $removed = 0
+    foreach ($f in @($manifest.files)) {
+        $full = Join-Path $GameDir $f.path
+        if (Test-Path -LiteralPath $full) {
+            if ((Get-Sha256 $full) -ne $f.sha256) {
+                Write-Warning "removing $($f.path) although it changed since install"
+            }
+            Remove-Item -LiteralPath $full -Force
+            $removed++
+        }
+    }
+    if (Test-Path -LiteralPath $manifestPath) { Remove-Item -LiteralPath $manifestPath -Force }
+    # Directories we created, deepest first, only if empty now.
+    $dirs = @($manifest.createdDirs) | Sort-Object { $_.Length } -Descending
+    foreach ($d in $dirs) {
+        $full = Join-Path $GameDir $d
+        if (Test-Path -LiteralPath $full) {
+            if (@(Get-ChildItem -LiteralPath $full -Force).Count -eq 0) {
+                Remove-Item -LiteralPath $full -Force
+            } else {
+                Write-Warning "kept $d (not empty: $((Get-ChildItem -LiteralPath $full -Force | Select-Object -ExpandProperty Name) -join ', '))"
+            }
+        }
+    }
+    Write-Host "removed $removed file(s)"
+}
+
+$existing = Read-Manifest
+
+if ($Uninstall) {
+    if (-not $existing) { Write-Host "nothing to uninstall (no $manifestPath)"; return }
+    Remove-Installed $existing
+    Write-Host 'uninstall OK' -ForegroundColor Green
+    return
+}
+
+# ---------------------------------------------------------------- sources
+if (-not $SourceDir -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'loader')) -and
+    (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Mods'))) {
+    $SourceDir = $PSScriptRoot
+}
+if ($SourceDir) {
+    $SourceDir = (Resolve-Path -LiteralPath $SourceDir).Path
+    Write-Host "package mode: files from $SourceDir"
+    $loaderBin = Join-Path $SourceDir 'loader'
+    $menuApiDir = Join-Path $SourceDir 'Mods\TN_MainMenuAPI'
+    $onlineDll = Join-Path $SourceDir 'Mods\HadesOnline\HadesOnline.dll'
+    $onlineDir = Join-Path $SourceDir 'Mods\HadesOnline'
+} else {
+    $root = Split-Path -Parent $PSScriptRoot
+    Write-Host "repository mode: files from $root"
+    $loaderBin = Join-Path $root 'upstream\HadesModLoader\bin'
+    $menuApiDir = Join-Path $root 'upstream\HadesMainMenuAPI\bin'
+    $onlineDll = Join-Path $root "native\build\bin\$Config\HadesOnline.dll"
+    $onlineDir = Join-Path $root 'mod\HadesOnline'
+}
+
+# ---------------------------------------------------------------- plan
+$plan = New-Object System.Collections.Generic.List[object]
+function Add-File([string]$src, [string]$destRel) {
+    if (-not (Test-Path -LiteralPath $src)) { throw "missing $src (run tools\build.ps1)" }
+    foreach ($p in $plan) { if ($p.Dest -ieq $destRel) { return } }
+    $plan.Add([pscustomobject]@{ Src = $src; Dest = $destRel })
+}
+function Add-Tree([string]$srcDir, [string]$destRel, [string[]]$exclude = @()) {
+    if (-not (Test-Path -LiteralPath $srcDir)) { throw "missing $srcDir (run tools\build.ps1)" }
+    $base = (Resolve-Path -LiteralPath $srcDir).Path.TrimEnd('\')
+    foreach ($f in Get-ChildItem -LiteralPath $base -Recurse -File) {
+        if ($exclude -contains $f.Name) { continue }
+        Add-File $f.FullName (Join-Path $destRel $f.FullName.Substring($base.Length + 1))
+    }
+}
+
+foreach ($variant in 'x64', 'x64Vk') {
+    Add-File (Join-Path $loaderBin 'Xinput9_1_0.dll') "$variant\Xinput9_1_0.dll"
+    Add-File (Join-Path $loaderBin 'HadesModCore.dll') "$variant\HadesModCore.dll"
+}
+Add-Tree $menuApiDir 'Content\Mods\TN_MainMenuAPI'
+Add-File $onlineDll 'Content\Mods\HadesOnline\HadesOnline.dll'
+# The mod tree; *.flag files are dev switches and only come from the switches below.
+Add-Tree $onlineDir 'Content\Mods\HadesOnline' @('selftest.flag', 'demo.flag', 'echo.flag', 'calibrate.flag', 'menutest.flag', 'slotguard.flag', 'goto.flag', 'savetest.flag')
+
+$flags = [ordered]@{}
+if ($SelfTest) { $flags['selftest'] = 'run the HadesOnline loopback self-test once per game start' }
+if ($Demo) { $flags['demo'] = 'demo driver feeds the puppet''s virtual gamepad slot (dev switch)' }
+if ($Echo) { $flags['echo'] = "delay_ms=$EchoDelayMs loss_pct=$EchoLossPct port=27019" + $(if ($EchoSnap) { ' snap=1' } else { '' }) }
+if ($Goto) { $flags['goto'] = $Goto }
+if ($SlotGuard) { $flags['slotguard'] = 'dev save-slot guard only (also implied by every other dev switch)' }
+if ($Calibrate) { $flags['calibrate'] = 'log slot 0 gamepad changes and synthesized frames (dev switch)' }
+if ($SaveTest) { $flags['savetest'] = "delay_s=$SaveTestDelayS (dev switch: re-enter the House map once through the door function = save + load)" }
+if ($MenuTest) { $flags['menutest'] = 'open the Online page and press Host once, without input (dev switch)' }
+
+# ---------------------------------------------------------------- pre-flight
+$ours = @{}
+if ($existing) { foreach ($f in @($existing.files)) { $ours[$f.path.ToLowerInvariant()] = $true } }
+$conflicts = @()
+foreach ($p in $plan) {
+    $full = Join-Path $GameDir $p.Dest
+    if ((Test-Path -LiteralPath $full) -and -not $ours.ContainsKey($p.Dest.ToLowerInvariant())) { $conflicts += $p.Dest }
+}
+foreach ($name in $flags.Keys) {
+    $flagRel = "Content\Mods\HadesOnline\$name.flag"
+    if ((Test-Path -LiteralPath (Join-Path $GameDir $flagRel)) -and -not $ours.ContainsKey($flagRel.ToLowerInvariant())) { $conflicts += $flagRel }
+}
+if ($conflicts.Count -gt 0) {
+    Write-Host 'These target files already exist and were not installed by this script:' -ForegroundColor Red
+    $conflicts | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
+    throw 'refusing to overwrite files that are not ours; nothing was changed'
+}
+
+# Remove the previous deployment first so files dropped from the plan disappear
+# too (M0 deployments contain Content\Mods\TN_CoopMod).
+if ($existing) {
+    $oldCoop = @(@($existing.files) | Where-Object { $_.path -like 'Content\Mods\TN_CoopMod\*' }).Count
+    Write-Host "removing previous deployment ($(@($existing.files).Count) files; $oldCoop of them TN_CoopMod)"
+    Remove-Installed $existing
+    if (Test-Path -LiteralPath (Join-Path $modsDir 'TN_CoopMod')) {
+        Write-Warning 'Content\Mods\TN_CoopMod still exists (it contains files this script did not install); it would register Coop* functions twice - remove it by hand'
+    }
+}
+
+# ---------------------------------------------------------------- install
+$createdDirs = New-Object System.Collections.Generic.List[string]
+if ($existing) {
+    # Keep the record of directories an earlier run created (e.g. Content\Mods)
+    # if they still exist, so -Uninstall can remove them later.
+    foreach ($d in @($existing.createdDirs)) { if (Test-Path -LiteralPath (Join-Path $GameDir $d)) { $createdDirs.Add($d) } }
+}
+function Ensure-Dir([string]$rel) {
+    $full = Join-Path $GameDir $rel
+    if (Test-Path -LiteralPath $full) { return }
+    $parent = Split-Path -Parent $rel
+    if ($parent) { Ensure-Dir $parent }
+    New-Item -ItemType Directory -Path $full | Out-Null
+    $createdDirs.Add($rel)
+}
+
+$installed = New-Object System.Collections.Generic.List[object]
+function Write-Manifest {
+    $m = [pscustomobject]@{
+        tool        = 'hades-online tools\deploy.ps1'
+        installedAt = (Get-Date).ToString('s')
+        gameDir     = $GameDir
+        files       = $installed.ToArray()
+        createdDirs = $createdDirs.ToArray()
+    }
+    $m | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
+}
+
+Ensure-Dir 'Content\Mods'
+try {
+    foreach ($p in $plan) {
+        Ensure-Dir (Split-Path -Parent $p.Dest)
+        $dest = Join-Path $GameDir $p.Dest
+        Copy-Item -LiteralPath $p.Src -Destination $dest
+        $installed.Add([pscustomobject]@{ path = $p.Dest; sha256 = (Get-Sha256 $dest) })
+        Write-Manifest   # keep the manifest current, so a failure half-way can still be uninstalled
+    }
+    foreach ($name in $flags.Keys) {
+        $flagRel = "Content\Mods\HadesOnline\$name.flag"
+        $dest = Join-Path $GameDir $flagRel
+        Set-Content -LiteralPath $dest -Value $flags[$name] -Encoding ASCII
+        $installed.Add([pscustomobject]@{ path = $flagRel; sha256 = (Get-Sha256 $dest) })
+    }
+    Write-Manifest
+} catch {
+    Write-Manifest
+    Write-Host "install failed: $_ ; run deploy.ps1 -Uninstall to roll back" -ForegroundColor Red
+    throw
+}
+
+Write-Host "installed $($installed.Count) file(s) into $GameDir"
+foreach ($i in $installed) { Write-Verbose "  $($i.path)" }
+if ($flags.Count) { Write-Host "dev switches ON: $(($flags.Keys | ForEach-Object { "$_.flag" }) -join ', ')" -ForegroundColor Yellow }
+else { Write-Host 'dev switches: none' }
+Write-Host "manifest: $manifestPath"
+Write-Host 'deploy OK' -ForegroundColor Green

@@ -1,0 +1,29 @@
+2026-12-09 19:44:51.222 [24368] [lua] [sync] offline map RoomPreRun; snaps 1 applied 0; corrections smooth 0 teleport 0, last drift 0; input sent 0 packets 0/0 recv 0 injected 0 lost 0 skipped 0 held 0 late 0 dup 0 depth 0
+2026-12-09 19:44:56.219 [24368] [lua] [sync] offline map RoomPreRun; snaps 46 applied 44; corrections smooth 9 teleport 0, last drift 12; input sent 450 packets 450/387 recv 436 injected 434 lost 0 skipped 0 held 2 late 0 dup 724 depth 4
+2026-12-09 19:45:01.220 [24368] [lua] [sync] offline map RoomPreRun; snaps 91 applied 89; corrections smooth 26 teleport 0, last drift 25; input sent 900 packets 900/788 recv 884 injected 884 lost 1 skipped 1 held 4 late 0 dup 1479 depth 3
+2026-12-09 19:45:05.486 [24368] [lua] [fire] t=43040312 hero SwordWeapon angle=0 at (6333,4213)
+2026-12-09 19:45:05.501 [24368] [lua] [fire] t=43040328 puppet SwordWeapon angle=44 at (6316,4217)
+2026-12-09 19:45:06.219 [24368] [lua] [sync] offline map RoomPreRun; snaps 136 applied 135; corrections smooth 35 teleport 0, last drift 18; input sent 1350 packets 1350/1199 recv 1334 injected 1334 lost 1 skipped 1 held 4 late 0 dup 2262 depth 3
+2026-12-09 19:45:06.870 [24368] [lua] [fire] t=43041687 hero SwordWeapon angle=90 at (6333,4213)
+2026-12-09 19:45:06.887 [24368] [lua] [fire] t=43041718 puppet SwordWeapon angle=44 at (6316,4217)
+2026-12-09 19:45:08.269 [24368] [lua] [fire] t=43043093 hero SwordWeapon angle=174 at (6333,4213)
+2026-12-09 19:45:08.286 [24368] [lua] [fire] t=43043109 puppet SwordWeapon angle=175 at (6316,4217)
+2026-12-09 19:45:09.669 [24368] [lua] [fire] t=43044500 hero SwordWeapon angle=270 at (6333,4213)
+2026-12-09 19:45:09.686 [24368] [lua] [fire] t=43044515 puppet SwordWeapon angle=260 at (6316,4217)
+2026-12-09 19:45:11.069 [24368] [lua] [fire] t=43045890 hero SwordWeapon angle=27 at (6333,4213)
+2026-12-09 19:45:11.086 [24368] [lua] [fire] t=43045906 puppet SwordWeapon angle=25 at (6316,4217)
+2026-12-09 19:45:11.220 [24368] [lua] [sync] offline map RoomPreRun; snaps 181 applied 180; corrections smooth 35 teleport 0, last drift 18; input sent 1800 packets 1800/1605 recv 1785 injected 1784 lost 1 skipped 1 held 4 late 0 dup 3029 depth 4
+2026-12-09 19:45:12.253 [24368] [lua] [fire] t=43047078 hero LoadAmmoApplicator angle=2 at (6333,4213)
+2026-12-09 19:45:12.653 [24368] [lua] [fire] t=43047484 puppet RangedWeapon angle=2 at (6316,4217)
+2026-12-09 19:45:13.935 [24368] [lua] [fire] t=43048765 hero LoadAmmoApplicator angle=78 at (6333,4213)
+2026-12-09 19:45:14.336 [24368] [lua] [fire] t=43049156 puppet RangedWeapon angle=45 at (6313,4221)
+2026-12-09 19:45:16.034 [24368] [lua] [fire] t=43050859 hero SwordParry angle=173 at (6333,4213)
+2026-12-09 19:45:16.035 [24368] [lua] [fire] t=43050859 puppet SwordParry angle=173 at (6315,4223)
+2026-12-09 19:45:16.220 [24368] [lua] [sync] offline map RoomPreRun; snaps 227 applied 226; corrections smooth 44 teleport 0, last drift 20; input sent 2250 packets 2250/2024 recv 2235 injected 2234 lost 1 skipped 1 held 4 late 0 dup 3836 depth 4
+2026-12-09 19:45:17.653 [24368] [lua] [fire] t=43052484 hero SwordParry angle=259 at (6333,4213)
+2026-12-09 19:45:17.653 [24368] [lua] [fire] t=43052484 puppet SwordParry angle=259 at (6315,4223)
+2026-12-09 19:45:18.468 [24368] [lua] [fire] t=43053296 hero RushWeapon angle=259 at (6333,4213)
+2026-12-09 19:45:18.670 [24368] [lua] [fire] t=43053500 puppet RushWeapon angle=259 at (6319,4230)
+2026-12-09 19:45:19.653 [24368] [lua] [fire] t=43054484 hero RushWeapon angle=0 at (6435,4492)
+2026-12-09 19:45:19.854 [24368] [lua] [fire] t=43054671 puppet RushWeapon angle=0 at (6446,4508)
+2026-12-09 19:45:21.220 [24368] [lua] [sync] offline map RoomPreRun; snaps 272 applied 271; corrections smooth 52 teleport 0, last drift 24; input sent 2700 packets 2700/2416 recv 2681 injected 2684 lost 4 skipped 5 held 11 late 0 dup 4566 depth 3

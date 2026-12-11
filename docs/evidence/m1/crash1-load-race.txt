@@ -1,0 +1,16 @@
+﻿Session 1 (x64, pid 25908, 2026-12-09 19:22-19:24), deploy -Demo, real menu path (mouse).
+Slot 2 was loaded (second click on the second save-slot panel). Game crashed while loading DeathAreaBedroom.
+
+Bug Reporter window text (excerpt; Submit was NOT pressed; window closed with WM_CLOSE):
+  Version: Release 38290 / Renderer: Dx11 NVIDIA GeForce RTX 5080
+  FATAL EXCEPTION at 0x00007FFB2D7738B0
+  Violation when reading address 0x3837303077
+  Code: 0xc0000005
+
+EngineWin64s.dll base 0x7FFB2D3F0000 -> fault RVA 0x3838B0 = luaH_set+0x70 (engine Lua table set; luaH_set public at RVA 0x383840).
+Hades.log: the fault is reported from the [NoName] (map loading) thread right after
+  'World::Begin() -> DeathAreaBedroom', 'Loading next map', 'PreScriptLoad'.
+HadesOnline.log: Lua state #3 created 19:24:11.145 on the main thread; HadesOnline's native tick
+  (HadesOnlineNativeTick from the GamePadState::Update hook, every 30 ms, main thread) was active for it.
+Diagnosis: the native tick ran Lua on the main thread while the loader thread ran Lua in the same
+  state -> concurrent Lua access -> corrupted table. Fix: native tick only while Lua enabled it (main menu).

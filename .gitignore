@@ -1,0 +1,26 @@
+# build outputs
+/native/build/
+/build/
+/out/
+*.obj
+*.pdb
+*.ilk
+*.log
+
+# IDE
+.vs/
+.vscode/
+CMakeSettings.json
+CMakeUserPresets.json
+
+# dev-only switch, never commit
+mod/HadesOnline/selftest.flag
+
+# dev-only switches (deploy.ps1 -Demo/-Echo/-Calibrate create them in the game folder)
+mod/HadesOnline/*.flag
+
+# release packages (tools/package.ps1): published as GitHub release assets instead
+/dist/
+
+# PDB symbol dumps of the game's own binaries (regenerate with tools/pdbsurvey)
+/tools/pdbsurvey/out/

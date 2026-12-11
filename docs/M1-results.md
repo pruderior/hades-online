@@ -1,0 +1,437 @@
+# M1 results: connection + puppet hero (implementation, 2026-12-09)
+
+Same machine and game build as M0 (Steam build 10929685, menu `v1.38290`).
+In-run behaviour was verified later the same day: see "In-run verification" at the end;
+the in-run test plan is `docs/M1-test-plan.md`.
+
+## Summary
+
+| Item | State | Evidence |
+|---|---|---|
+| 1 Engine-Lua shim | done, verified | `[shim] engine Lua API: all 33 symbols resolved from the engine PDB` on x64 and x64Vk; `HadesOnline.dll` imports no Lua DLL (dumpbin: WS2_32, WINMM, SHELL32, ole32, KERNEL32); net_selftest binds the same table to real Lua 5.2 and checks the all-or-nothing bind |
+| 2 CoopMod port | done; native verified at load, in-run NOT verified | `[coop] all 15 engine symbols resolved`; `Coop*` registered in every Lua state; TN_CoopMod removed by deploy (`removing previous deployment (55 files; 42 of them TN_CoopMod)`) |
+| 3 Remote input | done; hook verified at the main menu, injection/capture NOT verified in a run | `detour installed on sgg::GamePadState::Update at 0x7ffb12bc2af0` (x64) / `0x7ffb2d740650` (x64Vk); `calls=... (+450 in 5.0 s)` every 5 s; net_selftest [4] covers wire format, redundancy, jitter, injection into a fake GamePadState, demo driver, echo loop, routing |
+| 4 Session + menu | partial | handshake/version/timeout/restore pass in net_selftest [5]; in game "Online" is listed in Select gamemode and Host reaches `Hosting on UDP port 27016: waiting for peer...` on x64 and x64Vk; **the Online page renders without its layout** (see below) |
+| 5 Tooling | done | `package.ps1` builds `dist\HadesOnline-0.1.0.zip` (68 files, no flags); its `install.ps1` installed/uninstalled a fake game folder cleanly and refused to overwrite a foreign `x64Vk\HadesModCore.dll` |
+
+## 1. Engine-Lua shim
+
+* `native/src/lua/LuaApi.{h,cpp}`: table of 33 function pointers (`lua_gettop` ...
+  `lua_pcallk`, `luaL_loadbufferx`). The header redefines every API name we use as a
+  macro that calls through the table, so code keeps the usual spelling; any Lua
+  function not in the table is a link error (HadesOnline.dll links no Lua library).
+* Bound in the first `HadesModLuaCreated` from `IModApi::GetSymbolAddress`.
+  All-or-nothing: if a symbol is missing, the log lists it (`[shim] FATAL ...`),
+  no Lua function is registered, no hook is installed, the game runs vanilla
+  (tested in net_selftest by hiding `lua_next`).
+* `net_selftest` binds the table to the real `lua52.dll` (`tests/LuaApiReal.cpp`)
+  and also binds by name through `GetProcAddress`.
+
+## 2. CoopMod merged
+
+* Native `native/src/coop/` (copyright headers kept, changes marked `HadesOnline:`):
+  `HookTable` reports missing symbols; `LuaFunctionDefs` uses the shim and never
+  raises (bad argument / missing symbols -> `false, "message"`); the EASTL vector is
+  replaced by a 3-pointer layout view (`interface/EastlVector.h`, static_assert
+  0x18) instead of vendoring EASTL. `Coop*` names and results unchanged.
+* Lua `mod/HadesOnline/scripts/coop/` = upstream `game/scripts` with these
+  `-- HadesOnline:` changes:
+  * `init.lua`, `CoopMenu.lua`: header note only (not loaded);
+  * `GamemodeInit.lua`: `CoopCamera.InitHooks()` disabled (each PC follows its own hero);
+  * `config.lua`: `P2GodMode = true` (puppet takes no damage here);
+  * `CoopPlayers.lua`: puppet heroes are created through `HadesOnlineCreatePuppetHero`
+    (remote loadout) when present;
+  * `hooks/MenuHooks.lua`: menus opened in the puppet's context are skipped
+    (dialogue still runs, without handing menu control to the virtual pad);
+  * `hooks/UseHooks.lua`: the puppet never picks up loot/consumables (no item sync in M1).
+* The control schema keeps upstream's `TN_Coop:control` temp data: player 1 = this
+  PC's device, player 2 = `Gamepad` on virtual slot 3.
+
+## 3. Remote input (native `native/src/input/`)
+
+* `EngineInput.cpp`: Detours hook on `sgg::GamePadState::Update`, resolved by name.
+  After the original: optional frame callback (native tick, see 4), capture,
+  calibration log, receive, inject. Fault-isolated with SEH (a fault disables
+  remote input and is logged once; the original always runs).
+* Frame `{seq, move, aim, triggers, buttons (GamepadButtonId 44..75), flags}`.
+  Wire: 64 bytes, first byte 0xC1 (never a msgpack first byte, so
+  `net/Slots.cpp` routes it natively and OnlinePoll never sees it), version,
+  playerId, count, 3 frames newest first (20 bytes each).
+* Jitter buffer: start at depth 2, hold on underrun, skip lost after 2 ticks,
+  hard cap 8, soft drain back to target, taps of dropped frames OR-ed in.
+* Capture: gamepad player = copy of the local handler's pad slot; keyboard/mouse
+  = `sgg::InputHandler::GetState` on the local handler for Up/Down/Left/Right and 10
+  action controls, buttons mapped through `RemappableControl.GamepadButton`
+  (+0xA0); mouse aim = `Player.mCursorLocation - hero location` when
+  `InputHandler.UsingMouse`. **Needs in-run calibration**: axis scale/Y sign,
+  trigger ids, mouse-aim coordinate space (`kMouseAimYSign`).
+* Injection writes `mCurrent[V]` + `mCurrentPressedButtonCount[V]` only;
+  `mStateOverrided` is never touched; a local pad on slot V is refused.
+* Demo driver (`demo.flag`): 24 s cycle idle / walk-up / walk-circle / dash /
+  attack / special / cast, buttons from `sgg::Controls::*`, each phase logged.
+  Echo mode (`echo.flag`, `delay_ms=`, `loss_pct=`, `port=`): ENet on 127.0.0.1:27019
+  inside the process. Calibration (`calibrate.flag` or `OnlineInputCalibrate`).
+  Both demo and echo only inject after Lua enables input (puppet exists).
+* Lua surface: `OnlineInputEnable(capture, inject)`, `OnlineInputConfigure{slot,
+  playerId, axisScale, axisYSign, triggerAxisL/R, triggerScale, jitterDepth}`,
+  `OnlineInputCalibrate(on)`, `OnlineInputStats()`.
+
+## 4. Session and menu
+
+* `scripts/net/Session.lua`: Idle -> Hosting/Connecting -> Handshake -> Connected
+  -> Lost / Error; Hello/Welcome/Reject with protocol, mod version, game build
+  (FNV-1a of `Content\Scripts\checksums.txt`, so DX and Vulkan players match),
+  variant (informative); timeouts (connect 10 s, handshake 5 s, heartbeat 1 s,
+  peer 20 s); state saved with `OnlineStash` and restored after a Lua rebuild.
+* `scripts/net/Menu.lua`: "Online" via `MainMenuAPIAddGamemode`; Host / Join (from
+  `config.lua`) / Back (cancel button) / status text; "Offline test" button only
+  with demo/echo flags; on Connected -> `SetTempRuntimeData("Gamemode","Online")`,
+  `TN_Coop:control`, `MainMenuOpenProfiles()`.
+* `scripts/net/SyncHero.lua` (Online gamemode only): input on/off, Loadout
+  (reliable), HeroSnap 20 Hz, drift correction (deadband 24, factor 0.3, teleport
+  above 300; all in `config.lua Sync`). **Not verified in a run.**
+
+### Findings in game (these changed the design; DESIGN.md 6.1 has a dated note)
+
+1. **Loader-Lua errors kill the game.** A first build called `pcall(ModRequire,
+   "../../config.lua")`; ModRequire saw a C caller, raised `luaL_error` from the
+   loader's Lua copy, and the game died: `Faulting module HadesModCore.dll,
+   0xc0000409, offset 0x1ebec`. Fix: never call loader functions in a way that can
+   raise; user-editable files go through `OnlineLoadModFile` (engine
+   `luaL_loadbufferx`, returns errors). A runtime error inside a ModRequire'd file
+   instead shows the game's **Bug Reporter** window (seen once with
+   `Menu.lua:142: attempt to call global 'OnMenuOpened' (a nil value)`).
+2. **Engine trigger functions are missing in the first Lua state.** Log:
+   state #1 `OnMenuOpened=no OnAnyLoad=no OnPreThingCreation=no OnUsed=no`,
+   state #2 (the one that shows the menu) `=yes`; `update=no` in both (Main.lua
+   defines it later). `scripts/net/Deferred.lua` runs such calls when the global
+   gets defined (temporary `__newindex` on `_G`, chained, removed when idle).
+3. **`update()` is not called at the main menu.** The wrapper was installed
+   (`[tick] installed on update() (update() defined)`) but in ~100 s at the menu
+   it never ran. Now `HadesOnline.dll` calls the Lua global
+   `HadesOnlineNativeTick()` from the input hook every >=30 ms; a Detours hook on
+   the engine's `lua_close` drops the state pointer first
+   (`[tick] engine lua_close(...): native tick paused until the next Lua state`,
+   seen between state #1 and #2). Evidence: `[tick] alive: 950 ticks so far
+   (calls from update(): 0, native: 950)`.
+4. **Globals are saved.** The game's `Save()` serializes every non-function
+   global; all mod state lives in module-local tables, only functions are global.
+5. **Menu page layout (open).** Both via the real path (mouse clicks on
+   Select gamemode -> Online, foreground-checked SendInput) and via `menutest.flag`,
+   the page is created, buttons/status exist and work from Lua, but the
+   definitions are not applied: texts appear at the top-left corner, no backdrop,
+   title or positions, and the Gamemode box stays visible. `Hades.log` shows that
+   `ScreenData::ReadXml` resolves the path against `Content\Game\` (failed opens
+   for `../Content/Mods/...` and absolute paths were logged; `../Mods/...` was not,
+   so that file is found). The sjson is a copy of upstream's
+   `ControllerSelectionMenuScreen.sjson` structure. Upstream's own Co-op page was
+   never seen working on this build either (M0). Not resolved; for the architect.
+   Workaround for tests: `deploy.ps1 -MenuTest` (opens the page and presses Host
+   10 s after start, no input needed). A real Join needs the page to be usable or
+   a similar switch.
+6. **Firewall**: no prompt appeared when hosting on `*:27016`; Windows already has
+   inbound Allow rules (Domain, Private, Public) for `x64\Hades.exe`,
+   `x64Vk\Hades.exe` and `x86\Hades.exe` (read with `Get-NetFirewallApplicationFilter`,
+   probably created by Steam). On another PC the user may have to allow Hades.exe
+   (private network) when hosting.
+7. Computer-use input could not be used with Hades focused (every action aborted
+   as "user interrupt", likely because the game moves the cursor); clicks were sent
+   with a PowerShell `SendInput` script that checks the foreground window before
+   every event. M0's "arrow keys ignored" is consistent with this.
+8. Using `open_application` on the Steam URL closed the running game cleanly
+   (`Shutting down` in Hades.log) — do not use it while a test instance runs.
+
+### Resolution of finding 5 (architect, 2026-12-09 19:15)
+
+Cause: the root key of a screen-definition sjson must equal the file's base name.
+`OnlineMenuScreen.sjson` still had upstream's root key `ControllerSelectionMenuScreen`,
+so the engine found the file but applied nothing. After renaming the root keys to
+`OnlineMenuScreen` / `OnlineMenuScreenDev`, a `-MenuTest` run on x64 shows the page
+laid out correctly: backdrop panel, title "HADES ONLINE", status text
+"Hosting on UDP port 27016: waiting for peer...", Host and Join buttons at their
+positions (screenshot checked). Not yet re-checked on x64Vk or through real mouse
+clicks on Select gamemode -> Online.
+
+## Game runs (both clean, main menu only)
+
+```
+x64 (pid 9748 / 12220 / 9432 / 384), x64Vk (pid 2980):
+[shim] engine Lua API: all 33 symbols resolved from the engine PDB (e.g. lua_pcallk=00007FFB12BD8440)
+[coop] all 15 engine symbols resolved
+[input] keyboard/mouse synthesis available (PlayerManager::Instance=... InputHandler::GetState=..., 14/14 controls)
+[input] detour installed on sgg::GamePadState::Update at 0x7ffb12bc2af0 (trampoline ...)        (Vk: 0x7ffb2d740650)
+[tick] lua_close hooked; native tick every 30 ms via HadesOnlineNativeTick()
+[lua] [menu] gamemode 'Online' registered with MainMenuAPIAddGamemode
+[input] GamePadState::Update calls=4494 (+450 in 5.0 s) source=network capture=0 inject=0 slot=3 ...
+[lua] [menu] Host pressed / [net] hosting on *:27016 (max 8 peers) / [session] Idle -> Hosting
+[lua] [menu] status: Hosting on UDP port 27016: waiting for peer...
+```
+Every process was closed with `WM_CLOSE` (clean `Shutting down`); `Profile1*.sav`
+and `Profile2*.sav` hashes unchanged (228274EE..., 68D6F2BC...). No profile was
+entered.
+
+## net_selftest (exit 0)
+
+```
+[0] engine-Lua shim: hiding lua_next -> bind refused; all 33 symbols resolved by name
+[1] codec ... [2] ENet transport ... [3] SelfTest.lua PASS          (as in M0)
+[4a] wire: 64-byte packet, 7 malformed rejected, 20000 fuzzed packets without crash
+[4b] bursts of 2 lost packets: lost 0; bursts of 3: lost 49 (expected 49);
+     20% random loss: lost 29 == unrecoverable 29, in order
+[4c] 0..3 ticks random delay: 1997 frames in order, lost 0; sender 2x faster: max depth 5,
+     taps 199/200; underrun holds; seq jump resets
+[4d] injection: slot 3 written, other slots and mPrevious untouched, round-trip with 2 axis configs
+[4e] demo: 24 s cycle, 7 phases, buttons per phase
+[4f] echo: 240 packets (23 dropped artificially), 232 frames injected, all equal to earlier
+     local frames, avg latency 133 ms for 80 ms configured
+[4g] session slot: 120 raw packets each way, 118 injected, exactly 1 Lua message reaches OnlinePoll
+[4h] keyboard/mouse merge rules
+[5] session: Connected in 15 ms (host=1, guest=2); HeroSnap delivered; RTT; restore in a new
+    Lua state -> Connected; host Leave -> guest Lost (peer left); 3 mismatches rejected
+    (protocol / mod / build); handshake timeout 610 ms; connect timeout 812 ms
+[6] 47 mod Lua files compile; OnlineLoadModFile loads config.lua and rejects bad paths
+RESULT: PASS (50313 checks, 0 failed)
+```
+
+## Deployed state
+
+`deploy.ps1` (no switches): loader in `x64` and `x64Vk`, `Content\Mods\TN_MainMenuAPI`,
+`Content\Mods\HadesOnline` (64 files incl. manifest), no `*.flag`. TN_CoopMod is gone.
+
+## In-run verification (2026-12-09, 19:22-19:49, this PC)
+
+Test engineer session on save slot 2 only, x64 (5 game sessions) and x64Vk (1).
+Synthetic input: `tools\dev\hd.ps1` (SendInput, foreground window checked before
+every event; DPI-aware capture of the game window). Evidence: `docs\evidence\m1\`.
+Slot 1 (`Profile1.sav`, `Profile1_Temp.sav`) hashes equal the 18:18 backup after
+every session (last check 19:49).
+
+| # | Item | Result | Evidence |
+|---|---|---|---|
+| 1 | Select gamemode -> Online page with the mouse | **verified** x64 and x64Vk; Host/Join/Offline test/Back all clickable; dev page buttons moved inside the panel (Offline test overlapped the frame) | `s1-*.jpg`, `s12-onlinepage-x64Vk.jpg`, `s12-after-back.jpg` |
+| 2 | Slot 2 through the Online gamemode | **verified**; the game accepts the byte copy (shown with 95 escapes, same darkness). First click on the panel makes it active (`activeProfile` -> `Profile2`), second click loads. Loads into `DeathAreaBedroom` (House; Thanatos dialogue), the `_Temp` save is not used. After one House->courtyard transition the slot resumes in `RoomPreRun` | `s2-profiles.jpg`, `s2-after-select.jpg`, `s3-house.jpg` |
+| 3 | Puppet creation | **verified after 2 fixes** (load crash, Lost session, below): second PlayerUnit created in RoomPreRun with green outline and its own HUD bar, game keeps running (20+ min total, no softlock), camera centred on the local hero (cursor at screen centre = hero world position exactly). Puppet damage not tested (no enemies in the courtyard) | `s5-demo-puppet-circle.jpg`, `echo-kbm-calib-frames.txt` |
+| 4 | Demo driver | **verified after fix** (button mapping): walk-up moves up the screen (angle 90), circle is counter-clockwise analog (angle 38->77->116->158->197->236->278..., ~3 s/turn, ~500 units wide), 4 dashes, 6 attacks (SwordWeapon), 3 specials (SwordParry), 2 casts (RangedWeapon) | `demo-fire-log.txt`, `[drift]` lines 19:33:24-36 |
+| 5 | No side effects of slot 3 | **verified**: no "controller disconnected" pause in any session; the local hero kept its keyboard/mouse (it moved independently of the demo puppet); the pause menu and Quit dialog work with the local keyboard/mouse | `s8-pause-menu.jpg`, `s9-quit-confirm.jpg` |
+| 6 | Echo mode, keyboard/mouse synthesis | **verified after 3 fixes** (mouse aim space, iso diagonals, aim assist), with open aim issues (below). 120 ms and 150 ms/10 % loss: movement, dash, attack, special, cast all reproduced; jitter `lost` 1 of 2250 frames at 10 % loss, 0 at 0 % | `echo-kbm-fire-log.txt`, `echo-150ms-loss10-snap.txt` |
+| 7 | Drift | **measured** (below); HeroSnap correction path exercised in echo mode (`-EchoSnap`): drift held at 12-25 units, 44 smooth corrections, 0 teleports | `echo-drift-120ms.tsv`, `echo-150ms-loss10-snap.txt` |
+| 8 | Leaving | **verified after fix**: pause -> Quit -> OK returns to the main menu (puppet present); Online -> slot 2 loads again in the same process with a new puppet; WM_CLOSE from inside the run shuts down cleanly and the next start loads slot 2 | `s9-*.jpg` |
+
+### Bugs found and fixed
+
+1. **Crash while a save loads** (`FATAL EXCEPTION ... 0xc0000005`, Bug Reporter;
+   `EngineWin64s.dll` RVA 0x3838B0 = `luaH_set`, reported from the map-loading
+   thread right after `PreScriptLoad`; `crash1-load-race.txt`). Cause: the native
+   tick (`HadesOnlineNativeTick` from the input hook, main thread) ran Lua in the new
+   state while the engine's loader thread ran Lua in it. Fix: the native tick is
+   OFF for every new Lua state; Lua switches it on with `OnlineNativeTick(true)`
+   when `MainMenuScreen` opens or the Online page opens, the first `update()` call
+   switches it off (`main.cpp`, `Ticker.lua`, `Menu.lua`). No crash in the 11 save loads after the fix (x64 and x64Vk).
+2. **Offline test became `Lost` after the save loaded** (transport idle), so the
+   puppet never got input. `Session:Restore()` keeps an offline test Connected
+   (net_selftest [5] "offline restore").
+3. **Demo/control mapping**: `sgg::Controls::Attack1` is the CAST (pad B, 51),
+   `Attack2` the ATTACK (pad X, 52), `Attack3` the SPECIAL (pad Y, 53), `Rush` pad A
+   (50). The demo's attack phase used to cast. Fixed in `EngineInput.cpp`.
+4. **Mouse aim was constant** (`aim=(-0.82,0.57)` wherever the cursor was):
+   `Player.mCursorLocation` is in screen space (1920x1080 virtual, e.g. (840,525)).
+   Now `sgg::Cursor::GetWorldLocation` (on `InputHandler+0x28`, returns through the
+   hidden pointer) is used: cursor right/up/left/down of the hero gives
+   aim (1,0)/(0,1)/(-1,0)/(0,-1). World and screen axes are parallel (1 px = 1.108 units).
+5. **Keyboard diagonals**: the engine walks a keyboard player at 26.57 deg for W+D
+   (isometric), the synthesis sent 45 deg. `KeyboardMoveVector` now sends
+   (0.894, 0.447) (net_selftest [4i]).
+6. **The puppet ignores the right stick** and attacks in its facing direction.
+   Added a receiver-side aim assist: while attack/special/cast is held in a frame
+   with mouse aim, `sgg::Unit::SetCompleteAngle(puppet, angle)` before the engine
+   handles input (`MouseAimFacing`, net_selftest [4i]).
+7. **Quit to main menu keeps the run's Lua state**: SyncHero kept capturing and
+   logged `GetLocation` errors every tick. Now remote input goes off when
+   `MainMenuScreen` opens and stays off until the next map loads.
+8. Smaller: Offline test button overlapped the dev page's frame; deploy `-EchoSnap`
+   (HeroSnap path in echo mode), `-Goto <HouseMap>` and `-SlotGuard` dev switches.
+
+### Calibration facts (engine values, x64 = x64Vk)
+
+* Sticks: `mValue` in [-1, 1] (AxisScale 1.0); LS Y +1 = up on screen (AxisYSign +1).
+  Stick reads are analog (circle is smooth). The engine copies LS into
+  `InputHandler.LeftStickLocation` (+0x58) with the same sign.
+* Buttons: dash = A(50), attack = X(52), special = Y(53), cast = B(51) (from
+  `sgg::Controls::*.GamepadButton`; puppet weapons confirmed by `OnWeaponFired`).
+  The cast fired from a pad button; triggers were not needed (no pad here to see
+  whether L2/R2 also map).
+* Keyboard/mouse synthesis (`[calib]`): W (0,1), D (1,0), S (0,-1), A (-1,0),
+  W+D (0.894,0.447); LMB -> 0x100 (X), RMB -> 0x80 (B, this profile casts with RMB),
+  Q -> 0x200 (Y), Space -> 0x40 (A). The puppet fires the same control as the
+  local hero (weapon names differ only through upgrades: `LoadAmmoApplicator` vs
+  `RangedWeapon`).
+* World Y grows downwards; engine angle 0 = right, 90 = up; `Unit.mGoalAngle` is in radians.
+* A mouse attack fires ~300 ms after the click on the local hero, a pad attack
+  ~130 ms after the injected press; so at ~150 ms echo delay both fire together.
+
+### Drift with input replication alone (echo 120 ms, no correction)
+
+Offset hero - puppet at rest (`echo-drift-120ms.tsv`): start 124.5 units; after
+walks W, D, A, W+D in open floor the offset changed 7-8 units each; walking S along
+a wall changed it by 115 (the puppet, 124 units away, collided differently); a cast
+moved only the puppet (different cast weapon) by ~50 each; dashes ~1. After 25 s:
+offset 304. So: replication alone is accurate to <10 units per movement in open
+space, but collisions and loadout differences cause 50-120 unit jumps. With the
+HeroSnap path (deadband 24, factor 0.3) the drift stayed at 12-25 with 0 teleports;
+the thresholds look right. While moving, the lag offset is ~speed x delay
+(~80 units at 120 ms), below the 300 teleport distance.
+
+### Open problems (for the architect)
+
+* **Aim fidelity for mouse players** is only partly fixed: with the assist, sword
+  attacks matched the hero within 0-10 deg in one run (0/90/174/270/27 -> 360/80/175/261/25)
+  but in another run the first two attacks came out at 44 deg; the cast went to
+  16/25/45 deg when the hero cast at 78/0 deg. Likely the pad auto-aim / lock-on
+  (the Skelly dummy is a target) overrides the facing. Needs a decision: disable
+  pad aim assist for the puppet, or a `RequestFire`/`AttemptFireWeapon` hook.
+* `sgg::ProfileManager::MarkAsLastLoaded` does not get an `eastl::string*` in rdx
+  (value 0x17) nor in rcx; the slot-guard's name check there never matched. The
+  file-level guard (any write to `Profile1*.sav*` kills the game first) is what
+  protected slot 1.
+* After the first save written by this mod build, slot 2's profile card no longer
+  shows "God Mode" (slot 1 still does). Not investigated (coop fork or the
+  hero/puppet state in the save).
+* Quit-to-menu keeps the run's Lua state with the coop hooks loaded; starting a
+  vanilla game from that menu without a new Lua state was not tested.
+* Puppet invulnerability (P2GodMode) not tested (no enemies in RoomPreRun).
+
+### What the mod wrote into slot 2
+
+The game's own save routine (`[guard]` log): `Profile2.sav` rewritten through a
+temp file + `MoveFileExW`, with `Profile2.sav.bak`, `.bak1`, `.bak2` copies;
+`Profile2.sjson(.bak)` (options). `Profile2_Temp.sav` untouched (2023). The save
+now starts in `RoomPreRun` and contains `CurrentRun.Hero2` (puppet). `activeProfile`
+was switched to `Profile2` by selecting the slot and restored to `Profile1` (original
+bytes) at the end.
+
+## Decision 7, God Mode label, Join path, package 0.2.0 (2026-12-09, 19:55-20:38, this PC)
+
+Test engineer session, save slot 2 only (x64, 8 game sessions), dev slot guard on in
+every session with a profile; `Profile1.sav` / `Profile1_Temp.sav` equal to the
+18:18 backup after every session; `activeProfile` restored to `Profile1`. No sign of
+anybody else using the PC (no input I did not send).
+
+### Facing is owner-authoritative (DESIGN 6.1 decision 7)
+
+* Wire version 2 (`VirtualPad.h`): the 20-byte frame carries `u16 facing`
+  (2pi/65536, wraps) and flag `kFlagFacing` instead of the right-stick/mouse aim
+  vector (dropped: the puppet ignores the right stick, nothing else used it).
+  Still 64 bytes, 3x redundancy. Session protocol 2 (`Session.lua`): a 0.1.0 peer is
+  rejected at the handshake; a version-1 input packet is rejected and logged
+  (`[input] rejected input packet ... version byte 1, ours 2`).
+* Sender (`EngineInput.cpp GatherLocal`): the local hero's `Unit.mGoalAngle`
+  (+0x3B8, radians) read before the engine handles input, i.e. after its own input
+  and aim assist. Each frame pairs the PREVIOUS tick's input with this facing
+  (`InputModule::PairWithFacing`), so a press travels with the angle it produced.
+  Mouse players: on an attack/special/cast press the facing is latched to the goal
+  angle of the first frame after the press for 400 ms (not for presses held > 150 ms).
+  Found in game: a mouse sword click sets the goal to the cursor aim (90.0), the
+  engine then turns the hero to 81.5-82.3 during the wind-up and fires at 90 ~230 ms
+  after the click; the pad-driven puppet fires ~130 ms after the press, inside that
+  wind-up (3-9 deg off before the latch). The cursor world point
+  (`Cursor::GetWorldLocation`) is NOT the engine's melee aim (82.7 vs 90), so it is
+  not used.
+* Receiver: every injected frame with a facing -> `Unit::SetCompleteAngle(puppet)`
+  before `PlayerManager::HandleInput`. Safety net: detour on `sgg::Weapon::Fire`
+  sets `FireRequest.mAngle` (+0x20) of puppet weapons fired through an attack
+  control (not the dash) to the owner facing; with the latch it corrected 0.0-0.2 deg.
+  The old mouse-aim assist (`MouseAimFacing`) is removed.
+* Jitter buffer: a gap hold repeats movement/buttons but takes the facing of the
+  newest received frame; skipping keeps the played frame's facing.
+* Lock-on control: not forwarded for keyboard; on this profile's pad bindings it
+  shares L2 with Assist, so it is not dropped for pad players (log line
+  `lock-on button NOT dropped (shared ...)`).
+* Puppet auto-lock (`SyncHero.lua`): `AutoLock`/`AutoLockWithMouse` set false with
+  `SetWeaponProperty{DestinationId = puppet}` on creation, after every re-equip and
+  re-checked every second. Per-unit proven by log: `SwordWeapon.AutoLock puppet false
+  hero true` (same weapon names, `GetWeaponDataValue` per unit), also for the bow set.
+* Echo/demo: the puppet now mirrors the local loadout through the same path as a
+  received `Loadout` (`puppet re-equipped: SwordWeapon -> BowWeapon|3|...`, first
+  in-run proof of the re-equip path).
+* `net_selftest` [4j]: 17 angles incl. 0/359.99/360/-0.003/-725 deg round-trip within
+  0.0025 deg, facing exact under 2-of-10 packet loss, hold/skip keep the newest
+  facing, version-1 packet rejected; [4h] pairing; [5] protocol-1 peer rejected.
+  RESULT: PASS (50343 checks).
+
+Acceptance (echo 600 ms, keyboard+mouse, fire log `[fire]`, hero vs puppet, deg):
+
+| weapon | direction | hero | puppet | | weapon | direction | hero | puppet |
+|---|---|---|---|---|---|---|---|---|
+| Sword attack | right | 6 | 6 | | Bow attack (hold) | right | 5 | 5 |
+| | up | 90 | 90 | | | up | 85 | 85 |
+| | left | 168 | 168 | | | left | 171 | 171 |
+| | down | 270 | 270 | | | down | 265 | 265 |
+| | to dummy | 27 | 27 | | | to dummy | 25 | 25 |
+| | away from dummy | 207 | 207 | | | away from dummy | 204 | 204 |
+| | next to dummy x5 | 354/112/180/248/37 | same | | | next to dummy x2 | 335/37 | 335/37 |
+| Sword special | 5 dirs | 1/81/167/260/23 | 1/81/167/259/23 | | Bow special | 4 dirs + near | 1/82/168/261/351 | 1/81/166/259/352 |
+| | next to dummy x4 | 350/110/180/240 | 351/109/179/239 | | Cast | far x3 (final) | 5/82/199 | 5/82/199 |
+| Cast (sword build) | 3 dirs | 8/206/28 | 9/206/28 | | Cast | next to dummy x3 | 119/180/240 | 119/180/240 |
+
+Max difference 2 deg (bow special, 168/166 and 261/259). Sword rows are from the
+build before the input/facing pairing (identical facing code; attacks fire >= 4
+frames after the press, so the pairing cannot change them); the final-build sword
+attack re-run was not possible because the save's Lua hero table says Bow while the
+resumed unit holds the Sword, so the mirrored puppet got a bow. Without the pairing
+the near-dummy casts were off by one cast (puppet 27/119/180 for 119/180/240): the
+cast fires on the press frame. Evidence: `evidence/m1/d7-fire-*.txt`.
+
+Movement/idle: walk W/D/S/A/diagonals and 2 dashes reproduced (`RushWeapon angle=27`
+hero and puppet), drift log normal. `[input] puppet facing: ... differed from the
+owner's by > 1 deg in 0-4 of 450 frames` while walking (only at direction reversals,
+one frame); no oscillation; screenshots `d7-walk.jpg`, `d7-idle.jpg`.
+Demo driver (`-Demo`): all 7 phases, 4 dashes, 3 specials, 2 casts; the attack taps
+no longer fire because the puppet mirrors this save's Bow (needs a held charge).
+
+### God Mode label on slot 2 (root cause: game behaviour, not the mod)
+
+* The label is byte 49 of the save header (after location, runs, darkness, chthonic
+  keys): `Profile2.sav.bak1` (pristine copy) `01`, the saves written today `00`.
+* Static: the engine writes it from `sgg::ConfigOptions::EasyMode` in
+  `ProgressManager::Save`; nothing in the load path sets EasyMode from the save
+  (xref: only reflection/`GetPropertyInfo`, the Misc settings screen and the save).
+  EasyMode is a per-profile option in `Saved Games\Hades\ProfileN.sjson`.
+* Runtime (new log lines): `config option EasyMode (God Mode) = false` at the main
+  menu and after loading slot 2. `Profile2.sjson` was created by the game today
+  without `EasyMode` (the 2023 options file was never on this PC; the backup has
+  none), so the first save wrote 0. With `EasyMode = true` added to `Profile2.sjson`:
+  `EasyMode = true` at load, `Save(): ... = true`, header byte 1 after the next save,
+  and the game kept the line when it rewrote the file. Slot 2 shows God Mode again.
+* **Slot 1 is affected the same way:** `Profile1.sjson` (also created today) has no
+  `EasyMode`; the next time the user plays slot 1 on this PC the game will save it
+  without God Mode unless God Mode is switched on in Options. Not changed by me.
+* The mod never sets EasyMode; every Lua state, map load and Save() now logs it.
+
+### Join path
+
+* `config.lua` header in English and Chinese (host steps, guest address, firewall,
+  log); UTF-8 BOM tolerated by `OnlineLoadModFile`.
+* Page texts for failures (`Session.ErrorText`): no answer (connect timeout),
+  version mismatch (guest and host side), refused, handshake timeout, port in use.
+  In game: Join to 127.0.0.1 with no host -> after 7.5 s `Error: no answer from the
+  host at 127.0.0.1:27016 ...` (`d7-join-noanswer.jpg`); Host -> `Hosting on UDP port
+  27016: waiting for peer...`. Both sides open the profile screen on Connected
+  (`Menu.Tick` -> `Proceed`, unchanged). A real join needs a second PC.
+
+### Package 0.2.0
+
+`dist\HadesOnline-0.2.0.zip` (68 files, 613,822 bytes, no `*.flag`); INSTALL.txt
+rewritten (requirements V1.38290 + Steam, install/uninstall, backup, slot choice,
+host/firewall/guest address, errors, M1 scope, logs). Its `install.ps1` on a fake
+game folder: install 68 files, uninstall removes all of them, a foreign
+`x64Vk\HadesModCore.dll` -> "refusing to overwrite ... nothing was changed".
+
+### Other findings
+
+* `DeathAreaSwitchRoom` into the same RoomPreRun (dev `-SaveTest`) reloads the hero
+  with the save's Lua weapon (Bow) although the resumed unit had the Sword.
+* New dev switch `deploy.ps1 -SaveTest [-SaveTestDelayS n]` (save + reload once).
+
+Deployed state: `deploy.ps1` without switches (67 files, no flags); slot 2 =
+God Mode, Bow-in-Lua save from 20:33; backups of the earlier slot-2 files in the
+session scratch only.

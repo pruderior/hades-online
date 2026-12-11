@@ -1,0 +1,127 @@
+Hades Online {VERSION}  -  online co-op mod for Hades (Steam)
+================================================================
+
+ENGLISH
+
+Requirements
+  * Hades from Steam, game version V1.38290 (shown at the top right of the main
+    menu) on BOTH PCs. Steam must be running.
+  * Windows 10/11. Both players install this same package (same version).
+
+Install
+  1. Close Hades.
+  2. Unzip this folder anywhere (not into the game folder).
+  3. Double-click install.cmd. It finds the Steam Hades folder by itself; if it
+     cannot, open a terminal in this folder and run:
+       install.cmd -GameDir "D:\SteamLibrary\steamapps\common\Hades"
+  The installer never overwrites a file it did not install: if a target file
+  already exists (for example another mod loader), it stops and changes nothing.
+  It installs into both x64 (DirectX) and x64Vk (Vulkan).
+
+Uninstall
+  Close Hades, double-click uninstall.cmd. Only the files the installer copied
+  are removed. Note: reinstalling resets Content\Mods\HadesOnline\config.lua.
+
+Before playing: back up your saves
+  Copy the whole folder  Documents\Saved Games\Hades  somewhere safe (on some PCs
+  "Documents" is inside OneDrive). Pick a save slot you do not mind
+  experimenting with (an empty slot, or a copy of your save): the mod stores the
+  other player's hero in that slot's save.
+
+Play
+  * HOST (waits for the other player): start Hades, main menu -> "Select
+    gamemode" -> "Online" -> "Host (UDP port 27016)". The page shows
+    "Hosting on UDP port 27016: waiting for peer...". If Windows Firewall asks,
+    allow Hades on PRIVATE networks (UDP 27016); otherwise the guest gets "no
+    answer". Tell the guest your IP address (run "ipconfig", IPv4 address of
+    the network both PCs share; over the internet: your public IP, with UDP 27016
+    forwarded to your PC).
+  * GUEST: BEFORE starting the game, open with Notepad
+      <Hades>\Content\Mods\HadesOnline\config.lua
+    set Join.Address to the host's IP, keep the quotes, e.g.
+      Address = "192.168.1.23",
+    save, start Hades -> "Select gamemode" -> "Online" -> "Join <address>".
+    The Join button shows the address it uses.
+  * Within about a second both pages say Connected and the save-slot screen
+    opens on both PCs. Each player picks a slot on their own PC.
+  * Errors shown on the Online page:
+      "no answer from the host"  -> host not on the Online page / Host not
+                                    pressed / wrong address / firewall blocks.
+      "version mismatch"         -> different Hades Online or Hades versions.
+      "the host refused us"      -> the host rejected the connection (reason
+                                    shown).
+    Press Back and try again; the host presses Host again after an error.
+
+What this version (M1) does and does NOT do
+  * Each player sees the other player's hero (green outline) in the courtyard
+    and the first chamber: movement, dash, attack, special and cast are copied
+    with their aim direction; weapon/aspect/keepsake are copied.
+  * NOT synchronised yet: enemies, rooms, rewards, boons, shops, damage. Both
+    sides may see different enemies; the other hero cannot be hurt and does not
+    pick up items on your PC. A full escape together is
+    not possible yet.
+
+Logs (please send these back after a test)
+  Documents\Saved Games\Hades\HadesOnline.log   (the mod)
+  Documents\Saved Games\Hades\Hades.log         (the game)
+  Close the game first, then send both files (zip them). Note the time of
+  anything unusual you saw.
+
+----------------------------------------------------------------
+
+中文
+
+要求
+  * 两台电脑都使用 Steam 版 Hades，游戏版本 V1.38290（主菜单右上角显示）。
+    Steam 必须在运行。
+  * Windows 10/11。两位玩家安装同一个包（同一版本）。
+
+安装
+  1. 关闭 Hades。
+  2. 把本文件夹解压到任意位置（不要解压到游戏目录里）。
+  3. 双击 install.cmd。它会自动寻找 Steam 的 Hades 目录；找不到时在本文件夹
+     打开命令行运行：
+       install.cmd -GameDir "D:\SteamLibrary\steamapps\common\Hades"
+  安装程序绝不覆盖不是它安装的文件：如果目标文件已存在（例如别的 mod 加载器），
+  它会停止并且不做任何修改。DirectX（x64）和 Vulkan（x64Vk）两个版本都会安装。
+
+卸载
+  关闭 Hades，双击 uninstall.cmd，只删除安装程序复制过去的文件。
+  注意：重新安装会把 Content\Mods\HadesOnline\config.lua 恢复成默认值。
+
+开始之前：备份存档
+  把整个「文档\Saved Games\Hades」文件夹复制到安全的位置（有些电脑的「文档」在
+  OneDrive 里）。选择一个可以随便试验的存档位（空存档位或存档副本）：模组会把
+  对方的角色写进这个存档位。
+
+游戏
+  * 主机（等待的一方）：启动游戏，主菜单 ->「Select gamemode」->「Online」->
+   「Host (UDP port 27016)」。页面显示 "Hosting on UDP port 27016: waiting for
+    peer..."。如果 Windows 防火墙询问，请允许 Hades 访问「专用网络」（UDP 27016），
+    否则客机会显示 "no answer"。把你的 IP 地址告诉客机（运行 ipconfig，取两台电脑
+    所在网络的 IPv4 地址；通过互联网连接时用公网 IP，并把 UDP 27016 转发到本机）。
+  * 客机：启动游戏之前，用记事本打开
+      <Hades>\Content\Mods\HadesOnline\config.lua
+    把 Join.Address 改成主机的 IP，保留引号，例如
+      Address = "192.168.1.23",
+    保存后启动游戏 ->「Select gamemode」->「Online」->「Join <地址>」。
+    Join 按钮上显示的就是将要连接的地址。
+  * 大约一秒内两边页面都显示 Connected，两台电脑都会打开存档选择界面，
+    各自在自己的电脑上选择存档位。
+  * Online 页面上的错误：
+      "no answer from the host"  -> 主机没有在 Online 页面按 Host / 地址错误 /
+                                    防火墙阻止。
+      "version mismatch"         -> 两边的 Hades Online 或 Hades 版本不同。
+      "the host refused us"      -> 主机拒绝了连接（会显示原因）。
+    按返回后重试；出错后主机需要重新按 Host。
+
+本版本（M1）能做什么、不能做什么
+  * 双方在庭院和第一个房间里能看到对方的角色（绿色描边）：移动、冲刺、攻击、
+    特殊攻击、投弹连同瞄准方向都会同步；武器/形态/信物也会同步。
+  * 尚未同步：敌人、房间、奖励、祝福、商店、伤害。两边看到的敌人可能不同；
+    对方角色在你的电脑上不会受伤，也不会拾取物品。目前还不能一起完成整场逃脱。
+
+日志（测试后请发回）
+  文档\Saved Games\Hades\HadesOnline.log   （模组日志）
+  文档\Saved Games\Hades\Hades.log         （游戏日志）
+  先关闭游戏，再把两个文件打包发回，并记下出现异常的大致时间。

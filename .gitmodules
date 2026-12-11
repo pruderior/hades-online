@@ -1,0 +1,12 @@
+[submodule "native/third_party/enet"]
+	path = native/third_party/enet
+	url = https://github.com/lsalzman/enet.git
+[submodule "upstream/HadesModLoader"]
+	path = upstream/HadesModLoader
+	url = https://github.com/TheNormalnij/HadesModLoader.git
+[submodule "upstream/HadesMainMenuAPI"]
+	path = upstream/HadesMainMenuAPI
+	url = https://github.com/TheNormalnij/HadesMainMenuAPI.git
+[submodule "upstream/HadesCoopMod"]
+	path = upstream/HadesCoopMod
+	url = https://github.com/TheNormalnij/HadesCoopMod.git

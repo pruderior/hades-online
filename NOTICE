@@ -1,0 +1,44 @@
+Hades Online
+Copyright (c) 2026 Hades Online contributors
+Licensed under the MIT License (see LICENSE).
+
+Hades Online is an unofficial fan modification. Hades is a trademark of
+Supergiant Games; no game files are included in or distributed with this
+project.
+
+This project builds on and redistributes the following third-party work:
+
+* HadesModLoader, HadesMainMenuAPI and HadesCoopMod
+  Copyright (c) Uladzislau "TheNormalnij" Nikalayevich
+  https://github.com/TheNormalnij/HadesModLoader
+  https://github.com/TheNormalnij/HadesMainMenuAPI
+  https://github.com/TheNormalnij/HadesCoopMod
+  MIT License. Included as git submodules under upstream/.
+  Since M1, code from HadesCoopMod is merged into this project and keeps its
+  original copyright headers (changes are marked "HadesOnline:"):
+    - native/src/coop/ (from HadesCoopMod game/src)
+    - mod/HadesOnline/scripts/coop/ (from HadesCoopMod game/scripts)
+  native/ includes HadesModApi.h from HadesModLoader. The loader DLLs and
+  HadesMainMenuAPI are redistributed unmodified in release packages.
+
+* ENet
+  Copyright (c) 2002-2024 Lee Salzman
+  https://github.com/lsalzman/enet
+  MIT License. Included as a git submodule under native/third_party/enet and
+  linked statically into HadesOnline.dll.
+
+* Microsoft Detours
+  Copyright (c) Microsoft Corporation
+  https://github.com/microsoft/Detours
+  MIT License. Used through the copy vendored in HadesModLoader
+  (libs/libdetours) and linked statically into HadesOnline.dll.
+
+* Lua 5.2.2
+  Copyright (C) 1994-2013 Lua.org, PUC-Rio
+  MIT License. Used through the copy vendored in HadesModLoader: HadesOnline.dll
+  uses only its headers (it calls the game's own built-in Lua through a function
+  table resolved by symbol name); the test program links the library.
+
+Transitive dependencies of the upstream projects (not modified here):
+json.h by Mattias Jansson (public domain), EASTL (BSD 3-Clause, Electronic
+Arts Inc.).

@@ -1,0 +1,206 @@
+# M1 in-run test plan (for the architect)
+
+Everything here needs a running game **inside a save profile**, which the
+implementation session was not allowed to enter. Each part says what to enable,
+what to do, and which log lines / visuals mean pass or fail.
+
+Log: `<Documents>\Saved Games\Hades\HadesOnline.log` (on the dev PC
+`C:\Users\89718\OneDrive\文档\Saved Games\Hades\HadesOnline.log`). Game log:
+`Hades.log` in the same folder.
+
+## 0. Preparation (every part)
+
+1. **Back up the saves** (copy the whole `Saved Games\Hades` folder). Per
+   DESIGN 6.1 only **profile slot 2** (the test copy of slot 1) may be used;
+   never open slot 1. Note: the coop fork writes the puppet into the save
+   (`CurrentRun.Hero2`), so expect slot 2 to change.
+2. Build and deploy with the dev switch you need (they are exclusive where noted):
+   ```
+   powershell -NoProfile -ExecutionPolicy Bypass -File tools\build.ps1 -Test
+   powershell -NoProfile -ExecutionPolicy Bypass -File tools\deploy.ps1 [-Demo | -Echo -EchoDelayMs 150 [-EchoLossPct 10]] [-Calibrate]
+   ```
+   `deploy.ps1` without switches removes every `*.flag` again (end state).
+3. Start `x64\Hades.exe` (working directory `x64`). Expected startup lines:
+   ```
+   [shim] engine Lua API: all 33 symbols resolved from the engine PDB
+   [coop] all 15 engine symbols resolved
+   [input] frame source for the virtual slot: demo|echo|network
+   [input] keyboard/mouse synthesis available (... 14/14 controls)
+   [input] detour installed on sgg::GamePadState::Update at 0x...
+   [input] facing (wire v2): owner facing from Unit.mGoalAngle ..., puppet set via Unit::SetCompleteAngle=...
+   [input] detour installed on sgg::Weapon::Fire at 0x... (puppet fire angle = owner facing)
+   [tick] lua_close hooked; native tick every 30 ms via HadesOnlineNativeTick() while Lua enables it (main menu only)
+   [guard] DEV slot guard ACTIVE: 9 kernelbase file functions hooked ...   (only with a dev switch)
+   [input] GamePadState::Update hook active: first call
+   [tick] native tick ON (main menu)
+   ```
+   Any `FATAL`, `MISSING`, `FAULT`, `VIOLATION` line = stop and report.
+   With any dev switch (except `-SelfTest`) the native save-slot guard is on: a
+   write to `Profile1*.sav*` terminates the game before it reaches the disk
+   (`[guard] VIOLATION ...`). Every save-file operation is logged as `[guard] ...`.
+4. The Online page layout works since the sjson root-key fix (M1-results,
+   "Resolution of finding 5"; verified with the mouse on x64 and x64Vk).
+   Unattended: `deploy.ps1 -MenuTest` opens the page 10 s after the main menu and
+   presses Host, or "Offline test" when `-Demo`/`-Echo` is also given (then the
+   profile screen opens; the slot is still chosen by hand).
+5. Tools for one-PC tests (dev only): `tools\dev\hd.ps1 start [-Vk] | capture
+   -Out x.jpg | script -File steps.txt | close` (SendInput only while Hades is the
+   foreground window; DPI-aware capture). `tools\dev\echo-kbm.txt` is the
+   keyboard/mouse sequence used for part B.
+
+## A. Demo driver (puppet driven by a scripted pad; one PC)
+
+Enable: `deploy.ps1 -Demo`.
+
+1. Main menu -> Select gamemode -> Online. Expected: an extra button
+   "Offline test (demo.flag)". Press it. Log: `[session] Idle -> Connected`,
+   `[menu] session ready (offline test): local hero uses <Keyboard|Gamepad>,
+   puppet uses virtual gamepad slot 3; opening profiles`.
+2. Pick profile **slot 2** (second card from the left; on this PC it shows "Last
+   played 09 Dec 2026", slot 1 shows "01 Jun 2023" and "God Mode"). The first
+   click makes the card active (gold marker), the second click loads it. The copy
+   loaded into the House bedroom the first time; it now resumes in the courtyard
+   (RoomPreRun), where the puppet is created. From the House, `deploy.ps1 -Goto
+   RoomPreRun` switches to the courtyard automatically once the hero accepts input.
+3. Expected log after the map loads:
+   `Online gamemode: loading the coop fork ...`, `[session] restored: state Connected, role offline`
+   (must NOT become Lost), `[sync] initialised`,
+   `[sync] remote input ON (source demo, slot 3, player id 1, hook true)`,
+   `[demo] buttons from sgg::Controls: dash=Rush 50(A) attack=Attack2 52(X) special=Attack3 53(Y) cast=Attack1 51(B)`,
+   `[fire] ... puppet <Weapon> angle=..` for every weapon the puppet fires (offline test only),
+   `[drift] ... hero=(x,y,angle) puppet=(x,y,angle) d=..` at 10 Hz (offline test only),
+   then every 24 s a cycle of
+   `[demo] cycle N phase 0 'idle' ... 1 'walk-up' ... 2 'walk-circle' ... 3 'dash'
+   ... 4 'attack' ... 5 'special' ... 6 'cast'` with timestamps.
+4. Visuals, per phase (record a video and compare timestamps):
+   | phase | pass | fail / what it tells |
+   |---|---|---|
+   | idle 3 s | puppet (green outline) stands still | moves: axes not neutral -> check `AxisScale` |
+   | walk-up 2 s | puppet walks **up the screen** | walks down: set `Input.AxisYSign = -1` in config.lua; doesn't move: injection not read (check slot assignment, `[calib]`) |
+   | walk-circle 6 s | counter-clockwise circle, ~3 s per turn | square/diagonal only: stick read as digital; tiny circle: scale too small |
+   | dash 3 s | dashes to the right 4 times (`[fire] puppet RushWeapon` x4) | no dash: Rush mapped to a trigger axis (see part C) |
+   | attack 3 s | 6 attacks (`SwordWeapon` with the sword) | `RangedWeapon` here = attack/cast mapping swapped |
+   | special 3 s | 3 specials (`SwordParry`) | |
+   | cast 4 s | 2 casts (`RangedWeapon`, if the hero has ammo) | |
+   Verified 2026-12-09 on x64 and x64Vk (M1-results "In-run verification").
+5. Also watch: no "controller disconnected" pause for player 2, the local hero
+   keeps its own controls (keyboard/mouse is not handed to the puppet), the
+   puppet takes no damage (P2GodMode).
+6. Periodic line every 5 s: `[input] ... source=demo capture=1 inject=1 slot=3 ...
+   injected=<growing>`.
+
+## B. Echo mode (puppet copies the local hero with a delay; one PC)
+
+Enable: `deploy.ps1 -Echo -EchoDelayMs 150` (optionally `-EchoLossPct 10`).
+
+1. As in A.1 ("Offline test (echo.flag)"), A.2.
+2. Expected: `[echo] loopback on 127.0.0.1:27019, delay 150 ms, artificial loss 0%`,
+   `[sync] remote input ON (source echo, ...)`.
+3. Play with a **gamepad** first: the puppet repeats every move/dash/attack about
+   150 ms + 2 frames later. Pass: same path and actions, no stuck buttons.
+4. Then keyboard + mouse (no pad on the dev PC: `hd.ps1 script -File
+   tools\dev\echo-kbm.txt`): WASD movement and attacks are mirrored (synthesis
+   from `sgg::InputHandler::GetState`). Compare the `[fire]` lines of `hero` and
+   `puppet`: same control, angle within ~10 deg for attacks thanks to the
+   owner facing (decision 7, `[input] puppet facing ...`); verified <= 2 deg on
+   2026-12-09 (M1-results, "Decision 7").
+   Note: a mouse attack fires ~300 ms after the click, a pad attack ~130 ms after
+   the press, so at ~150 ms delay hero and puppet `[fire]` times coincide; use
+   `-EchoDelayMs 1500` to tell them apart.
+5. Periodic `[input]` line: `sent` ≈ `recv` (minus frames in flight),
+   `jitter{depth=1..4 ... lost=<small>}`, `dup` = 2 x frames (redundancy),
+   `injected` growing. With `-EchoLossPct 10`, `lost` stayed at 1 of 2250 frames.
+6. HeroSnap path in echo mode: `deploy.ps1 -Echo -EchoSnap`: the local hero's own
+   positions are fed back with the echo delay; `[sync] offline map ...; snaps N
+   applied M; corrections smooth a teleport b, last drift d` should show d < ~30
+   and no teleports.
+7. Leaving: pause -> Quit -> OK returns to the main menu in the SAME Lua state;
+   expect `[sync] main menu opened from a run: remote input off until the next map`
+   and no `[tick] sync error` lines. Online -> slot 2 must load again.
+
+## C. Calibration with a physical pad (one PC)
+
+Enable: `deploy.ps1 -Calibrate` (can be combined with `-Echo`).
+
+1. At the main menu already, with a pad in slot 0, the log shows
+   `[calib] slot 0 snapshot taken` and then one line per change:
+   `[calib] slot0 id=<n> (<name>) state a->b value x->y pressedCount=k`.
+2. Do, slowly, and note the log lines for each:
+   1. Left stick full right, full left, full up, full down (ids 0/1): gives the
+      **range** (1.0 or 32767) and the **Y sign** -> `config.lua Input.AxisScale /
+      AxisYSign`.
+   2. Right stick the same (ids 2/3).
+   3. L2 and R2 slowly: which ids change (4/5 as axes? 56/57 as buttons? both?)
+      -> `TriggerAxisL/R`. If triggers only appear as axes, the frame's `buttons`
+      will not carry L2/R2 and the injection must set them (code change).
+   4. A, B, X, Y, L1, R1, D-pad, Start, Back: ids 44..60 expected; check `state`
+      flips and `value` 0/1.
+   5. Whether stick deflection also sets `state` on ids 0..3 (S3 open question).
+3. In a run (with `-Echo`), keyboard only: `[calib] synthesized frame ... kb=1`
+   lines; W must give `move=(0,1)`, D `(1,0)`, W+D the isometric `(0.894,0.447)`;
+   the attack sets the bit of `sgg::Controls::Attack2.GamepadButton` (X, 0x100),
+   cast = Attack1 (B, 0x80), special = Attack3 (Y, 0x200), dash = Rush (A, 0x40).
+   Mouse: cursor right of the hero -> `aim=(1,0) ... mouseAim=1`; above ->
+   `aim=(0,1)`. All verified 2026-12-09 (the cursor world position comes from
+   `sgg::Cursor::GetWorldLocation`; `Player.mCursorLocation` is screen space).
+   With `-Calibrate` a `[diag]` dump of both players and input handlers is
+   logged every second (every 5 s otherwise while injecting).
+4. Pass criteria for the axis config: the demo driver (A.4) walks up and in a
+   counter-clockwise circle with the chosen values.
+
+## D. Two-PC session (exact steps; both PCs, about 30 minutes)
+
+PC 1 = host, PC 2 = guest. Both: Steam running, Hades V1.38290, no dev switches,
+the same package `dist\HadesOnline-0.2.0.zip` (`HadesOnline 0.2.0 loaded` in the log).
+Log lines below are from `Documents\Saved Games\Hades\HadesOnline.log`; note the
+clock time of every step.
+
+1. **Both: back up** `Documents\Saved Games\Hades` (whole folder). Decide which save
+   slot each player uses (a copy or an empty slot; never the only real save).
+2. **Both: install.** Unzip, double-click `install.cmd` (dev PC: `deploy.ps1` with no
+   switches is equivalent). Pass: `deploy OK`. Fail: `refusing to overwrite` -> another
+   mod loader is installed; stop.
+3. **PC 1: find the IP** (`ipconfig`, IPv4 of the shared network) and tell PC 2.
+4. **PC 2: edit** `<Hades>\Content\Mods\HadesOnline\config.lua` with Notepad:
+   `Address = "<PC 1 IP>",` (quotes kept), save.
+5. **PC 1: Host.** Start Hades -> Select gamemode -> Online -> Host. Pass: page
+   `Hosting on UDP port 27016: waiting for peer...`; log `[session] Idle -> Hosting`.
+   If Windows Firewall asks: allow Hades, **Private networks**.
+6. **PC 2: Join.** Start Hades -> Select gamemode -> Online; the button must read
+   `Join <PC 1 IP>:27016`. Press it. Pass within ~1 s on both:
+   `[session] ... -> Handshake`, `-> Connected`, `[menu] session ready (connected) ...
+   opening profiles`, and both show the save-slot screen.
+   Fail texts on the page / log:
+   * `Error: no answer from the host at ...` (`Connecting -> Error (connect timeout)` or
+     `could not connect`): PC 1 not hosting, wrong IP, or firewall. Fix, Back, Host /
+     Join again.
+   * `version mismatch` (`protocol mismatch` / `mod version mismatch` / `game build
+     mismatch`): different package or Hades version.
+   * `the host refused us`: reason in brackets.
+7. **Both: pick the agreed slot.** Expected after loading: `[session] restored: state
+   Connected, role host|guest`, `[sync] remote input ON (source network, slot 3, player
+   id 1|2, hook true)`, `[sync] sent loadout <weapon>|...`, `[sync] received remote
+   loadout ...`, `[sync] puppet hero created with remote loadout ...` or `puppet
+   re-equipped`, then `[sync] puppet <id> auto-lock off: N properties changed: ...
+   puppet false hero ...`. Any `FATAL`, `FAULT`, `rejected input packet` = fail.
+8. **Courtyard (RoomPreRun), 5 minutes.** Each player moves, dashes, attacks, uses the
+   special and casts in several directions; also stand still and walk in circles.
+   Look for: the other hero (green outline) follows with ~RTT/2 delay, faces the same
+   way while idle/walking without jitter, and attacks/specials/casts go in the same
+   direction as on the owner's screen (also near the training dummy).
+   Logs every 5 s: `[sync] map RoomPreRun; HeroSnap sent N recv M; ... last drift d; ...
+   RTT x ms` (pass: recv grows ~20/s, d mostly < 50, few teleports) and `[input] puppet
+   facing: ... differed from the owner's by > 1 deg in k of 450 frames` (pass: k small,
+   only at direction changes) and `... puppet fires corrected: n (avg a, max m deg)`
+   (pass: m < 5).
+9. **Weapon change:** PC 2 changes weapon at the weapon rack. Pass on PC 1 within ~1 s:
+   `[sync] received remote loadout ...`, `[sync] puppet re-equipped: A -> B`, followed by
+   an `auto-lock off` line; the puppet uses the new weapon.
+10. **First chamber:** both leave the courtyard to the first chamber. Enemies are NOT
+   synchronised (each sees their own). Pass: puppet takes no damage, no boon/shop menu
+   opens for it (`[coop] puppet opened <fn>: skipped on this PC`), no crash.
+11. **Disconnect:** PC 2 closes the game. Pass on PC 1: `[session] Connected -> Lost
+   (peer disconnected)` (or `heartbeat timeout` after 20 s) and `[sync] remote input OFF`.
+12. **Collect:** both close Hades and send `HadesOnline.log` and `Hades.log` plus the
+   noted times. Check the save backups; restore if anything looks wrong. Uninstall with
+   `uninstall.cmd` if wanted.

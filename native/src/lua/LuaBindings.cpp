@@ -1,0 +1,566 @@
+// Hades Online - MIT License, Copyright (c) Hades Online contributors
+//
+// Lua functions exported to the game. Rules for everything in here:
+//  * called only on the game thread (the network thread never sees lua_State);
+//  * every Lua C API call goes through the engine-Lua shim (lua/LuaApi.h);
+//  * never raise a Lua error (no luaL_check*, no luaL_error). Failures are
+//    returned as `false|nil, "message"`.
+//  * tables we create always get a non-empty hash part (see LuaCodec.h).
+#include "lua/LuaBindings.h"
+
+#include <windows.h>
+
+#include <fstream>
+#include <map>
+#include <sstream>
+
+#include "Log.h"
+#include "input/InputModule.h"
+#include "lua/LuaApi.h"
+#include "lua/LuaCodec.h"
+#include "net/ITransport.h"
+#include "net/Slots.h"
+
+namespace ho::lua {
+
+namespace {
+
+BindingConfig gConfig;
+bool gSelfTestClaimed = false;
+std::map<std::string, std::vector<uint8_t>> gStash; // survives Lua state recreation
+
+int PushFail(lua_State *L, const std::string &message) {
+    lua_pushboolean(L, 0);
+    lua_pushlstring(L, message.data(), message.size());
+    return 2;
+}
+
+// Optional slot argument (1..kSlotCount, default 1). Returns 0 if invalid.
+int SlotArg(lua_State *L, int idx) {
+    if (lua_type(L, idx) != LUA_TNUMBER)
+        return 1;
+    const int slot = static_cast<int>(lua_tonumber(L, idx));
+    return net::ValidSlot(slot) ? slot : 0;
+}
+
+bool PortArg(lua_State *L, int idx, uint16_t &port) {
+    if (lua_type(L, idx) != LUA_TNUMBER)
+        return false;
+    const double p = lua_tonumber(L, idx);
+    if (!(p >= 1 && p <= 65535))
+        return false;
+    port = static_cast<uint16_t>(p);
+    return true;
+}
+
+std::string ArgToString(lua_State *L, int idx) {
+    switch (lua_type(L, idx)) {
+    case LUA_TSTRING:
+    case LUA_TNUMBER: {
+        size_t len = 0;
+        const char *s = lua_tolstring(L, idx, &len); // converts numbers in place (fine: it is our arg slot)
+        return std::string(s, len);
+    }
+    case LUA_TBOOLEAN: return lua_toboolean(L, idx) ? "true" : "false";
+    case LUA_TNIL: return "nil";
+    default: return std::string("<") + lua_typename(L, lua_type(L, idx)) + ">";
+    }
+}
+
+std::string StringArg(lua_State *L, int idx) {
+    if (lua_type(L, idx) != LUA_TSTRING)
+        return {};
+    size_t len = 0;
+    const char *s = lua_tolstring(L, idx, &len);
+    return std::string(s, len);
+}
+
+void SetNumberField(lua_State *L, int t, const char *key, double v) {
+    lua_pushnumber(L, v);
+    lua_setfield(L, t, key);
+}
+void SetBoolField(lua_State *L, int t, const char *key, bool v) {
+    lua_pushboolean(L, v ? 1 : 0);
+    lua_setfield(L, t, key);
+}
+void SetStringField(lua_State *L, int t, const char *key, const char *v) {
+    lua_pushstring(L, v);
+    lua_setfield(L, t, key);
+}
+
+// Reads a number field of the table at idx; returns false if absent.
+bool NumberField(lua_State *L, int idx, const char *key, double &out) {
+    lua_getfield(L, idx, key);
+    const bool ok = lua_type(L, -1) == LUA_TNUMBER;
+    if (ok)
+        out = lua_tonumber(L, -1);
+    lua_pop(L, 1);
+    return ok;
+}
+
+// OnlineLog(...) -- joins all arguments with a tab
+int L_OnlineLog(lua_State *L) {
+    const int n = lua_gettop(L);
+    std::string line = "[lua] ";
+    for (int i = 1; i <= n; ++i) {
+        if (i > 1)
+            line += '\t';
+        line += ArgToString(L, i);
+    }
+    Log::Write(line);
+    return 0;
+}
+
+// OnlineHost(port [, slot [, bindAddr]]) -> true | false, err
+int L_OnlineHost(lua_State *L) {
+    uint16_t port = 0;
+    if (!PortArg(L, 1, port))
+        return PushFail(L, "OnlineHost: port must be a number 1..65535");
+    const int slot = SlotArg(L, 2);
+    if (!slot)
+        return PushFail(L, "OnlineHost: invalid slot");
+    const std::string bind = StringArg(L, 3);
+    auto &t = net::SlotTransport(slot);
+    if (!t.Host(port, 8, bind))
+        return PushFail(L, t.GetLastError());
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+// OnlineConnect(addr, port [, slot]) -> true | false, err
+int L_OnlineConnect(lua_State *L) {
+    if (lua_type(L, 1) != LUA_TSTRING)
+        return PushFail(L, "OnlineConnect: address must be a string");
+    uint16_t port = 0;
+    if (!PortArg(L, 2, port))
+        return PushFail(L, "OnlineConnect: port must be a number 1..65535");
+    const int slot = SlotArg(L, 3);
+    if (!slot)
+        return PushFail(L, "OnlineConnect: invalid slot");
+    auto &t = net::SlotTransport(slot);
+    if (!t.Connect(StringArg(L, 1), port))
+        return PushFail(L, t.GetLastError());
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+// OnlineDisconnect([slot])
+int L_OnlineDisconnect(lua_State *L) {
+    const int slot = SlotArg(L, 1);
+    if (slot)
+        net::CloseSlot(slot);
+    return 0;
+}
+
+// OnlineState([slot]) -> "idle"|"listening"|"connecting"|"connected"|"disconnected"|"failed", lastError
+int L_OnlineState(lua_State *L) {
+    const int slot = SlotArg(L, 1);
+    net::ITransport *t = slot ? net::FindSlotTransport(slot) : nullptr;
+    if (!t) {
+        lua_pushstring(L, "idle");
+        return 1;
+    }
+    lua_pushstring(L, net::ToString(t->GetState()));
+    const std::string err = t->GetLastError();
+    if (err.empty())
+        return 1;
+    lua_pushlstring(L, err.data(), err.size());
+    return 2;
+}
+
+// OnlineSend(msgType, reliable, table [, slot [, peer]]) -> true | false, err
+// Wire format: msgpack(msgType) .. msgpack(table)
+int L_OnlineSend(lua_State *L) {
+    const int mt = lua_type(L, 1);
+    if (mt != LUA_TSTRING && mt != LUA_TNUMBER)
+        return PushFail(L, "OnlineSend: msgType must be a string or number");
+    const bool reliable = lua_toboolean(L, 2) != 0;
+    const int pt = lua_type(L, 3);
+    if (pt != LUA_TTABLE && pt != LUA_TNIL && pt != LUA_TNONE)
+        return PushFail(L, "OnlineSend: payload must be a table or nil");
+    const int slot = SlotArg(L, 4);
+    if (!slot)
+        return PushFail(L, "OnlineSend: invalid slot");
+    uint32_t peer = net::kAllPeers;
+    if (lua_type(L, 5) == LUA_TNUMBER)
+        peer = static_cast<uint32_t>(lua_tonumber(L, 5));
+
+    std::vector<uint8_t> bytes;
+    std::string error;
+    if (!codec::Encode(L, 1, bytes, error))
+        return PushFail(L, "OnlineSend: " + error);
+    if (pt == LUA_TNONE)
+        bytes.push_back(0xc0);
+    else if (!codec::Encode(L, 3, bytes, error))
+        return PushFail(L, "OnlineSend: " + error);
+
+    auto &t = net::SlotTransport(slot);
+    if (!t.Send(peer, reliable ? net::kChannelReliable : net::kChannelUnreliable, reliable, std::move(bytes)))
+        return PushFail(L, std::string("OnlineSend: not connected (state ") + net::ToString(t.GetState()) + ")");
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+// OnlinePoll([slot]) -> array of
+//   { kind = "connected" | "disconnected", peer = n }
+//   { kind = "msg", peer = n, channel = c, msgType = <string|number>, data = <table|nil> }
+// Native input-frame packets never show up here (see net/Slots.h).
+int L_OnlinePoll(lua_State *L) {
+    const int slot = SlotArg(L, 1);
+    std::vector<net::NetEvent> events;
+    if (slot)
+        net::TakeSlotEvents(slot, events);
+
+    lua_createtable(L, static_cast<int>(events.size()), 1);
+    const int result = lua_gettop(L);
+    int index = 0;
+    for (auto &e : events) {
+        lua_createtable(L, 0, 6);
+        const int item = lua_gettop(L);
+        lua_pushnumber(L, e.peer);
+        lua_setfield(L, item, "peer");
+        switch (e.type) {
+        case net::NetEvent::Type::Connected:
+            SetStringField(L, item, "kind", "connected");
+            break;
+        case net::NetEvent::Type::Disconnected:
+            SetStringField(L, item, "kind", "disconnected");
+            break;
+        case net::NetEvent::Type::Message: {
+            size_t pos = 0;
+            std::string error;
+            if (!codec::Decode(L, e.data.data(), e.data.size(), pos, error)) {
+                Logf("[net] dropped undecodable message from peer %u (%zu bytes): %s", e.peer, e.data.size(),
+                     error.c_str());
+                lua_settop(L, item - 1);
+                continue;
+            }
+            lua_setfield(L, item, "msgType");
+            if (pos < e.data.size()) {
+                if (!codec::Decode(L, e.data.data(), e.data.size(), pos, error)) {
+                    Logf("[net] dropped message with bad payload from peer %u: %s", e.peer, error.c_str());
+                    lua_settop(L, item - 1);
+                    continue;
+                }
+                lua_setfield(L, item, "data");
+            }
+            SetStringField(L, item, "kind", "msg");
+            lua_pushnumber(L, e.channel);
+            lua_setfield(L, item, "channel");
+            break;
+        }
+        }
+        lua_rawseti(L, result, ++index);
+    }
+    return 1;
+}
+
+// OnlineSleep(ms) -- dev helper for synchronous tests, clamped to 0..1000
+int L_OnlineSleep(lua_State *L) {
+    double ms = lua_type(L, 1) == LUA_TNUMBER ? lua_tonumber(L, 1) : 0;
+    ms = ms < 0 ? 0 : (ms > 1000 ? 1000 : ms);
+    Sleep(static_cast<DWORD>(ms));
+    return 0;
+}
+
+// OnlineTimeMs() -> monotonic milliseconds (game Lua has no os.clock)
+int L_OnlineTimeMs(lua_State *L) {
+    lua_pushnumber(L, static_cast<double>(GetTickCount64()));
+    return 1;
+}
+
+// OnlineFlag(name) -> content string if <modDir>\<name>.flag exists, else nil.
+// name: letters, digits, '_' and '-' only.
+int L_OnlineFlag(lua_State *L) {
+    const std::string name = StringArg(L, 1);
+    if (name.empty() || name.size() > 32 || name.find_first_not_of(
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos) {
+        lua_pushnil(L);
+        return 1;
+    }
+    std::string content;
+    if (!ReadFlag(name, content)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushlstring(L, content.data(), content.size());
+    return 1;
+}
+
+// OnlineSelfTestPending() -> true once per process if <modDir>\selftest.flag exists
+int L_OnlineSelfTestPending(lua_State *L) {
+    std::string content;
+    const bool pending = ReadFlag("selftest", content) && !gSelfTestClaimed;
+    if (pending)
+        gSelfTestClaimed = true;
+    lua_pushboolean(L, pending ? 1 : 0);
+    return 1;
+}
+
+int L_OnlineGameVariant(lua_State *L) {
+    lua_pushstring(L, gConfig.gameVariant.c_str());
+    return 1;
+}
+
+// OnlineModDir() -> absolute path of the mod folder (UTF-8, forward slashes)
+int L_OnlineModDir(lua_State *L) {
+    std::string s = ToUtf8(gConfig.modDir);
+    for (auto &c : s)
+        if (c == '\\')
+            c = '/';
+    lua_pushstring(L, s.c_str());
+    return 1;
+}
+
+int L_OnlineModVersion(lua_State *L) {
+    lua_pushstring(L, HO_VERSION);
+    return 1;
+}
+
+int L_OnlineGameBuild(lua_State *L) {
+    lua_pushstring(L, gConfig.gameBuild.c_str());
+    return 1;
+}
+
+// OnlineCodecRoundTrip(value) -> copy, byteCount | false, err  (codec test helper)
+int L_OnlineCodecRoundTrip(lua_State *L) {
+    std::vector<uint8_t> bytes;
+    std::string error;
+    if (!codec::Encode(L, 1, bytes, error))
+        return PushFail(L, error);
+    size_t pos = 0;
+    if (!codec::Decode(L, bytes.data(), bytes.size(), pos, error))
+        return PushFail(L, error);
+    if (pos != bytes.size()) {
+        lua_pop(L, 1);
+        return PushFail(L, "trailing bytes after decode");
+    }
+    lua_pushnumber(L, static_cast<double>(bytes.size()));
+    return 2;
+}
+
+// OnlineLoadModFile(relPath) -> function | nil, err
+// Compiles <modDir>\relPath with the engine's luaL_loadbufferx (status code, no
+// Lua error). Use this for user-editable files such as config.lua: ModRequire
+// raises its errors with the loader's own Lua copy, which terminates the game
+// (see docs/M1-results.md). relPath must be relative and must not contain "..".
+int L_OnlineLoadModFile(lua_State *L) {
+    const std::string rel = StringArg(L, 1);
+    if (rel.empty() || rel.find("..") != std::string::npos || rel.find(':') != std::string::npos || rel[0] == '/' ||
+        rel[0] == '\\') {
+        lua_pushnil(L);
+        lua_pushstring(L, "OnlineLoadModFile: path must be relative to the mod folder");
+        return 2;
+    }
+    const auto path = gConfig.modDir / std::filesystem::path(std::u8string(rel.begin(), rel.end()));
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        lua_pushnil(L);
+        lua_pushstring(L, ("cannot open " + rel).c_str());
+        return 2;
+    }
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    std::string code = ss.str();
+    // Editors such as Notepad may save UTF-8 with a BOM; the Lua parser rejects it.
+    if (code.size() >= 3 && static_cast<unsigned char>(code[0]) == 0xEF &&
+        static_cast<unsigned char>(code[1]) == 0xBB && static_cast<unsigned char>(code[2]) == 0xBF)
+        code.erase(0, 3);
+    std::string chunkName = "@Content\\Mods\\" + ToUtf8(gConfig.modDir.filename()) + "\\" + rel;
+    for (auto &c : chunkName)
+        if (c == '/')
+            c = '\\';
+    if (luaL_loadbufferx(L, code.data(), code.size(), chunkName.c_str(), "t") != LUA_OK) {
+        lua_pushnil(L);
+        lua_insert(L, -2); // nil, message
+        return 2;
+    }
+    return 1;
+}
+
+// OnlineStash(key, value) -> true | false, err
+// Keeps an encoded copy of value (table/number/string/bool) natively, so it
+// survives the game recreating its Lua state. value nil deletes the key.
+int L_OnlineStash(lua_State *L) {
+    const std::string key = StringArg(L, 1);
+    if (key.empty())
+        return PushFail(L, "OnlineStash: key must be a non-empty string");
+    if (lua_type(L, 2) == LUA_TNIL || lua_type(L, 2) == LUA_TNONE) {
+        gStash.erase(key);
+        lua_pushboolean(L, 1);
+        return 1;
+    }
+    std::vector<uint8_t> bytes;
+    std::string error;
+    if (!codec::Encode(L, 2, bytes, error))
+        return PushFail(L, "OnlineStash: " + error);
+    gStash[key] = std::move(bytes);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+// OnlineUnstash(key) -> value | nil
+int L_OnlineUnstash(lua_State *L) {
+    const auto it = gStash.find(StringArg(L, 1));
+    if (it == gStash.end()) {
+        lua_pushnil(L);
+        return 1;
+    }
+    size_t pos = 0;
+    std::string error;
+    if (!codec::Decode(L, it->second.data(), it->second.size(), pos, error)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    return 1;
+}
+
+// ------------------------------------------------------------ input control
+
+// OnlineInputEnable(capture, inject) -> true
+int L_OnlineInputEnable(lua_State *L) {
+    input::InputModule::Instance().Enable(lua_toboolean(L, 1) != 0, lua_toboolean(L, 2) != 0);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+// OnlineInputConfigure{ slot=3, playerId=1, axisScale=1, axisYSign=1, triggerAxisL=4,
+//                       triggerAxisR=5, triggerScale=1, jitterDepth=2, facingSource=1 } -> true | false, err
+int L_OnlineInputConfigure(lua_State *L) {
+    if (lua_type(L, 1) != LUA_TTABLE)
+        return PushFail(L, "OnlineInputConfigure: argument must be a table");
+    auto &m = input::InputModule::Instance();
+    double v = 0;
+    if (NumberField(L, 1, "slot", v) && !m.SetSlot(static_cast<int>(v)))
+        return PushFail(L, "OnlineInputConfigure: slot must be 0..3");
+    if (NumberField(L, 1, "playerId", v))
+        m.SetLocalPlayerId(static_cast<uint8_t>(v));
+    if (NumberField(L, 1, "jitterDepth", v) && v >= 1 && v <= 8)
+        m.SetJitterDepth(static_cast<int>(v));
+    // facingSource: 1 = the hero's goal angle (default), 0 = its current direction
+    if (NumberField(L, 1, "facingSource", v))
+        m.SetFacingFromGoal(v != 0);
+    input::AxisConfig cfg = m.GetAxisConfig();
+    if (NumberField(L, 1, "axisScale", v) && v != 0)
+        cfg.scale = static_cast<float>(v);
+    if (NumberField(L, 1, "axisYSign", v))
+        cfg.ySign = v < 0 ? -1.0f : 1.0f;
+    if (NumberField(L, 1, "triggerAxisL", v))
+        cfg.triggerAxisL = static_cast<int>(v);
+    if (NumberField(L, 1, "triggerAxisR", v))
+        cfg.triggerAxisR = static_cast<int>(v);
+    if (NumberField(L, 1, "triggerScale", v) && v != 0)
+        cfg.triggerScale = static_cast<float>(v);
+    m.SetAxisConfig(cfg);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+// OnlineInputCalibrate(on) -> true
+int L_OnlineInputCalibrate(lua_State *L) {
+    input::InputModule::Instance().SetCalibrate(lua_toboolean(L, 1) != 0);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+// OnlineInputStats() -> table
+int L_OnlineInputStats(lua_State *L) {
+    const auto s = input::InputModule::Instance().GetStats();
+    lua_createtable(L, 0, 24);
+    const int t = lua_gettop(L);
+    SetStringField(L, t, "source", input::ToString(s.source));
+    SetBoolField(L, t, "hooked", gConfig.inputHooked);
+    SetBoolField(L, t, "capture", s.capture);
+    SetBoolField(L, t, "inject", s.inject);
+    SetBoolField(L, t, "calibrate", s.calibrate);
+    SetNumberField(L, t, "slot", s.slot);
+    SetNumberField(L, t, "playerId", s.localPlayerId);
+    SetNumberField(L, t, "ticks", static_cast<double>(s.ticks));
+    SetNumberField(L, t, "framesSent", static_cast<double>(s.framesCaptured));
+    SetNumberField(L, t, "packetsSent", static_cast<double>(s.packetsSent));
+    SetNumberField(L, t, "packetsReceived", static_cast<double>(s.packetsReceived));
+    SetNumberField(L, t, "badPackets", static_cast<double>(s.badPackets));
+    SetNumberField(L, t, "framesReceived", static_cast<double>(s.jitter.pushed));
+    SetNumberField(L, t, "duplicates", static_cast<double>(s.jitter.duplicates));
+    SetNumberField(L, t, "late", static_cast<double>(s.jitter.late));
+    SetNumberField(L, t, "dropped", static_cast<double>(s.jitter.lost + s.jitter.skipped));
+    SetNumberField(L, t, "lost", static_cast<double>(s.jitter.lost));
+    SetNumberField(L, t, "skipped", static_cast<double>(s.jitter.skipped));
+    SetNumberField(L, t, "held", static_cast<double>(s.jitter.held));
+    SetNumberField(L, t, "played", static_cast<double>(s.jitter.played));
+    SetNumberField(L, t, "lastSeq", static_cast<double>(s.jitter.lastReceivedSeq));
+    SetNumberField(L, t, "lastPlayedSeq", static_cast<double>(s.jitter.lastPlayedSeq));
+    SetNumberField(L, t, "bufferDepth", static_cast<double>(s.jitter.depth));
+    SetNumberField(L, t, "injected", static_cast<double>(s.injected));
+    SetBoolField(L, t, "echoConnected", s.echoConnected);
+    SetStringField(L, t, "demoPhase", s.demoPhase);
+    return 1;
+}
+
+struct Fn {
+    const char *name;
+    lua_CFunction fn;
+};
+constexpr Fn kFunctions[] = {
+    {"OnlineLog", L_OnlineLog},
+    {"OnlineHost", L_OnlineHost},
+    {"OnlineConnect", L_OnlineConnect},
+    {"OnlineDisconnect", L_OnlineDisconnect},
+    {"OnlineState", L_OnlineState},
+    {"OnlineSend", L_OnlineSend},
+    {"OnlinePoll", L_OnlinePoll},
+    {"OnlineSleep", L_OnlineSleep},
+    {"OnlineTimeMs", L_OnlineTimeMs},
+    {"OnlineFlag", L_OnlineFlag},
+    {"OnlineSelfTestPending", L_OnlineSelfTestPending},
+    {"OnlineGameVariant", L_OnlineGameVariant},
+    {"OnlineGameBuild", L_OnlineGameBuild},
+    {"OnlineModVersion", L_OnlineModVersion},
+    {"OnlineModDir", L_OnlineModDir},
+    {"OnlineCodecRoundTrip", L_OnlineCodecRoundTrip},
+    {"OnlineLoadModFile", L_OnlineLoadModFile},
+    {"OnlineStash", L_OnlineStash},
+    {"OnlineUnstash", L_OnlineUnstash},
+    {"OnlineInputEnable", L_OnlineInputEnable},
+    {"OnlineInputConfigure", L_OnlineInputConfigure},
+    {"OnlineInputCalibrate", L_OnlineInputCalibrate},
+    {"OnlineInputStats", L_OnlineInputStats},
+};
+
+} // namespace
+
+bool ReadFlag(const std::string &name, std::string &content) {
+    const auto path = gConfig.modDir / (std::filesystem::path(name).native() + L".flag");
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(path, ec))
+        return false;
+    std::ifstream in(path, std::ios::binary);
+    std::ostringstream ss;
+    if (in)
+        ss << in.rdbuf();
+    content = ss.str();
+    if (content.size() > 4096)
+        content.resize(4096);
+    return true;
+}
+
+void SetConfig(const BindingConfig &config) { gConfig = config; }
+const BindingConfig &GetConfig() { return gConfig; }
+void SetInputHooked(bool hooked) { gConfig.inputHooked = hooked; }
+
+void Register(lua_State *L) {
+    for (const auto &f : kFunctions)
+        lua_register(L, f.name, f.fn);
+}
+
+void Shutdown() {
+    input::InputModule::Instance().Shutdown();
+    net::CloseAllSlots();
+}
+
+void ResetForTest() {
+    gSelfTestClaimed = false;
+    gStash.clear();
+}
+
+} // namespace ho::lua

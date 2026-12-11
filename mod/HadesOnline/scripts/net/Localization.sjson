@@ -1,0 +1,22 @@
+{
+    HelpTexts = [
+        {
+        lang = "en"
+        Texts = [
+                {
+                Id = "HadesOnline_MenuHeader"
+                DisplayName = "Hades Online"
+                }
+            ]
+        },
+        {
+        lang = "zh-CN"
+        Texts = [
+                {
+                Id = "HadesOnline_MenuHeader"
+                DisplayName = "Hades Online 联机"
+                }
+            ]
+        }
+    ]
+}
