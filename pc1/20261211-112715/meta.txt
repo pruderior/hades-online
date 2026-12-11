@@ -1,0 +1,5 @@
+pc: pc1
+local time: 2026-12-11T11:27:15.2732164-08:00
+note: 0.5.0-0.5.2 two-PC Steam test: host pc1, guest pc2 by the friends-hosting button. 0.5.0: save over Steam failed (send buffer limit); 0.5.1: save over Steam 3 of 3 in 2.5 s, bow 10/10 both ways, Back leaves, join under the host's pause menu ok, join of a minimised host timed out; 0.5.2: host ran 48 min minimised with the Steam callback pump, pc2 did not return, not verified.
+HadesOnline.log: original 23341164 bytes, uploaded the last 20 MB
+Hades.log: original 65436 bytes, 592 lines; uploaded 46440 bytes, 401 lines (repeats collapsed)
