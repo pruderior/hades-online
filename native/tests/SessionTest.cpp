@@ -199,8 +199,8 @@ const char *kConnectTimeout = R"LUA(
 // and 0.2.1 (protocol 2) are refused with the version-mismatch text, whichever side runs the older
 // build; the same protocol with another mod version too.
 const char *kModVersion = R"LUA(
-    if OnlineModVersion() ~= "0.5.0" then return false, "OnlineModVersion() = " .. tostring(OnlineModVersion()) end
-    if Session.PROTOCOL_VERSION ~= 5 then return false, "protocol " .. tostring(Session.PROTOCOL_VERSION) end
+    if OnlineModVersion() ~= "0.6.0-dev" then return false, "OnlineModVersion() = " .. tostring(OnlineModVersion()) end
+    if Session.PROTOCOL_VERSION ~= 6 then return false, "protocol " .. tostring(Session.PROTOCOL_VERSION) end
     local out = {}
     for _, case in ipairs({ { who = "guest", mod = "0.2.1", protocol = 2, expect = "protocol mismatch" },
                             { who = "host", mod = "0.2.1", protocol = 2, expect = "protocol mismatch" },
@@ -208,6 +208,8 @@ const char *kModVersion = R"LUA(
                             { who = "host", mod = "0.3.1", protocol = 3, expect = "protocol mismatch" },
                             { who = "guest", mod = "0.4.0", protocol = 4, expect = "protocol mismatch" },
                             { who = "host", mod = "0.4.0", protocol = 4, expect = "protocol mismatch" },
+                            { who = "guest", mod = "0.5.0", protocol = 5, expect = "protocol mismatch" },
+                            { who = "host", mod = "0.5.0", protocol = 5, expect = "protocol mismatch" },
                           }) do
         local old = silentInfo{ mod = case.mod, protocol = case.protocol }
         local h = Session.new{ slot = 2, tag = "host", stashKey = false, info = case.who == "host" and old or nil }
@@ -224,17 +226,17 @@ const char *kModVersion = R"LUA(
     end
     -- 0.5.0: the same protocol with another mod version is accepted (decision 20)
     for _, who in ipairs({ "guest", "host" }) do
-        local other = silentInfo{ mod = "0.5.1", protocol = 5 }
+        local other = silentInfo{ mod = "0.6.1", protocol = 6 }
         local h = Session.new{ slot = 2, tag = "host", stashKey = false, info = who == "host" and other or nil }
         local g = Session.new{ slot = 3, tag = "guest", stashKey = false, info = who == "guest" and other or nil }
         h:Host(27024, "127.0.0.1")
         g:Join("127.0.0.1", 27024)
         local ok = pump({ h, g }, 4000, function() return h:IsConnected() and g:IsConnected() end)
-        out[#out + 1] = string.format("%s 0.5.1 (protocol 5): %s/%s", who, h.state, g.state)
+        out[#out + 1] = string.format("%s 0.6.1 (protocol 6): %s/%s", who, h.state, g.state)
         h:Leave() g:Leave()
         if not ok then return false, table.concat(out, "; ") end
     end
-    return true, "0.5.0 <-> 0.4.0 / 0.3.1 / 0.2.1 refused both ways with the version-mismatch text; same protocol 5 with "
+    return true, "0.6.0-dev <-> 0.5.0 / 0.4.0 / 0.3.1 / 0.2.1 refused both ways with the version-mismatch text; same protocol 6 with "
         .. "another mod version accepted: " .. table.concat(out, "; ")
 )LUA";
 
@@ -827,7 +829,7 @@ void TestSession(const std::string &sessionLuaPath) {
     }
     RunChunk(A, "offline restore", kOfflineRestore);
     RunChunk(A, "version mismatch", kMismatch);
-    RunChunk(A, "0.5.0 vs 0.4.0, 0.3.1, 0.2.1 (refused) and 0.5.1 (same protocol, accepted)", kModVersion);
+    RunChunk(A, "0.6.0-dev vs 0.5.0, 0.4.0, 0.3.1, 0.2.1 (refused) and 0.6.1 (same protocol, accepted)", kModVersion);
     RunChunk(A, "handshake timeout", kHandshakeTimeout);
     RunChunk(A, "connect timeout", kConnectTimeout);
     RunChunk(A, "peer stall (soft) and timeout (PeerTimeoutMs non-zero)", kStall);

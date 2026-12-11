@@ -54,13 +54,16 @@ Offer MakeOffer(uint32_t id, const std::vector<uint8_t> &bytes, const std::strin
 std::string ValidateOffer(const Offer &offer);
 
 // Complete messages (msgType + payload) as OnlineSend would produce them.
-std::vector<uint8_t> EncodeOfferMessage(const Offer &offer, int playerId);
-std::vector<uint8_t> EncodeChunkMessage(uint32_t id, uint32_t index, const uint8_t *data, size_t size, int playerId);
+std::vector<uint8_t> EncodeOfferMessage(const Offer &offer, int playerId, const char *msgType = "SaveOffer");
+std::vector<uint8_t> EncodeChunkMessage(uint32_t id, uint32_t index, const uint8_t *data, size_t size, int playerId,
+                                        const char *msgType = "SaveChunk");
 // The session message "Bye" {p, reason} (scripts/net/Session.lua), for native
 // code that ends the session itself (decision 11 item 5: the guest loads its own save).
 std::vector<uint8_t> EncodeByeMessage(int playerId, const std::string &reason);
 // Offer + every chunk of `bytes`, in sending order.
-std::vector<std::vector<uint8_t>> EncodeTransfer(const Offer &offer, const std::vector<uint8_t> &bytes, int playerId);
+// M2: the same wire carries the host's CurrentRun as "RunOffer" / "RunChunk" (save/RunTransfer.h).
+std::vector<std::vector<uint8_t>> EncodeTransfer(const Offer &offer, const std::vector<uint8_t> &bytes, int playerId,
+                                                 const char *offerType = "SaveOffer", const char *chunkType = "SaveChunk");
 
 class Receiver {
   public:

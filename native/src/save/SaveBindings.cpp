@@ -22,6 +22,7 @@
 #include "Log.h"
 #include "lua/LuaApi.h"
 #include "net/Slots.h"
+#include "save/RunTransfer.h"
 #include "save/SaveShare.h"
 
 namespace ho::save {
@@ -290,6 +291,126 @@ int L_GuestInfo(lua_State *L) {
     return 1;
 }
 
+
+// ------------------------------------------------------------------ M2: the host's CurrentRun (save/RunTransfer.h)
+
+// OnlineRunCapture(tbl) -> { id, size, skipped, ms, sha256 } | false, err
+int L_RunCapture(lua_State *L) {
+    run::CaptureInfo info;
+    std::string error;
+    if (!run::CaptureRun(L, 1, info, error))
+        return PushFail(L, error);
+    lua_createtable(L, 0, 5);
+    const int t = lua_gettop(L);
+    SetNum(L, t, "id", info.id);
+    SetNum(L, t, "size", static_cast<double>(info.size));
+    SetNum(L, t, "skipped", static_cast<double>(info.skipped));
+    SetNum(L, t, "ms", info.encodeMs);
+    SetStr(L, t, "sha256", info.sha256);
+    return 1;
+}
+
+// OnlineRunSend(slot [, peer]) -> { id, size, messages, ms } | false, err
+int L_RunSend(lua_State *L) {
+    const int slot = SlotArg(L, 1);
+    if (!slot)
+        return PushFail(L, "invalid slot");
+    const uint32_t peer = lua_type(L, 2) == LUA_TNUMBER ? static_cast<uint32_t>(lua_tonumber(L, 2)) : net::kAllPeers;
+    run::SendStats st;
+    std::string error;
+    if (!run::SendCapturedRun(slot, peer, st, error))
+        return PushFail(L, error);
+    lua_createtable(L, 0, 4);
+    const int t = lua_gettop(L);
+    SetNum(L, t, "id", st.id);
+    SetNum(L, t, "size", static_cast<double>(st.size));
+    SetNum(L, t, "messages", static_cast<double>(st.messages));
+    SetNum(L, t, "ms", st.sendMs);
+    return 1;
+}
+
+int PushRunStatus(lua_State *L, int slot) {
+    const Receiver &r = run::RunReceiver(slot);
+    lua_createtable(L, 0, 8);
+    const int t = lua_gettop(L);
+    SetStr(L, t, "state", ToString(r.GetState()));
+    SetNum(L, t, "percent", r.Percent());
+    SetNum(L, t, "received", r.ChunksReceived());
+    SetNum(L, t, "chunks", r.CurrentOffer().chunks);
+    SetNum(L, t, "id", r.CurrentOffer().id);
+    SetNum(L, t, "size", static_cast<double>(r.CurrentOffer().size));
+    if (!r.Error().empty())
+        SetStr(L, t, "error", r.Error());
+    return 1;
+}
+
+// OnlineRunReceive(slot, msgType, data) -> status    guest: RunOffer / RunChunk
+int L_RunReceive(lua_State *L) {
+    const int slot = SlotArg(L, 1);
+    if (!slot)
+        return PushFail(L, "invalid slot");
+    const std::string type = StringAt(L, 2);
+    if (lua_type(L, 3) != LUA_TTABLE)
+        return PushFail(L, "data must be a table");
+    Receiver &r = run::RunReceiver(slot);
+    double v = 0;
+    if (type == "RunOffer") {
+        Offer o;
+        o.id = NumField(L, 3, "id", v) ? static_cast<uint32_t>(v) : 0;
+        o.size = NumField(L, 3, "size", v) && v >= 0 ? static_cast<uint64_t>(v) : 0;
+        o.chunks = NumField(L, 3, "chunks", v) && v >= 0 ? static_cast<uint32_t>(v) : 0;
+        o.chunkSize = NumField(L, 3, "chunkSize", v) && v >= 0 ? static_cast<uint32_t>(v) : 0;
+        o.sha256 = StrField(L, 3, "sha256");
+        o.source = StrField(L, 3, "source");
+        const std::string err = r.Begin(o);
+        if (!err.empty())
+            Logf("[room] guest: run offer %u (%llu bytes, %u chunks) REFUSED: %s", o.id,
+                 static_cast<unsigned long long>(o.size), o.chunks, err.c_str());
+    } else if (type == "RunChunk") {
+        const uint32_t id = NumField(L, 3, "id", v) ? static_cast<uint32_t>(v) : 0;
+        const uint32_t index = NumField(L, 3, "i", v) && v >= 0 ? static_cast<uint32_t>(v) : 0xffffffffu;
+        lua_getfield(L, 3, "data");
+        size_t len = 0;
+        const char *data = lua_type(L, -1) == LUA_TSTRING ? lua_tolstring(L, -1, &len) : nullptr;
+        const Receiver::State before = r.GetState();
+        const std::string err = data ? r.AddChunk(id, index, reinterpret_cast<const uint8_t *>(data), len)
+                                     : std::string("chunk without data");
+        lua_pop(L, 1);
+        if (!err.empty() && before == Receiver::State::Receiving)
+            Logf("[room] guest: run transfer %u FAILED at chunk %u: %s", id, index, err.c_str());
+    } else {
+        return PushFail(L, "not a run message: " + type);
+    }
+    return PushRunStatus(L, slot);
+}
+
+// OnlineRunTake(slot) -> table, decodeMs | false, err   (the completed transfer; the receiver is reset)
+int L_RunTake(lua_State *L) {
+    const int slot = SlotArg(L, 1);
+    if (!slot)
+        return PushFail(L, "invalid slot");
+    double ms = 0;
+    std::string error;
+    if (!run::TakeRun(L, slot, ms, error))
+        return PushFail(L, error);
+    lua_pushnumber(L, ms);
+    return 2;
+}
+
+int L_RunStatus(lua_State *L) {
+    const int slot = SlotArg(L, 1);
+    if (!slot)
+        return PushFail(L, "invalid slot");
+    return PushRunStatus(L, slot);
+}
+
+int L_RunReset(lua_State *L) {
+    const int slot = SlotArg(L, 1);
+    if (slot)
+        run::RunReceiver(slot).Reset();
+    return 0;
+}
+
 } // namespace
 
 void RegisterSaveFunctions(lua_State *L) {
@@ -306,6 +427,12 @@ void RegisterSaveFunctions(lua_State *L) {
     lua_register(L, "OnlineGuestEnd", L_GuestEnd);
     lua_register(L, "OnlineGuestInfo", L_GuestInfo);
     lua_register(L, "OnlineGuestLeftAck", L_GuestLeftAck);
+    lua_register(L, "OnlineRunCapture", L_RunCapture);
+    lua_register(L, "OnlineRunSend", L_RunSend);
+    lua_register(L, "OnlineRunReceive", L_RunReceive);
+    lua_register(L, "OnlineRunTake", L_RunTake);
+    lua_register(L, "OnlineRunStatus", L_RunStatus);
+    lua_register(L, "OnlineRunReset", L_RunReset);
 }
 
 } // namespace ho::save

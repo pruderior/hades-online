@@ -18,6 +18,7 @@
 
 #include "Log.h"
 #include "app/Focus.h"
+#include "app/Instance.h"
 #include "input/FakePeer.h"
 #include "input/Clock.h"
 #include "input/InputModule.h"
@@ -351,6 +352,13 @@ int L_OnlineSleep(lua_State *L) {
 // OnlineTimeMs() -> monotonic milliseconds (game Lua has no os.clock)
 int L_OnlineTimeMs(lua_State *L) {
     lua_pushnumber(L, static_cast<double>(GetTickCount64()));
+    return 1;
+}
+
+// OnlineInstance() -> n (1 = the first game on this PC; 2+ = a dev guest-only
+// instance started with multiinstance.flag, app/Instance.h)
+int L_OnlineInstance(lua_State *L) {
+    lua_pushnumber(L, instance::Number());
     return 1;
 }
 
@@ -1018,6 +1026,7 @@ constexpr Fn kFunctions[] = {
     {"OnlineSleep", L_OnlineSleep},
     {"OnlineTimeMs", L_OnlineTimeMs},
     {"OnlineFlag", L_OnlineFlag},
+    {"OnlineInstance", L_OnlineInstance},
     {"OnlineSelfTestPending", L_OnlineSelfTestPending},
     {"OnlineGameVariant", L_OnlineGameVariant},
     {"OnlineGameBuild", L_OnlineGameBuild},
@@ -1059,7 +1068,8 @@ constexpr Fn kFunctions[] = {
 } // namespace
 
 bool ReadFlag(const std::string &name, std::string &content) {
-    const auto path = gConfig.modDir / (std::filesystem::path(name).native() + L".flag");
+    // Instance 2+ reads <name>.<n>.flag (app/Instance.h).
+    const auto path = gConfig.modDir / instance::FlagFileName(name);
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path, ec))
         return false;

@@ -45,6 +45,7 @@ config.Input = config.Input or {}
 config.Sync = config.Sync or {}
 config.Session = config.Session or {}
 config.Player = config.Player or {}
+config.Room = config.Room or {}
 Online.Config = config
 
 -- The name the other players see above this PC's hero and in their player

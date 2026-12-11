@@ -33,6 +33,9 @@
 #include "app/EngineFocus.h"
 #include "app/Focus.h"
 #include "app/ExitHook.h"
+#include "app/BugReportGate.h"
+#include "app/GiveUpGate.h"
+#include "app/Instance.h"
 #include "dev/SlotGuard.h"
 #include "input/EngineInput.h"
 #include "input/InputModule.h"
@@ -48,6 +51,7 @@
 namespace {
 
 const IModApi *gModApi = nullptr;
+std::string gInstanceLine;
 int gLuaStateCount = 0;
 bool gLuaShimOk = false;
 
@@ -185,6 +189,10 @@ void FirstLuaStateInit() {
     ho::Logf("HadesOnline %s loaded; game variant %s; game build %s; pid %lu; mod dir %s", HO_VERSION,
              cfg.gameVariant.c_str(), cfg.gameBuild.c_str(), GetCurrentProcessId(), ho::ToUtf8(cfg.modDir).c_str());
     ho::Logf("log file: %s", ho::ToUtf8(ho::Log::CurrentPath()).c_str());
+    ho::Logf("[instance] game instance %d on this PC: %s%s", ho::instance::Number(), gInstanceLine.c_str(),
+             ho::instance::BypassActive()
+                 ? (" (engine asked for the mutex " + std::to_string(ho::instance::BypassRedirects()) + " time(s))").c_str()
+                 : "");
 
     // 1. engine-Lua shim (DESIGN.md 6.1 decision 1)
     std::vector<std::string> missing;
@@ -236,16 +244,37 @@ void FirstLuaStateInit() {
     // (the user's real save) must also never be written or chosen.
     bool devKill = false;
     for (const char *flag : {"demo", "echo", "calibrate", "menutest", "slotguard", "goto", "savetest", "noloadout",
-                             "loopback", "diag", "puppetpos", "steamtest", "lobbyprivate", "lobby"}) {
+                             "loopback", "diag", "puppetpos", "steamtest", "lobbyprivate", "lobby", "multiinstance",
+                             "autopilot", "devdown"}) {
         if (ho::lua::ReadFlag(flag, content)) {
             devKill = true;
             break;
         }
     }
+    // A second game on this PC only exists with the dev switch multiinstance.flag:
+    // its guard always kills on a slot-1 write, and it is guest-only (S5).
+    const bool guestOnly = ho::instance::Number() >= 2;
+    if (guestOnly)
+        devKill = true;
     ho::dev::InstallFileGuard(&Resolve, devKill);
+    if (guestOnly)
+        ho::dev::ForceGuestProtection(
+            "game instance " + std::to_string(ho::instance::Number()) +
+            " is a guest-only dev instance: its own Profile1..4 files and activeProfile are never written");
     // Save transfer: the guest's copy lives next to the game's own saves.
     ho::save::SetSaveDir(ho::Log::DefaultPath().parent_path());
     ho::save::engine::Install(&Resolve);
+    if (guestOnly) {
+        // The engine's start-up LoadDefault names this PC's last profile (activeProfile); a guest-only
+        // instance switches to the guest copy's name there, so every options/save file it writes later is
+        // HadesOnline\Guest.* (0.5.0 test: the options write at exit to Profile1*.tmp was refused and the
+        // process hung on exit).
+        ho::dev::SetForcedMarkHook([](const std::string &active) {
+            ho::Logf("[guard] guest-only instance: MarkAsLastLoaded('%s') skipped (activeProfile not written)",
+                     active.c_str());
+            ho::save::engine::UseGuestProfileName("guest-only instance at start-up");
+        });
+    }
     ho::net::SetRawSink([](int slot, uint32_t peer, const uint8_t *data, size_t size) {
         ho::input::InputModule::Instance().OnRawPacket(slot, peer, data, size);
     });
@@ -273,6 +302,12 @@ void FirstLuaStateInit() {
     ho::app::engine::Install(&Resolve);
     // 0.4.0: a normal quit sends Bye (the others read "player left", not "lost").
     ho::app::InstallExitHook();
+    // M2 stage 1: a guest cannot give up (the host decides when the run ends).
+    ho::app::InstallGiveUpGate(&Resolve);
+    // M2 (0.6.0 finding): the bug reporter deleted Profile1.v.sav during room loads; not while online / dev.
+    ho::app::InstallBugReportGate(&Resolve, [] {
+        return ho::app::SessionActive() || ho::app::LuaSessionActive() || ho::dev::SlotGuardActive();
+    });
 }
 
 } // namespace
@@ -283,8 +318,13 @@ __declspec(dllexport) bool __cdecl HadesModInit(const IModApi *modApi) {
     if (!modApi || modApi->version < MOD_API_VERSION)
         return false;
     gModApi = modApi;
-    ho::Logf("HadesOnline %s: HadesModInit (mod API v%llu)", HO_VERSION,
-             static_cast<unsigned long long>(modApi->version));
+    // S5 (DESIGN.md 6.1 decision 21 step 0): which game on this PC this is, and
+    // (dev multiinstance.flag only) the second game's way past the engine's
+    // single-instance mutex. Must run before the engine's InitWindow.
+    const int instance = ho::instance::Claim();
+    gInstanceLine = ho::instance::InstallSecondInstanceBypass(OwnDirectory().native());
+    ho::Logf("HadesOnline %s: HadesModInit (mod API v%llu); game instance %d on this PC", HO_VERSION,
+             static_cast<unsigned long long>(modApi->version), instance);
     return true;
 }
 
@@ -309,6 +349,14 @@ __declspec(dllexport) void __cdecl HadesModLuaCreated(lua_State *L) {
     });
     // OnlineNativeTick(on): HadesOnlineNativeTick() is called from the input hook
     // only while this is on (reset to off for every new Lua state, see NativeTick).
+    // M2 stage 1: OnlineGiveUpGate(on) -> number of Give Up presses blocked so far
+    // (on = nil: only read the count).
+    lua_register(L, "OnlineGiveUpGate", [](lua_State *Ls) -> int {
+        if (lua_type(Ls, 1) == LUA_TBOOLEAN)
+            ho::app::SetGiveUpGate(lua_toboolean(Ls, 1) != 0);
+        lua_pushnumber(Ls, ho::app::GiveUpBlocked());
+        return 1;
+    });
     lua_register(L, "OnlineNativeTick", [](lua_State *Ls) -> int {
         const bool on = lua_toboolean(Ls, 1) != 0;
         if (on != gNativeTickEnabled)

@@ -63,6 +63,12 @@ local function Load()
 		ModRequire "scripts/coop/GamemodeInit.lua"
 		local SyncHero = ModRequire "scripts/net/SyncHero.lua"
 		SyncHero.Init()
+		-- M2 stage 1 (decision 21): follow the host's map.
+		local SyncRoom = ModRequire "scripts/net/SyncRoom.lua"
+		SyncRoom.Init()
+		-- Dev switches autopilot.flag / devdown.flag (one-PC tests only).
+		local DevAutopilot = ModRequire "scripts/net/DevAutopilot.lua"
+		DevAutopilot.Init()
 	end)
 end
 

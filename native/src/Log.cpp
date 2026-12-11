@@ -1,5 +1,6 @@
 // Hades Online - MIT License, Copyright (c) Hades Online contributors
 #include "Log.h"
+#include "app/Instance.h"
 
 #include <windows.h>
 #include <shlobj.h>
@@ -52,7 +53,8 @@ std::filesystem::path Log::DefaultPath() {
     }
     if (raw)
         CoTaskMemFree(raw);
-    return docs / L"Saved Games" / L"Hades" / L"HadesOnline.log";
+    // Instance 2+ (dev multiinstance.flag, app/Instance.h): HadesOnline.<n>.log
+    return docs / L"Saved Games" / L"Hades" / (L"HadesOnline" + instance::Suffix() + L".log");
 }
 
 std::filesystem::path Log::CurrentPath() {

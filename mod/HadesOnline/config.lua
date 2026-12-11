@@ -108,6 +108,15 @@ return {
 		PeerTimeoutMs = 0,
 	},
 
+	-- 0.6.0 (M2): the guests follow the host's map; enemies are the host's. On the
+	-- HOST, every enemy of a run room gets this much more health per extra player
+	-- when it is set up (0.5 = +50%: 2 players x1.5, 4 players x2.5). 0 = off.
+	-- 0.6.0（M2）：客机跟随主机的地图，敌人归主机。主机上每多一名玩家，敌人生成时血量
+	-- 增加这么多（0.5 = +50%）。0 = 关闭。
+	Room = {
+		EnemyHealthPerPlayer = 0.5,
+	},
+
 	-- Puppet position correction (HeroSnap). Distances are in game units.
 	Sync = {
 		HeroSnapHz = 20,

@@ -45,6 +45,15 @@
 #              [-LoopbackNoAutoJoin] (loopback host: the fakes join only through events; event joinlater:A@s=ms connects
 #                            natively ms later from a timer thread, i.e. also while this game is paused or minimised)
 #              [-MenuTestStartS <s>] (menutest: press "Start game" s seconds after Host / the loopback button)
+#              [-MultiInstance] [-Instance2MenuTest] [-Instance2Diag ""]   (M2 stage 0: multiinstance.flag lets a second
+#                            game start on this PC (hd.ps1 start -Instance 2); it is guest-only and reads <name>.2.flag:
+#                            -Instance2MenuTest = menutest.2.flag "join" (instance 2 opens the Online page and joins
+#                            127.0.0.1), -Instance2Diag = diag.2.flag)
+#              [-Autopilot "rooms=5 runs=2 die=1 start=8"] [-Instance2DevDown "room=2 delay=6 weapon=SwordWeapon gates=1"]
+#                            (M2 stage 1 dev, scripts/net/DevAutopilot.lua: autopilot.flag drives the host through
+#                            runs - StartOver, Kill() the required enemies, remove the reward, use a door, KillHero
+#                            after N rooms; devdown.2.flag: the guest instance downs its hero in the Nth followed room,
+#                            takes a weapon in the courtyard, and calls the gated map-change functions)
 #   <Game>\Content\Mods\HadesOnline\{selftest,demo,echo,noloadout,calibrate,menutest,slotguard,goto,savetest,loopback,diag,puppetpos}.flag
 #                                                                  (dev switches, only if asked)
 #   Every dev switch except selftest also turns on the native save-slot guard (slot 1 is never written).
@@ -113,6 +122,13 @@ param(
     [ValidatePattern('^\d*$')]
     [string]$Lobby = '',
     [switch]$LoopbackNoAutoJoin,
+    [switch]$MultiInstance,
+    [switch]$Instance2MenuTest,
+    [AllowEmptyString()][string]$Instance2Diag = $null,
+    [ValidatePattern('^[a-z0-9= ]*$')]
+    [string]$Autopilot = '',
+    [ValidatePattern('^[a-z0-9= ]*$')]
+    [string]$Instance2DevDown = '',
     [int]$MenuTestStartS = 0,
     [string]$SourceDir = '',
     [ValidateSet('Release', 'Debug', 'RelWithDebInfo')]
@@ -235,7 +251,7 @@ function Add-Tree([string]$srcDir, [string]$destRel, [string[]]$exclude = @()) {
     if (-not (Test-Path -LiteralPath $srcDir)) { throw "missing $srcDir (run tools\build.ps1)" }
     $base = (Resolve-Path -LiteralPath $srcDir).Path.TrimEnd('\')
     foreach ($f in Get-ChildItem -LiteralPath $base -Recurse -File) {
-        if ($exclude -contains $f.Name) { continue }
+        if ($exclude -contains $f.Name -or $f.Name -like '*.flag') { continue }
         Add-File $f.FullName (Join-Path $destRel $f.FullName.Substring($base.Length + 1))
     }
 }
@@ -275,6 +291,18 @@ if ($SteamTest -or $SteamTestPendingJoin) {
 }
 if ($LobbyPrivate) { $flags['lobbyprivate'] = 'lobbies are created PRIVATE (invite only, invisible to friends), no rich presence (dev switch)' }
 if ($PSBoundParameters.ContainsKey('Lobby')) { $flags['lobby'] = $Lobby }
+# M2 stage 0 (S5): a second game on this PC (tools\dev\hd.ps1 start -Instance 2) as a guest-only dev instance.
+# Instance 2 reads <name>.2.flag instead of <name>.flag; its save guard (kill on slot 1) is always on.
+if ($MultiInstance -or $Instance2MenuTest -or $PSBoundParameters.ContainsKey('Instance2Diag')) {
+    $flags['multiinstance'] = 'a second game on this PC may start (instance 2+, guest-only, dev switch)'
+}
+if ($Instance2MenuTest) { $flags['menutest.2'] = 'join' }
+if ($PSBoundParameters.ContainsKey('Instance2Diag')) { $flags['diag.2'] = "diag $Instance2Diag (instance 2)" }
+if ($PSBoundParameters.ContainsKey('Autopilot')) { $flags['autopilot'] = $(if ($Autopilot) { $Autopilot } else { 'rooms=5 runs=2 die=1 start=8' }) }
+if ($PSBoundParameters.ContainsKey('Instance2DevDown')) {
+    $flags['multiinstance'] = 'a second game on this PC may start (instance 2+, guest-only, dev switch)'
+    $flags['devdown.2'] = $(if ($Instance2DevDown) { $Instance2DevDown } else { 'room=2 delay=6' })
+}
 
 # ---------------------------------------------------------------- pre-flight
 $ours = @{}

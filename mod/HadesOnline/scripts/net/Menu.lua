@@ -28,6 +28,11 @@ Menu.screen = nil
 
 local GAMEMODE_NAME = "Online"
 
+-- M2 stage 0 (S5): a second game on this PC is a guest-only dev instance.
+function Menu.GuestOnly()
+	return type(OnlineInstance) == "function" and OnlineInstance() >= 2
+end
+
 -- Same device detection as upstream CoopMenu.lua (GetCurrentControl).
 local function LocalControl()
 	local isMouseVisible = GetConfigOptionValue { Name = "UseMouse" } or
@@ -173,6 +178,10 @@ local function AutoTestTick()
 		if Menu.PressOfflineTest then
 			OnlineLog("[menu] menutest: pressing Offline test")
 			Menu.PressOfflineTest()
+		elseif a.join then
+			-- M2 stage 0: menutest.2.flag "join" (a second game on this PC joins 127.0.0.1)
+			OnlineLog("[menu] menutest: pressing Join")
+			if Menu.PressJoinIp then Menu.PressJoinIp() end
 		else
 			OnlineLog("[menu] menutest: pressing Host")
 			if Menu.PressHost then Menu.PressHost() end
@@ -338,6 +347,8 @@ function Menu.UpdateButtons(s)
 	else
 		h = steam and "Host (Steam + IP)" or string.format("Host (IP, UDP %d)", cfg.Host.Port)
 		j = string.format("Join %s:%d (IP)", tostring(cfg.Join.Address), cfg.Join.Port)
+		-- M2 stage 0: a second game on this PC (multiinstance.flag) is guest-only.
+		if Menu.GuestOnly() then h = "" end
 	end
 	local changed = SetButton(sc, "host", sc.hostBtn, h)
 	changed = SetButton(sc, "join", sc.joinBtn, j) or changed
@@ -404,6 +415,10 @@ function Menu.OpenPage(name)
 	local cfg = Online.Config
 	local hostBtn = CreateGUIComponentButton(menu)
 	Menu.PressHost = function()
+		if Menu.GuestOnly() then
+			OnlineLog("[menu] Host pressed on game instance " .. tostring(OnlineInstance()) .. ": ignored (guest-only)")
+			return
+		end
 		-- 0.3.1: Host while hosting / connected is a no-op (Session:Host logs it once).
 		SteamJoin.Clear()
 		Online.RefreshName()
@@ -516,7 +531,8 @@ SteamJoin.Init(Menu)
 if OnlineFlag("menutest") and not OnlineUnstash("HadesOnline.menutestDone") and type(OnMenuOpened) == "function" then
 	OnlineStash("HadesOnline.menutestDone", true)
 	local mt = OnlineFlag("menutest") or ""
-	Menu.autoTest = { step = 0, at = OnlineTimeMs() + 10000, startS = tonumber(mt:match("start=(%d+)")) }
+	Menu.autoTest = { step = 0, at = OnlineTimeMs() + 10000, startS = tonumber(mt:match("start=(%d+)")),
+		join = mt:match("^join") ~= nil }
 	OnlineLog("[menu] menutest.flag present: the Online page opens and Host is pressed in about 10 s (dev switch)")
 end
 

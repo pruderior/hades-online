@@ -78,6 +78,7 @@ function HealthBars.Ensure(playerId, unit, name)
 		return b
 	end
 	if b then HealthBars.Destroy(playerId, "new unit") end
+	log("player %d: creating the health bar on unit %s", playerId, tostring(unit))
 	local ok, err = pcall(function()
 		local back = SpawnObstacle({ Name = "EnemyHealthBar", Group = "Combat_UI_World_Backing", DestinationId = unit,
 			Attach = true, OffsetY = OFFSET_Y, TriggerOnSpawn = false })

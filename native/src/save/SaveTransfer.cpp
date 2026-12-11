@@ -173,9 +173,9 @@ std::string ValidateOffer(const Offer &o) {
     return {};
 }
 
-std::vector<uint8_t> EncodeOfferMessage(const Offer &o, int playerId) {
+std::vector<uint8_t> EncodeOfferMessage(const Offer &o, int playerId, const char *msgType) {
     std::vector<uint8_t> out;
-    PutStr(out, "SaveOffer");
+    PutStr(out, msgType);
     PutMap(out, 8);
     PutStr(out, "p");
     PutUInt(out, static_cast<uint64_t>(playerId));
@@ -202,10 +202,11 @@ std::vector<uint8_t> EncodeOfferMessage(const Offer &o, int playerId) {
     return out;
 }
 
-std::vector<uint8_t> EncodeChunkMessage(uint32_t id, uint32_t index, const uint8_t *data, size_t size, int playerId) {
+std::vector<uint8_t> EncodeChunkMessage(uint32_t id, uint32_t index, const uint8_t *data, size_t size, int playerId,
+                                        const char *msgType) {
     std::vector<uint8_t> out;
     out.reserve(size + 48);
-    PutStr(out, "SaveChunk");
+    PutStr(out, msgType);
     PutMap(out, 4);
     PutStr(out, "p");
     PutUInt(out, static_cast<uint64_t>(playerId));
@@ -229,13 +230,14 @@ std::vector<uint8_t> EncodeByeMessage(int playerId, const std::string &reason) {
     return out;
 }
 
-std::vector<std::vector<uint8_t>> EncodeTransfer(const Offer &offer, const std::vector<uint8_t> &bytes, int playerId) {
+std::vector<std::vector<uint8_t>> EncodeTransfer(const Offer &offer, const std::vector<uint8_t> &bytes, int playerId,
+                                                 const char *offerType, const char *chunkType) {
     std::vector<std::vector<uint8_t>> out;
-    out.push_back(EncodeOfferMessage(offer, playerId));
+    out.push_back(EncodeOfferMessage(offer, playerId, offerType));
     for (uint32_t i = 0; i < offer.chunks; ++i) {
         const size_t at = static_cast<size_t>(i) * offer.chunkSize;
         const size_t n = std::min<size_t>(offer.chunkSize, bytes.size() - at);
-        out.push_back(EncodeChunkMessage(offer.id, i, bytes.data() + at, n, playerId));
+        out.push_back(EncodeChunkMessage(offer.id, i, bytes.data() + at, n, playerId, chunkType));
     }
     return out;
 }

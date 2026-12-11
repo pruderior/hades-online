@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "Log.h"
+#include "app/Instance.h"
 #include "dev/SlotGuard.h"
 #include "save/SaveShare.h"
 
@@ -81,6 +82,13 @@ void __fastcall HSetDoLoadName(void *nameByValue) {
     std::string name;
     if (ReadString(static_cast<const uint8_t *>(nameByValue), name) && !name.empty()) {
         Logf("[save] engine: SetDoLoadName('%s') (ACTIVE_PROFILE '%s')", name.c_str(), ActiveProfile().c_str());
+        if (instance::Number() >= 2 && !IsGuestCopyName(name)) {
+            // S5: a second game on this PC is guest-only; it never plays a profile of its own.
+            Logf("[guard] VIOLATION: game instance %d is guest-only and was told to load '%s'; terminating the game "
+                 "NOW before the load",
+                 instance::Number(), name.c_str());
+            TerminateProcess(GetCurrentProcess(), 0x5107D1F);
+        }
         OnEngineLoadName(name);
     }
     oSetDoLoadName(nameByValue);
@@ -126,8 +134,27 @@ bool Load(const std::string &profile, const std::string &file, std::string &erro
     return true;
 }
 
+} // namespace
+
+bool UseGuestProfileName(const std::string &why) {
+    const std::string before = ActiveProfile();
+    if (before == GuestProfileName())
+        return true;
+    const bool ok = WriteActive(GuestProfileName());
+    Logf("[save] engine: profile '%s' -> '%s' (%s)%s", before.c_str(), ActiveProfile().c_str(), why.c_str(),
+         ok ? "" : ": FAILED");
+    return ok;
+}
+
+namespace {
+
 void GuestMode(bool on, const std::string &restore) {
     dev::SetGuestProtection(on);
+    if (!on && dev::GuestProtectionForced()) {
+        // Instance 2+: the engine profile stays the guest copy's (its own options file is never written).
+        UseGuestProfileName("guest mode off on a guest-only instance");
+        return;
+    }
     if (!on && !restore.empty() && ActiveProfile() == GuestProfileName()) {
         if (WriteActive(restore))
             Logf("[save] engine: profile '%s' -> '%s'", GuestProfileName().c_str(), restore.c_str());

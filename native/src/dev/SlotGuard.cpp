@@ -44,6 +44,9 @@ bool gInstalled = false;
 bool gDevKill = false;
 volatile bool gArmed = false;
 std::atomic<bool> gGuest{false};
+std::atomic<bool> gForced{false};
+std::string gForcedWhy;
+std::function<void(const std::string &)> gForcedMarkHook;
 std::atomic<uint64_t> gRefusals{0};
 int gProtectedSlot = 1;
 thread_local int tDepth = 0;
@@ -73,10 +76,35 @@ MarkFn oMark = nullptr;
 
 std::string Narrow(LPCWSTR w) { return w ? ToUtf8(std::filesystem::path(w)) : std::string("(null)"); }
 
+// Return addresses of the caller chain as module+offset (diagnostics for a VIOLATION).
+std::string CallerChain() {
+    void *frames[24] = {};
+    const USHORT n = CaptureStackBackTrace(2, 24, frames, nullptr);
+    std::string out;
+    for (USHORT i = 0; i < n; ++i) {
+        HMODULE mod = nullptr;
+        char name[MAX_PATH] = "?";
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               static_cast<LPCSTR>(frames[i]), &mod) &&
+            mod) {
+            char full[MAX_PATH] = {};
+            GetModuleFileNameA(mod, full, MAX_PATH);
+            const char *slash = std::strrchr(full, '\\');
+            strncpy_s(name, slash ? slash + 1 : full, _TRUNCATE);
+        }
+        char buf[96];
+        snprintf(buf, sizeof(buf), "%s%s+0x%llX", i ? " <- " : "", name,
+                 static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(frames[i]) - reinterpret_cast<uintptr_t>(mod)));
+        out += buf;
+    }
+    return out;
+}
+
 [[noreturn]] void Kill(const std::string &what) {
     Logf("[guard] VIOLATION: %s touches save slot %d; terminating the game NOW (exit code 0x%X) before the call "
          "reaches the file system",
          what.c_str(), gProtectedSlot, kKillCode);
+    Logf("[guard] VIOLATION call chain: %s", CallerChain().c_str());
     TerminateProcess(GetCurrentProcess(), kKillCode);
     for (;;)
         Sleep(1000);
@@ -96,6 +124,8 @@ template <typename C> bool Refuse(const char *op, const C *path) {
         Logf("[guard] guest: REFUSED %s %s (this PC plays the host's save: its own profile files and activeProfile "
              "are never written; refusal #%llu)",
              op, p.c_str(), static_cast<unsigned long long>(n));
+        if (n <= 3)
+            Logf("[guard] guest: refusal #%llu call chain: %s", static_cast<unsigned long long>(n), CallerChain().c_str());
     }
     return true;
 }
@@ -234,6 +264,10 @@ BOOL WINAPI HCopyFileExW(LPCWSTR a, LPCWSTR b, LPPROGRESS_ROUTINE r, LPVOID d, L
 // usable (rdx was 0x17 in game, M1); the name it writes is ACTIVE_PROFILE.
 void __fastcall HMark(void *self, void *name) {
     const std::string active = gActiveProfile ? gActiveProfile() : std::string("?");
+    if (gForced.load() && gForcedMarkHook) {
+        gForcedMarkHook(active);
+        return;
+    }
     if (gGuest.load()) {
         Logf("[guard] guest: MarkAsLastLoaded('%s') skipped: activeProfile is not written while this PC plays the host's "
              "save",
@@ -312,11 +346,26 @@ bool InstallFileGuard(uint64_t (*resolve)(const char *), bool devKill) {
 void SetActiveProfileReader(std::function<std::string()> reader) { gActiveProfile = std::move(reader); }
 
 void SetGuestProtection(bool on) {
+    if (!on && gForced.load()) {
+        Logf("[guard] guest protection stays ON (forced: %s)", gForcedWhy.c_str());
+        return;
+    }
     if (on != gGuest.load())
         Logf("[guard] guest protection %s%s", on ? "ON" : "OFF",
              gInstalled ? "" : " (WARNING: the save-file guard is not fully installed)");
     gGuest = on;
 }
+
+void ForceGuestProtection(const std::string &why) {
+    gForcedWhy = why;
+    gForced = true;
+    gGuest = true;
+    Logf("[guard] guest protection ON for the whole process (%s)%s", why.c_str(),
+         gInstalled ? "" : " (WARNING: the save-file guard is not fully installed)");
+}
+
+bool GuestProtectionForced() { return gForced.load(); }
+void SetForcedMarkHook(std::function<void(const std::string &active)> hook) { gForcedMarkHook = std::move(hook); }
 
 bool GuestProtection() { return gGuest.load(); }
 bool FileGuardInstalled() { return gInstalled; }

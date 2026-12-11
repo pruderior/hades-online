@@ -63,7 +63,10 @@ Session.__index = Session
 --    relayed like the other Hero* messages); HeroSnap carries pz (pause menu open,
 --    decision 19). Older peers are rejected at the handshake with the
 --    version-mismatch text.
-Session.PROTOCOL_VERSION = 5
+-- 6 (0.6.0, M2 stage 1, decision 21): the guests follow the host's map: RoomState
+--    {id, map, kind, room, startPoint, endPoint, ...} + RunOffer / RunChunk (the
+--    host's CurrentRun on the save-transfer wire), RoomLeave, RoomRequest.
+Session.PROTOCOL_VERSION = 6
 Session.MAX_PLAYERS = 4
 Session.HOST_ID = 1
 Session.DEFAULT_NAME = "Player"

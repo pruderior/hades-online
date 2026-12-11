@@ -216,7 +216,10 @@ function LootRoomDuplicated.SpawnRoomReward(baseFun, eventSource, args)
 
     for playerId, hero in CoopPlayers.PlayersIterator() do
         local lootParams = LootRoomDuplicated.ChosenPlayerLoot[playerId] or {}
-        if not hero.IsDead then
+        -- HadesOnline (M2, decision 21): online, a room reward is spawned for this
+        -- PC's own hero only (a puppet's copy waited forever for its pickup and held
+        -- the host's room start: 0.6.0 test); the others' rewards are M3.
+        if not hero.IsDead and (playerId == 1 or not CoopPlayers.OnlinePuppets) then
             room.ChangeReward = lootParams.rewardType
             room.ForceLootName = lootParams.lootName
             LootRoomDuplicated.TagNextLootForPlayer = not LootRoomDuplicated.CanBeUsedByAnyPlayer[rewardType] and playerId or nil
@@ -334,6 +337,15 @@ end
 
 ---@private
 function LootRoomDuplicated.LeaveRoomWrap(baseFun, currentRun, door)
+    -- HadesOnline (M2, decision 21): online the host alone picks the door (the
+    -- others follow its map); the per-player door choice would wait for puppets
+    -- that never choose (0.6.0 test: the host never left its second room).
+    if CoopPlayers.OnlinePuppets then
+        LootRoomDuplicated.CurrentHeroChooser = nil
+        CurrentRun.CurrentRoom.SkipLoadNextMap = LootRoomDuplicated.ShouldSkipLoadingNextMap
+        GameFlags.LeaveRoomHandlesOnce = true
+        return baseFun(currentRun, door)
+    end
     if CurrentRun.StyxLoot then
         if not CurrentRun.StyxChoosenDoor then
             CurrentRun.StyxChoosenDoor = door.ObjectId

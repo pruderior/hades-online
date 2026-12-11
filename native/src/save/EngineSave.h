@@ -29,6 +29,8 @@ namespace ho::save::engine {
 bool Install(uint64_t (*resolve)(const char *));
 
 std::string ActiveProfile();
+// Sets the engine profile name to the guest copy's ("HadesOnline\\Guest"); used by a guest-only instance (S5).
+bool UseGuestProfileName(const std::string &why);
 std::string DebugState();
 
 } // namespace ho::save::engine

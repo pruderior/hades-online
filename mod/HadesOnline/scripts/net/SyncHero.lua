@@ -796,7 +796,10 @@ function SyncHero.Tick()
 	-- every puppet: native slot, health bar, auto-lock, input gating
 	for coop, hero in CoopPlayers.AdditionalHeroesIterator() do
 		local netId = NetIdOfCoop(coop)
-		if hero.ObjectId and not hero.IsDead then
+		-- M2 (0.6.0): only once the fork made this map's puppets (PuppetsReady). Right after a map load
+		-- hero.ObjectId still names the previous map's unit; a health bar attached to it (SpawnObstacle
+		-- Attach) crashed the engine in Thing::AttachTo (both games, entering a combat room).
+		if hero.ObjectId and not hero.IsDead and CoopPlayers.PuppetsReady then
 			local ok, err = pcall(SetupPuppet, netId, hero)
 			if not ok then log("puppet setup of player %d failed: %s", netId, tostring(err)) end
 			ok, err = pcall(DisablePuppetAutoLock, hero, hero.ObjectId, me, false)
@@ -870,7 +873,7 @@ function SyncHero.Tick()
 	for coop, puppet in CoopPlayers.AdditionalHeroesIterator() do
 		local netId = NetIdOfCoop(coop)
 		local ps = PlayerState(netId)
-		local puppetUnit = puppet.ObjectId and not puppet.IsDead and puppet.ObjectId or nil
+		local puppetUnit = CoopPlayers.PuppetsReady and puppet.ObjectId and not puppet.IsDead and puppet.ObjectId or nil
 		if puppetUnit then
 			local ok, changed = pcall(ApplyLoadoutToPuppet, netId)
 			if not ok then

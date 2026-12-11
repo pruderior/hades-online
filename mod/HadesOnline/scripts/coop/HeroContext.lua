@@ -71,7 +71,11 @@ end
 function HeroContext.RunWithHeroContext(hero, fun, ...)
     local args = {...}
     local co = coroutine_create(function()
-        fun(table.unpack(args))
+        -- HadesOnline (M2): an error in fun is logged instead of vanishing with the coroutine.
+        local ok, err = pcall(fun, table.unpack(args))
+        if not ok and OnlineLog then
+            OnlineLog("[coop] RunWithHeroContext: error with hero " .. tostring(hero) .. ": " .. tostring(err))
+        end
     end)
     CorontinueToHero[co] = hero
     --coroutine.resume(co, ...)
@@ -133,13 +137,24 @@ function HeroContext.RunWithHeroContextAwait(hero, fun, ...)
 
     local args = { ... }
     local co = coroutine_create(function()
-        fun(table.unpack(args))
+        -- HadesOnline (M2): an error in fun must not leave the caller waiting forever
+        -- (StartEncounterEffects for a puppet hero hung the host's room start).
+        local ok, err = pcall(fun, table.unpack(args))
+        if not ok and OnlineLog then
+            OnlineLog("[coop] RunWithHeroContextAwait: error with hero " .. tostring(hero) .. ": " .. tostring(err))
+        end
         notifyExistingWaiters(notifyName)
     end)
     CorontinueToHero[co] = hero
 
     if resume(co, _threads) ~= "done" then
+        -- HadesOnline (M2 diagnostics): which call waits, and whether it ever ends.
+        if OnlineLog then
+            local tb = debug and debug.traceback and debug.traceback("", 2) or ""
+            OnlineLog("[coop] " .. notifyName .. " waits (hero " .. tostring(hero) .. "):" .. tb:gsub("\n%s*", " | "))
+        end
         waitUntil(notifyName)
+        if OnlineLog then OnlineLog("[coop] " .. notifyName .. " done") end
     end
 end
 

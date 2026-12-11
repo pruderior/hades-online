@@ -22,6 +22,12 @@ void SetActiveProfileReader(std::function<std::string()> reader);
 // Guest protection on/off.
 void SetGuestProtection(bool on);
 bool GuestProtection();
+// Instance 2+ (app/Instance.h): protection on for the whole process; SetGuestProtection(false) is ignored.
+void ForceGuestProtection(const std::string &why);
+bool GuestProtectionForced();
+// Forced protection: MarkAsLastLoaded (start-up, LoadDefault) calls this instead (instance 2 switches the engine
+// profile to the guest copy's name there, so the options file it writes later is HadesOnline\Guest.sjson).
+void SetForcedMarkHook(std::function<void(const std::string &active)> hook);
 // All 9 file hooks and the MarkAsLastLoaded hook are in place (required before
 // this PC may play a host's save).
 bool FileGuardInstalled();

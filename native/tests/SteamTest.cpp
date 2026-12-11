@@ -466,41 +466,37 @@ const char *kZeroGuests = R"LUA(
         t1:gsub("\n", " / "), t2:gsub("\n", " / "))
 )LUA";
 
-// 0.4.1 <-> 0.5.0 over IP with the real 0.4.1 Session.lua (dist\HadesOnline-0.4.1).
+// 0.4.1 <-> 0.6.0-dev over IP with the real 0.4.1 Session.lua (dist\HadesOnline-0.4.1):
+// protocol 6 (M2) no longer talks to protocol 5, in both directions, with the
+// version-mismatch text (0.5.0 accepted 0.4.1 through its 0.4.1-compatible Hello).
 const char *kInterop041 = R"LUA(
     local path = ...
     local Old = assert(loadfile(path))()
     local oldInfo = Old.LocalInfo()
-    oldInfo.mod = "0.4.1" -- OnlineModVersion() is this build's (0.5.0)
+    oldInfo.mod = "0.4.1" -- OnlineModVersion() is this build's
     local out = {}
-    -- 0.4.1 host, 0.5.0 guest
+    -- 0.4.1 host, new guest
     local h = Old.new{ slot = 2, tag = "0.4.1 host", stashKey = false, info = oldInfo }
-    local g = Session.new{ slot = 3, tag = "0.5.0 guest", stashKey = false }
+    local g = Session.new{ slot = 3, tag = "new guest", stashKey = false }
     h:Host(27044, "127.0.0.1")
     g:Join("127.0.0.1", 27044)
-    local ok1 = pump({ h, g }, 6000, function() return h:IsConnected() and g:IsConnected() end)
-    out[#out + 1] = string.format("0.4.1 host %s / 0.5.0 guest %s (presented %s, host mod %s, first refusal '%s')",
-        h.state, g.state, tostring(g.legacyMod), tostring(g.remoteInfo and g.remoteInfo.mod), tostring(h.lastRefusal))
-    local relayOk1 = false
-    if ok1 then
-        local got
-        h.onMessage = function(_, t, d) if t == "HeroSnap" then got = d end end
-        g:Send("HeroSnap", { seq = 1, map = "RoomPreRun" }, true)
-        pump({ h, g }, 2000, function() return got ~= nil end)
-        relayOk1 = got ~= nil and got.p == 2
-    end
+    pump({ h, g }, 6000, function() return g.state == "Error" or (h:IsConnected() and g:IsConnected()) end)
+    local ok1 = g.state == "Error" and not h:IsConnected() and tostring(g.error):find("protocol mismatch", 1, true) ~= nil
+    out[#out + 1] = string.format("0.4.1 host %s / new guest %s ('%s'; host refusal '%s')", h.state, g.state,
+        tostring(g.error), tostring(h.lastRefusal))
     h:Leave() g:Leave()
-    -- 0.5.0 host, 0.4.1 guest
-    local H = Session.new{ slot = 2, tag = "0.5.0 host", stashKey = false }
+    -- new host, 0.4.1 guest
+    local H = Session.new{ slot = 2, tag = "new host", stashKey = false }
     local G = Old.new{ slot = 3, tag = "0.4.1 guest", stashKey = false, info = oldInfo }
     H:Host(27045, "127.0.0.1")
     G:Join("127.0.0.1", 27045)
-    local ok2 = pump({ H, G }, 6000, function() return H:IsConnected() and G:IsConnected() end)
-    out[#out + 1] = string.format("0.5.0 host %s / 0.4.1 guest %s (guest saw host mod %s, modReal %s)", H.state, G.state,
-        tostring(G.remoteInfo and G.remoteInfo.mod), tostring(G.remoteInfo and G.remoteInfo.modReal))
+    pump({ H, G }, 6000, function() return G.state == "Error" or (H:IsConnected() and G:IsConnected()) end)
+    local ok2 = G.state == "Error" and not H:IsConnected() and tostring(H.lastRefusal):find("protocol mismatch", 1, true) ~= nil
+    out[#out + 1] = string.format("new host %s / 0.4.1 guest %s ('%s'; host refusal '%s')", H.state, G.state,
+        tostring(G.error), tostring(H.lastRefusal))
     H:Leave() G:Leave()
-    if not (ok1 and ok2 and relayOk1) then return false, table.concat(out, "; ") end
-    return true, table.concat(out, "; ") .. "; a HeroSnap of the 0.5.0 guest reached the 0.4.1 host"
+    if not (ok1 and ok2) then return false, table.concat(out, "; ") end
+    return true, "refused both ways: " .. table.concat(out, "; ")
 )LUA";
 
 } // namespace
@@ -549,8 +545,9 @@ void TestSteam(const std::string &sessionLuaPath) {
             } else {
                 const bool ok = lua_toboolean(L, -2) != 0;
                 const char *msg = lua_tostring(L, -1);
-                Check(ok, std::string("0.4.1 <-> 0.5.0 over IP: ") + (msg ? msg : ""));
-                ho::Logf("  %s: 0.4.1 <-> 0.5.0 over IP (real 0.4.1 Session.lua): %s", ok ? "ok" : "FAIL", msg ? msg : "");
+                Check(ok, std::string("0.4.1 <-> 0.6.0-dev over IP refused: ") + (msg ? msg : ""));
+                ho::Logf("  %s: 0.4.1 <-> 0.6.0-dev over IP refused (real 0.4.1 Session.lua): %s", ok ? "ok" : "FAIL",
+                         msg ? msg : "");
             }
             lua_settop(L, 0);
         }

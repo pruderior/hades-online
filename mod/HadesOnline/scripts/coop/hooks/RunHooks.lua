@@ -282,6 +282,11 @@ function RunHooks.LeaveRoomHook(currentRun, door)
     if not GameFlags.LeaveRoomHandlesOnce then
         return
     end
+    -- HadesOnline (M2, decision 21): a puppet's traits and health belong to its
+    -- owner's PC (each guest runs this part of LeaveRoom for its own hero).
+    if CoopPlayers.OnlinePuppets then
+        return
+    end
 
     -- Updates traits and health
     local nextRoom = door.Room
@@ -376,6 +381,15 @@ end
 
 ---@private
 function RunHooks.EndEncounterEffectsWrapHook(baseFun, currentRun, currentRoom, currentEncounter)
+    -- HadesOnline (M2, decision 15): online, encounter effects belong to this PC's
+    -- own hero only; puppets are display-only (their owners run their own).
+    if CoopPlayers.OnlinePuppets then
+        local main = CoopPlayers.GetMainHero()
+        if main and not main.IsDead then
+            HeroContext.RunWithHeroContextAwait(main, baseFun, currentRun, currentRoom, currentEncounter)
+        end
+        return
+    end
     for _, hero in ipairs(CoopPlayers.GetAliveHeroes()) do
         HeroContext.RunWithHeroContextAwait(hero, baseFun, currentRun, currentRoom, currentEncounter)
         currentRoom.CodexUpdates = nil
@@ -385,6 +399,17 @@ end
 
 ---@private
 function RunHooks.StartEncounterEffectsWrapHook(baseFun, run)
+    -- HadesOnline (M2, decision 15): this PC's own hero only (0.6.0 test: running it
+    -- for the puppets left the host's room start waiting forever).
+    if CoopPlayers.OnlinePuppets then
+        local main = CoopPlayers.GetMainHero()
+        if main and not main.IsDead then
+            if OnlineLog then OnlineLog("[coop] StartEncounterEffects for the local hero " .. tostring(main)) end
+            HeroContext.RunWithHeroContextAwait(main, baseFun, run)
+            if OnlineLog then OnlineLog("[coop] StartEncounterEffects done") end
+        end
+        return
+    end
     for _, hero in ipairs(CoopPlayers.GetAliveHeroes()) do
         HeroContext.RunWithHeroContextAwait(hero, baseFun, run)
     end

@@ -10,6 +10,17 @@ namespace ho::codec {
 
 namespace {
 
+// Encode/Decode options of the current call (nullptr = the defaults of LuaCodec.h).
+thread_local const Options *tOpt = nullptr;
+thread_local size_t tSkipped = 0;
+int MaxDepth() { return tOpt ? tOpt->maxDepth : kMaxDepth; }
+size_t MaxSize() { return tOpt ? tOpt->maxEncodedSize : kMaxEncodedSize; }
+bool Lenient() { return tOpt && tOpt->skipUnsupported; }
+bool EncodableValue(int type) {
+    return type == LUA_TNIL || type == LUA_TBOOLEAN || type == LUA_TNUMBER || type == LUA_TSTRING || type == LUA_TTABLE;
+}
+bool EncodableKey(int type) { return type == LUA_TSTRING || type == LUA_TNUMBER || type == LUA_TBOOLEAN; }
+
 // ----------------------------------------------------------------- encoding
 
 void PutBE(std::vector<uint8_t> &out, uint64_t v, int bytes) {
@@ -99,14 +110,37 @@ void PutString(std::vector<uint8_t> &out, const char *s, size_t len) {
 
 bool EncodeAt(lua_State *L, int idx, std::vector<uint8_t> &out, std::string &error, int depth, bool isKey);
 
+// Lenient mode: a pair is kept if its key and value can be encoded and (at the
+// top level) the key is not excluded.
+bool KeepPair(lua_State *L, int keyIdx, int valIdx, int depth) {
+    if (!Lenient())
+        return true;
+    if (!EncodableKey(lua_type(L, keyIdx)) || !EncodableValue(lua_type(L, valIdx)))
+        return false;
+    if (depth == 0 && tOpt->skipTopKey && lua_type(L, keyIdx) == LUA_TSTRING) {
+        size_t len = 0;
+        const char *k = lua_tolstring(L, keyIdx, &len);
+        if (tOpt->skipTopKey(std::string(k, len)))
+            return false;
+    }
+    return true;
+}
+
 // Returns n > 0 if the table at idx has exactly the keys 1..n, 0 otherwise.
-size_t ArrayLength(lua_State *L, int idx, size_t &pairCount) {
+// pairCount: the pairs that will be written (lenient mode: without skipped ones).
+size_t ArrayLength(lua_State *L, int idx, size_t &pairCount, int depth) {
     const size_t n = lua_rawlen(L, idx);
     bool sequential = true;
+    size_t all = 0;
     pairCount = 0;
     lua_pushnil(L);
     while (lua_next(L, idx) != 0) {
-        ++pairCount;
+        ++all;
+        const int top = lua_gettop(L);
+        if (KeepPair(L, top - 1, top, depth))
+            ++pairCount;
+        else
+            sequential = false;
         if (sequential) {
             if (lua_type(L, -2) != LUA_TNUMBER) {
                 sequential = false;
@@ -118,12 +152,14 @@ size_t ArrayLength(lua_State *L, int idx, size_t &pairCount) {
         }
         lua_pop(L, 1);
     }
+    if (Lenient())
+        tSkipped += all - pairCount;
     return (sequential && n > 0 && pairCount == n) ? n : 0;
 }
 
 bool EncodeTable(lua_State *L, int idx, std::vector<uint8_t> &out, std::string &error, int depth) {
-    if (depth >= kMaxDepth) {
-        error = "table nesting deeper than " + std::to_string(kMaxDepth) + " (cyclic table?)";
+    if (depth >= MaxDepth()) {
+        error = "table nesting deeper than " + std::to_string(MaxDepth()) + " (cyclic table?)";
         return false;
     }
     if (!lua_checkstack(L, 4)) {
@@ -132,7 +168,7 @@ bool EncodeTable(lua_State *L, int idx, std::vector<uint8_t> &out, std::string &
     }
 
     size_t pairCount = 0;
-    const size_t n = ArrayLength(L, idx, pairCount);
+    const size_t n = ArrayLength(L, idx, pairCount, depth);
     if (n > 0) {
         PutContainerHeader(out, n, 0x90, 15, 0xdc, 0xdd);
         for (size_t i = 1; i <= n; ++i) {
@@ -149,6 +185,10 @@ bool EncodeTable(lua_State *L, int idx, std::vector<uint8_t> &out, std::string &
     lua_pushnil(L);
     while (lua_next(L, idx) != 0) {
         const int top = lua_gettop(L);
+        if (!KeepPair(L, top - 1, top, depth)) {
+            lua_pop(L, 1);
+            continue;
+        }
         if (!EncodeAt(L, top - 1, out, error, depth + 1, true) || !EncodeAt(L, top, out, error, depth + 1, false)) {
             lua_pop(L, 2);
             return false;
@@ -157,10 +197,9 @@ bool EncodeTable(lua_State *L, int idx, std::vector<uint8_t> &out, std::string &
     }
     return true;
 }
-
 bool EncodeAt(lua_State *L, int idx, std::vector<uint8_t> &out, std::string &error, int depth, bool isKey) {
-    if (out.size() > kMaxEncodedSize) {
-        error = "encoded value larger than 1 MiB";
+    if (out.size() > MaxSize()) {
+        error = "encoded value larger than " + std::to_string(MaxSize()) + " bytes";
         return false;
     }
     const int type = lua_type(L, idx);
@@ -221,7 +260,7 @@ bool DecodeString(lua_State *L, Reader &r, size_t len, std::string &error) {
 }
 
 bool DecodeArray(lua_State *L, Reader &r, size_t n, std::string &error, int depth) {
-    if (depth >= kMaxDepth) {
+    if (depth >= MaxDepth()) {
         error = "nesting too deep";
         return false;
     }
@@ -250,7 +289,7 @@ bool DecodeArray(lua_State *L, Reader &r, size_t n, std::string &error, int dept
 }
 
 bool DecodeMap(lua_State *L, Reader &r, size_t n, std::string &error, int depth) {
-    if (depth >= kMaxDepth) {
+    if (depth >= MaxDepth()) {
         error = "nesting too deep";
         return false;
     }
@@ -395,6 +434,31 @@ bool Decode(lua_State *L, const uint8_t *data, size_t size, size_t &pos, std::st
         return false;
     }
     return true;
+}
+
+} // namespace ho::codec
+
+namespace ho::codec {
+
+bool EncodeWith(lua_State *L, int idx, std::vector<uint8_t> &out, std::string &error, const Options &options,
+                size_t *skipped) {
+    const Options *saved = tOpt;
+    tOpt = &options;
+    tSkipped = 0;
+    const bool ok = Encode(L, idx, out, error);
+    if (skipped)
+        *skipped = tSkipped;
+    tOpt = saved;
+    return ok;
+}
+
+bool DecodeWith(lua_State *L, const uint8_t *data, size_t size, size_t &pos, std::string &error,
+                const Options &options) {
+    const Options *saved = tOpt;
+    tOpt = &options;
+    const bool ok = Decode(L, data, size, pos, error);
+    tOpt = saved;
+    return ok;
 }
 
 } // namespace ho::codec

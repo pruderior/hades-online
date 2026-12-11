@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(HadesOnline VERSION 0.5.0 LANGUAGES C CXX)
+project(HadesOnline VERSION 0.6.0 LANGUAGES C CXX)
+# The version string the mod reports (handshake, logs, lobby data).
+set(HO_VERSION_STRING "0.6.0-dev")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -80,6 +82,7 @@ target_compile_options(ho_detours PRIVATE /W0)
 # ---------------------------------------------------------------------------
 add_library(ho_core STATIC
     src/Log.cpp
+    src/app/Instance.cpp
     src/app/Focus.cpp
     src/net/EnetTransport.cpp
     src/net/Slots.cpp
@@ -101,10 +104,11 @@ add_library(ho_core STATIC
     src/dev/SaveGuardRules.cpp
     src/save/SaveTransfer.cpp
     src/save/SaveShare.cpp
+    src/save/RunTransfer.cpp
     src/save/SaveBindings.cpp)
 target_include_directories(ho_core PUBLIC src ${HO_MODAPI_DIR} ${HO_LUA_DIR})
 target_compile_definitions(ho_core PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00
-    HO_VERSION="${PROJECT_VERSION}")
+    HO_VERSION="${HO_VERSION_STRING}")
 target_link_libraries(ho_core PUBLIC ho_enet shell32 ole32)
 
 # ---------------------------------------------------------------------------
@@ -123,11 +127,13 @@ target_compile_options(ho_coop PRIVATE /W3 /permissive- /utf-8 /wd4267 /wd4018 /
 
 # The mod DLL loaded by HadesModCore (meta.sjson: Library = "HadesOnline.dll").
 add_library(HadesOnline SHARED src/main.cpp src/input/EngineInput.cpp src/dev/SlotGuard.cpp src/save/EngineSave.cpp
-    src/app/EngineFocus.cpp src/app/ExitHook.cpp)
+    src/app/EngineFocus.cpp src/app/ExitHook.cpp src/app/InstanceBypass.cpp
+    src/app/GiveUpGate.cpp src/app/BugReportGate.cpp)
 target_link_libraries(HadesOnline PRIVATE ho_core ho_coop ho_detours)
 
 # Native self-test (no game needed); binds the shim to a real Lua 5.2.
-add_executable(net_selftest tests/net_selftest.cpp tests/LuaApiReal.cpp tests/InputTest.cpp tests/SessionTest.cpp tests/SaveTest.cpp tests/SteamTest.cpp)
+add_executable(net_selftest tests/net_selftest.cpp tests/LuaApiReal.cpp tests/InputTest.cpp tests/SessionTest.cpp tests/SaveTest.cpp tests/SteamTest.cpp
+    tests/RoomTest.cpp)
 target_link_libraries(net_selftest PRIVATE ho_core ho_lua52)
 target_compile_definitions(net_selftest PRIVATE
     HO_SELFTEST_LUA="${CMAKE_CURRENT_SOURCE_DIR}/../mod/HadesOnline/SelfTest.lua"
