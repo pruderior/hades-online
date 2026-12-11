@@ -1,0 +1,5 @@
+pc: pc1
+local time: 2026-12-10T23:26:39.4847576-08:00
+note: first two-PC test of 0.2.0: handshake timeout, then connected, guest crashed after load
+HadesOnline.log: original 6897556 bytes
+Hades.log: original 233208512 bytes, 1274611 lines; uploaded 55109 bytes, 458 lines (repeats collapsed)
