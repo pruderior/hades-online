@@ -1,0 +1,175 @@
+2026-12-10 23:12:41.274 [ 5552] HadesOnline 0.2.0: HadesModInit (mod API v2)
+2026-12-10 23:12:41.678 [ 5552] HadesOnline 0.2.0 loaded; game variant DirectX (x64); game build scripts-44c2fcda06dee8ac; pid 19236; mod dir D:\SteamLibrary\steamapps\common\Hades\Content\Mods\HadesOnline
+2026-12-10 23:12:41.678 [ 5552] log file: C:\Users\89718\OneDrive\文档\Saved Games\Hades\HadesOnline.log
+2026-12-10 23:12:41.936 [ 5552] [shim] engine Lua API: all 33 symbols resolved from the engine PDB (e.g. lua_pcallk=00007FFFB2F68440)
+2026-12-10 23:12:41.943 [ 5552] [coop] all 15 engine symbols resolved
+2026-12-10 23:12:41.943 [ 5552] [input] frame source for the virtual slot: network
+2026-12-10 23:12:41.945 [ 5552] [input] facing (wire v2): owner facing from Unit.mGoalAngle (or Thing.mDirection), puppet set via Unit::SetCompleteAngle=00007FFFB2EDDBE0 (Cursor::GetWorldLocation=00007FFFB2D6A770 for diagnostics)
+2026-12-10 23:12:41.945 [ 5552] [input] keyboard/mouse synthesis available (PlayerManager::Instance=00007FFFB2C207A0 InputHandler::GetState=00007FFFB2D6EFC0, 14/14 controls)
+2026-12-10 23:12:41.946 [ 5552] [input] detour installed on sgg::GamePadState::Update at 0x7fffb2f52af0 (trampoline 00007FFF72F40120)
+2026-12-10 23:12:41.947 [ 5552] [input] detour installed on sgg::Weapon::Fire at 0x7fffb2c76680 (puppet fire angle = owner facing)
+2026-12-10 23:12:41.947 [ 5552] [tick] lua_close hooked; native tick every 30 ms via HadesOnlineNativeTick() while Lua enables it (main menu only)
+2026-12-10 23:12:41.947 [ 5552] Lua state #1 created (L=000002241A87E280): Online* and Coop* functions registered
+2026-12-10 23:12:41.947 [ 5552] [lua] init.lua executed: HadesOnline 0.2.0, game variant DirectX (x64), Lua 5.2
+2026-12-10 23:12:41.948 [ 5552] [lua] init.lua: globals at init time: update=no thread=no OnMenuOpened=no OnAnyLoad=no OnPreThingCreation=no OnUsed=no GetLocation=no Teleport=no ModRequire=yes MainMenuAPIAddGamemode=yes CoopCreatePlayer=yes
+2026-12-10 23:12:41.949 [ 5552] [lua] [online] config option EasyMode (God Mode) = n/a at Lua state start
+2026-12-10 23:12:41.949 [ 5552] [lua] [deferred] difficulty audit: waiting for OnAnyLoad
+2026-12-10 23:12:41.949 [ 5552] [lua] [deferred] difficulty audit (save): waiting for Save
+2026-12-10 23:12:41.949 [ 5552] [lua] [deferred] ticker: waiting for update
+2026-12-10 23:12:41.949 [ 5552] [lua] [menu] gamemode 'Online' registered with MainMenuAPIAddGamemode
+2026-12-10 23:12:41.949 [ 5552] [lua] [deferred] main menu hook: waiting for OnMenuOpened
+2026-12-10 23:12:48.440 [ 5552] [tick] engine lua_close(000002241A87E280): native tick paused until the next Lua state
+2026-12-10 23:12:48.440 [ 5552] Lua state #2 created (L=000002241A87E280): Online* and Coop* functions registered
+2026-12-10 23:12:48.441 [ 5552] [lua] init.lua executed: HadesOnline 0.2.0, game variant DirectX (x64), Lua 5.2
+2026-12-10 23:12:48.441 [ 5552] [lua] init.lua: globals at init time: update=no thread=no OnMenuOpened=yes OnAnyLoad=yes OnPreThingCreation=yes OnUsed=yes GetLocation=yes Teleport=yes ModRequire=yes MainMenuAPIAddGamemode=yes CoopCreatePlayer=yes
+2026-12-10 23:12:48.443 [ 5552] [lua] [online] config option EasyMode (God Mode) = true at Lua state start
+2026-12-10 23:12:48.443 [ 5552] [lua] [deferred] difficulty audit (save): waiting for Save
+2026-12-10 23:12:48.443 [ 5552] [lua] [deferred] ticker: waiting for update
+2026-12-10 23:12:48.443 [ 5552] [lua] [menu] gamemode 'Online' registered with MainMenuAPIAddGamemode
+2026-12-10 23:12:48.444 [ 5552] [lua] [tick] installed on update() (update() defined)
+2026-12-10 23:12:48.444 [ 5552] [lua] [deferred] ticker: ran (update)
+2026-12-10 23:12:48.444 [ 5552] [lua] [deferred] difficulty audit (save): ran (Save)
+2026-12-10 23:12:48.681 [ 5552] [input] GamePadState::Update hook active: first call
+2026-12-10 23:12:53.686 [ 5552] [input] GamePadState::Update calls=446 (+445 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:12:56.627 [ 5552] [tick] native tick ON (main menu)
+2026-12-10 23:12:56.627 [ 5552] [lua] [tick] native tick enabled (main menu opened)
+2026-12-10 23:12:56.631 [ 5552] [lua] [tick] alive: 1 ticks so far (calls from update(): 0, native: 1)
+2026-12-10 23:12:58.673 [ 5552] [input] GamePadState::Update calls=887 (+441 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:13:03.688 [ 5552] [input] GamePadState::Update calls=1338 (+451 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:13:06.636 [ 5552] [lua] [tick] alive: 316 ticks so far (calls from update(): 0, native: 316)
+2026-12-10 23:13:08.673 [ 5552] [input] GamePadState::Update calls=1787 (+449 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:13:13.688 [ 5552] [input] GamePadState::Update calls=2238 (+451 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:13:16.655 [ 5552] [lua] [tick] alive: 633 ticks so far (calls from update(): 0, native: 633)
+2026-12-10 23:13:18.703 [ 5552] [input] GamePadState::Update calls=2689 (+451 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:13:23.703 [ 5552] [input] GamePadState::Update calls=3139 (+450 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:13:26.655 [ 5552] [lua] [tick] alive: 946 ticks so far (calls from update(): 0, native: 946)
+2026-12-10 23:13:28.702 [ 5552] [input] GamePadState::Update calls=3589 (+450 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:13:33.703 [ 5552] [input] GamePadState::Update calls=4039 (+450 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:13:36.670 [ 5552] [lua] [tick] alive: 1259 ticks so far (calls from update(): 0, native: 1259)
+2026-12-10 23:13:38.688 [ 5552] [input] GamePadState::Update calls=4488 (+449 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:13:43.704 [ 5552] [input] GamePadState::Update calls=4939 (+451 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:13:46.688 [ 5552] [lua] [tick] alive: 1573 ticks so far (calls from update(): 0, native: 1573)
+2026-12-10 23:13:48.705 [ 5552] [input] GamePadState::Update calls=5390 (+451 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:13:53.705 [ 5552] [input] GamePadState::Update calls=5840 (+450 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:13:56.673 [ 5552] [lua] [tick] alive: 1887 ticks so far (calls from update(): 0, native: 1887)
+2026-12-10 23:13:58.705 [ 5552] [input] GamePadState::Update calls=6281 (+441 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:14:03.705 [ 5552] [input] GamePadState::Update calls=6730 (+449 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:14:06.687 [ 5552] [lua] [tick] alive: 2193 ticks so far (calls from update(): 0, native: 2193)
+2026-12-10 23:14:08.705 [ 5552] [input] GamePadState::Update calls=7180 (+450 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:14:13.705 [ 5552] [input] GamePadState::Update calls=7630 (+450 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:14:16.673 [ 5552] [lua] [tick] alive: 2497 ticks so far (calls from update(): 0, native: 2497)
+2026-12-10 23:14:18.705 [ 5552] [input] GamePadState::Update calls=8062 (+432 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:14:23.770 [ 5552] [input] GamePadState::Update calls=8511 (+449 in 5.1 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:14:26.673 [ 5552] [lua] [tick] alive: 2800 ticks so far (calls from update(): 0, native: 2800)
+2026-12-10 23:14:28.773 [ 5552] [input] GamePadState::Update calls=8942 (+431 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:14:32.006 [ 5552] [lua] [menu] status: Not connected.
+2026-12-10 23:14:32.006 [ 5552] [lua] [menu] Online page opened (Online), dev switch: nil
+2026-12-10 23:14:33.373 [ 5552] [lua] [menu] Join pressed
+2026-12-10 23:14:33.373 [ 5552] [net] connecting to 100.110.161.221:27016
+2026-12-10 23:14:33.373 [ 5552] [lua] [session] Idle -> Connecting
+2026-12-10 23:14:33.373 [ 5552] [lua] [menu] status: Connecting to 100.110.161.221:27016 ...
+2026-12-10 23:14:33.379 [27536] [net] peer 1 connected from 100.110.161.221:27016
+2026-12-10 23:14:33.406 [ 5552] [lua] [session] Connecting -> Handshake
+2026-12-10 23:14:33.406 [ 5552] [lua] [menu] status: Connected, checking versions (handshake)...
+2026-12-10 23:14:33.772 [ 5552] [input] GamePadState::Update calls=9392 (+450 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:14:36.672 [ 5552] [lua] [tick] alive: 3119 ticks so far (calls from update(): 0, native: 3119)
+2026-12-10 23:14:38.426 [ 5552] [lua] [session] Handshake -> Error (handshake timeout (no Welcome from host))
+2026-12-10 23:14:38.426 [ 5552] [lua] [menu] status: Error: reached 100.110.161.221:27016, but it did not answer as a Hades Online host (handshake timeout). Is the host on the Online page with Host pressed?
+2026-12-10 23:14:38.773 [ 5552] [input] GamePadState::Update calls=9842 (+450 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:14:43.771 [ 5552] [input] GamePadState::Update calls=10289 (+447 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:14:46.673 [ 5552] [lua] [tick] alive: 3439 ticks so far (calls from update(): 0, native: 3439)
+2026-12-10 23:14:48.771 [ 5552] [input] GamePadState::Update calls=10739 (+450 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:14:53.771 [ 5552] [input] GamePadState::Update calls=11189 (+450 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:14:56.673 [ 5552] [lua] [tick] alive: 3758 ticks so far (calls from update(): 0, native: 3758)
+2026-12-10 23:14:58.770 [ 5552] [input] GamePadState::Update calls=11639 (+450 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:15:03.921 [ 5552] [input] GamePadState::Update calls=12035 (+396 in 5.1 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:15:06.681 [ 5552] [lua] [tick] alive: 4031 ticks so far (calls from update(): 0, native: 4031)
+2026-12-10 23:15:07.548 [ 5552] [lua] [menu] Join pressed
+2026-12-10 23:15:07.548 [ 5552] [lua] [session] Error -> Idle
+2026-12-10 23:15:07.548 [ 5552] [net] connecting to 100.110.161.221:27016
+2026-12-10 23:15:07.548 [ 5552] [lua] [session] Idle -> Connecting
+2026-12-10 23:15:07.548 [ 5552] [lua] [menu] status: Connecting to 100.110.161.221:27016 ...
+2026-12-10 23:15:07.557 [14860] [net] peer 2 connected from 100.110.161.221:27016
+2026-12-10 23:15:07.581 [ 5552] [lua] [session] Connecting -> Handshake
+2026-12-10 23:15:07.581 [ 5552] [lua] [menu] status: Connected, checking versions (handshake)...
+2026-12-10 23:15:07.647 [ 5552] [lua] [session] Handshake -> Connected
+2026-12-10 23:15:07.647 [ 5552] [lua] [menu] status: Connected as player 2 (guest). Peer: mod 0.2.0, DirectX (x64).
+2026-12-10 23:15:07.648 [ 5552] [lua] [menu] session ready (connected): local hero uses Gamepad, puppet uses virtual gamepad slot 3; opening profiles
+2026-12-10 23:15:08.915 [ 5552] [input] GamePadState::Update calls=12422 (+387 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:15:13.280 [ 5552] [tick] engine lua_close(000002241A87E280): native tick paused until the next Lua state
+2026-12-10 23:15:13.303 [ 5552] Lua state #3 created (L=00000224FA6B3EF0): Online* and Coop* functions registered
+2026-12-10 23:15:13.303 [ 5552] [lua] init.lua executed: HadesOnline 0.2.0, game variant DirectX (x64), Lua 5.2
+2026-12-10 23:15:13.303 [ 5552] [lua] init.lua: globals at init time: update=no thread=no OnMenuOpened=yes OnAnyLoad=yes OnPreThingCreation=yes OnUsed=yes GetLocation=yes Teleport=yes ModRequire=yes MainMenuAPIAddGamemode=yes CoopCreatePlayer=yes
+2026-12-10 23:15:13.303 [ 5552] [lua] [session] restored: state Connected, role guest, player 2, transport connected
+2026-12-10 23:15:13.303 [ 5552] [lua] [online] config option EasyMode (God Mode) = true at Lua state start
+2026-12-10 23:15:13.303 [ 5552] [lua] [deferred] difficulty audit (save): waiting for Save
+2026-12-10 23:15:13.303 [ 5552] [lua] [deferred] ticker: waiting for update
+2026-12-10 23:15:13.303 [ 5552] [lua] [menu] gamemode 'Online' registered with MainMenuAPIAddGamemode
+2026-12-10 23:15:13.303 [ 5552] [lua] Online gamemode: loading the coop fork (scripts/coop) and hero sync; session Connected
+2026-12-10 23:15:13.311 [ 5552] [lua] [sync] initialised (HeroSnap 20 Hz, deadband 24, factor 0.30, teleport 300)
+2026-12-10 23:15:13.311 [ 5552] [lua] [tick] installed on update() (update() defined)
+2026-12-10 23:15:13.311 [ 5552] [lua] [deferred] ticker: ran (update)
+2026-12-10 23:15:13.311 [ 5552] [lua] [deferred] difficulty audit (save): ran (Save)
+2026-12-10 23:15:13.914 [ 5552] [input] GamePadState::Update calls=12848 (+426 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:15:14.081 [ 5552] [lua] [online] map RoomOpening loaded; config option EasyMode (God Mode) = true
+2026-12-10 23:15:14.387 [ 5552] [lua] [sync] sent loadout SwordWeapon|1|nil|nil
+2026-12-10 23:15:14.387 [ 5552] [lua] [sync] map RoomOpening; HeroSnap sent 1 recv 0; corrections smooth 0 teleport 0 (other map 0), last drift 0; input sent 0 recv 0 injected 0 dropped 0 depth 0; RTT nil ms
+2026-12-10 23:15:14.387 [ 5552] [lua] [tick] alive: 1 ticks so far (calls from update(): 1, native: 0)
+2026-12-10 23:15:18.912 [ 5552] [input] GamePadState::Update calls=13270 (+422 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:15:19.379 [ 5552] [lua] [sync] map RoomOpening; HeroSnap sent 80 recv 0; corrections smooth 0 teleport 0 (other map 0), last drift 0; input sent 0 recv 0 injected 0 dropped 0 depth 0; RTT 31 ms
+2026-12-10 23:15:23.913 [ 5552] [input] GamePadState::Update calls=13720 (+450 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:15:24.379 [ 5552] [lua] [sync] map RoomOpening; HeroSnap sent 160 recv 0; corrections smooth 0 teleport 0 (other map 0), last drift 0; input sent 0 recv 0 injected 0 dropped 0 depth 0; RTT 31 ms
+2026-12-10 23:15:24.379 [ 5552] [lua] [tick] alive: 614 ticks so far (calls from update(): 899, native: 0)
+2026-12-10 23:15:28.915 [ 5552] [input] GamePadState::Update calls=14167 (+447 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:15:29.381 [ 5552] [lua] [sync] map RoomOpening; HeroSnap sent 240 recv 0; corrections smooth 0 teleport 0 (other map 0), last drift 0; input sent 0 recv 0 injected 0 dropped 0 depth 0; RTT 94 ms
+2026-12-10 23:15:33.913 [ 5552] [input] GamePadState::Update calls=14613 (+446 in 5.0 s) source=network capture=0 inject=0 slot=3 sent=0 recv=0 bad=0 injected=0 jitter{depth=0 played=0 held=0 lost=0 skipped=0 dup=0 late=0 lastSeq=0}
+2026-12-10 23:15:34.380 [ 5552] [lua] [sync] map RoomOpening; HeroSnap sent 320 recv 0; corrections smooth 0 teleport 0 (other map 0), last drift 0; input sent 0 recv 0 injected 0 dropped 0 depth 0; RTT 31 ms
+2026-12-10 23:15:34.380 [ 5552] [lua] [tick] alive: 1233 ticks so far (calls from update(): 1792, native: 0)
+2026-12-10 23:15:36.968 [ 5552] [input] capture on, inject on (source network, slot 3)
+2026-12-10 23:15:36.968 [ 5552] [lua] [sync] remote input ON (source network, slot 3, player id 2, hook true)
+2026-12-10 23:15:36.968 [ 5552] [lua] [sync] puppet 39999 auto-lock off: 6 properties changed: RangedWeapon.AutoLock puppet false hero true; SwordWeapon.AutoLock puppet false hero true; SwordWeapon2.AutoLock puppet false hero true; SwordWeapon3.AutoLock puppet false hero true; SwordWeaponDash.AutoLock puppet false hero true; SwordWeaponWave.AutoLock puppet false hero true
+2026-12-10 23:15:36.968 [ 5552] [lua] [sync] puppet re-equipped: SwordWeapon -> none
+2026-12-10 23:15:36.968 [ 5552] [lua] [sync] puppet 39999 auto-lock off: 3 properties changed: SwordWeapon.AutoLock puppet false hero true; SwordWeapon2.AutoLock puppet false hero true; SwordWeapon3.AutoLock puppet false hero true
+2026-12-10 23:15:36.979 [ 5552] [input] control -> pad button: Up=48(DPadUp) Down=49(DPadDown) Left=46(DPadLeft) Right=47(DPadRight) Attack1=51(B) Attack2=52(X) Attack3=53(Y) Rush=50(A) Use=55(R1) Shout=57(R2) Reload=59(R3) Gift=57(R2) Assist=56(L2) AutoLock=56(L2) ; lock-on button NOT dropped (shared with another control or unbound)
+2026-12-10 23:15:36.979 [ 5552] [diag] player 0: anyInput 0 allowInput 1 connected 1 pause 0 controllerIndex 0 blocks(+8=2358025361288 +16=2) cursor (540.0,537.0) unit 000002241F381050 pPlayer 00000224ADED3E88 allowInput 1 goalAngle 5.2 loc (1894.4,5161.7)
+2026-12-10 23:15:36.979 [ 5552] [diag] player 1: anyInput 0 allowInput 1 connected 1 pause 0 controllerIndex 1 blocks(+8=2358025358840 +16=2) cursor (960.0,540.0) unit 000002241F37FFA0 pPlayer 00000224AB8CD8F8 allowInput 1 goalAngle 4.8 loc (1947.4,5188.6)
+2026-12-10 23:15:36.979 [ 5552] [diag] input 0: pad{connected 129 received 64 slot 0 deadzone 0.27 dirs 0x0 prev 0x0 overrided 0} usingMouse 0 directControl 1 handler.mControllerIndex 0 leftStickLocation (0.00,0.00)
+2026-12-10 23:15:36.979 [ 5552] [diag] input 0 floats 28:0.0 2c:0.0 30:-0.0 34:0.0 38:0.0 3c:960.0 40:540.0 44:540.0 48:537.0 4c:0.0 50:0.0 54:0.0 58:0.0 5c:0.0 60:960.0 64:540.0 68:0.0 6c:0.0 
+2026-12-10 23:15:36.979 [ 5552] [diag] input 1: pad{connected 0 received 0 slot 3 deadzone 0.27 dirs 0x0 prev 0x0 overrided 0} usingMouse 0 directControl 1 handler.mControllerIndex 1 leftStickLocation (0.00,0.00)
+2026-12-10 23:15:36.979 [ 5552] [diag] input 1 floats 28:0.0 2c:0.0 30:0.0 34:0.0 38:0.0 3c:960.0 40:540.0 44:960.0 48:540.0 4c:0.0 50:0.0 54:0.0 58:0.0 5c:0.0 60:0.0 64:0.0 68:0.0 6c:0.0 
+2026-12-10 23:15:36.979 [ 5552] [diag] GamePadState slot 3: LS (0.00,0.00) RS (0.00,0.00) buttons 0x00000000 pressedCount 0
+2026-12-10 23:15:36.981 [ 5552] [lua] [sync] puppet re-equipped: SwordWeapon -> none
+2026-12-10 23:15:36.981 [ 5552] [lua] [sync] puppet 39999 auto-lock off: 3 properties changed: SwordWeapon.AutoLock puppet false hero true; SwordWeapon2.AutoLock puppet false hero true; SwordWeapon3.AutoLock puppet false hero true
+2026-12-10 23:15:37.000 [ 5552] [lua] [sync] puppet re-equipped: SwordWeapon -> none
+2026-12-10 23:15:37.000 [ 5552] [lua] [sync] puppet 39999 auto-lock off: 3 properties changed: SwordWeapon.AutoLock puppet false hero true; SwordWeapon2.AutoLock puppet false hero true; SwordWeapon3.AutoLock puppet false hero true
+2026-12-10 23:15:37.014 [ 5552] [lua] [sync] puppet re-equipped: SwordWeapon -> none
+2026-12-10 23:15:37.014 [ 5552] [lua] [sync] puppet 39999 auto-lock off: 3 properties changed: SwordWeapon.AutoLock puppet false hero true; SwordWeapon2.AutoLock puppet false hero true; SwordWeapon3.AutoLock puppet false hero true
+2026-12-10 23:15:37.033 [ 5552] [lua] [sync] puppet re-equipped: SwordWeapon -> none
+2026-12-10 23:15:37.033 [ 5552] [lua] [sync] puppet 39999 auto-lock off: 3 properties changed: SwordWeapon.AutoLock puppet false hero true; SwordWeapon2.AutoLock puppet false hero true; SwordWeapon3.AutoLock puppet false hero true
+2026-12-10 23:15:37.049 [ 5552] [lua] [sync] puppet re-equipped: SwordWeapon -> none
+2026-12-10 23:15:37.049 [ 5552] [lua] [sync] puppet 39999 auto-lock off: 3 properties changed: SwordWeapon.AutoLock puppet false hero true; SwordWeapon2.AutoLock puppet false hero true; SwordWeapon3.AutoLock puppet false hero true
+2026-12-10 23:15:37.066 [ 5552] [lua] [sync] puppet re-equipped: SwordWeapon -> none
+2026-12-10 23:15:37.066 [ 5552] [lua] [sync] puppet 39999 auto-lock off: 3 properties changed: SwordWeapon.AutoLock puppet false hero true; SwordWeapon2.AutoLock puppet false hero true; SwordWeapon3.AutoLock puppet false hero true
+2026-12-10 23:15:37.080 [ 5552] [lua] [sync] puppet re-equipped: SwordWeapon -> none
+2026-12-10 23:15:37.081 [ 5552] [lua] [sync] puppet 39999 auto-lock off: 3 properties changed: SwordWeapon.AutoLock puppet false hero true; SwordWeapon2.AutoLock puppet false hero true; SwordWeapon3.AutoLock puppet false hero true
+2026-12-10 23:15:37.099 [ 5552] [lua] [sync] puppet re-equipped: SwordWeapon -> none
+2026-12-10 23:15:37.099 [ 5552] [lua] [sync] puppet 39999 auto-lock off: 3 properties changed: SwordWeapon.AutoLock puppet false hero true; SwordWeapon2.AutoLock puppet false hero true; SwordWeapon3.AutoLock puppet false hero true
+2026-12-10 23:15:37.113 [ 5552] [lua] [sync] puppet re-equipped: SwordWeapon -> none
+2026-12-10 23:15:37.113 [ 5552] [lua] [sync] puppet 39999 auto-lock off: 3 properties changed: SwordWeapon.AutoLock puppet false hero true; SwordWeapon2.AutoLock puppet false hero true; SwordWeapon3.AutoLock puppet false hero true
+2026-12-10 23:15:37.132 [ 5552] [lua] [sync] puppet re-equipped: SwordWeapon -> none
+2026-12-10 23:15:37.132 [ 5552] [lua] [sync] puppet 39999 auto-lock off: 3 properties changed: SwordWeapon.AutoLock puppet false hero true; SwordWeapon2.AutoLock puppet false hero true; SwordWeapon3.AutoLock puppet false hero true
+2026-12-10 23:15:37.147 [ 5552] [lua] [sync] puppet re-equipped: SwordWeapon -> none
+2026-12-10 23:15:37.147 [ 5552] [lua] [sync] puppet 39999 auto-lock off: 3 properties changed: SwordWeapon.AutoLock puppet false hero true; SwordWeapon2.AutoLock puppet false hero true; SwordWeapon3.AutoLock puppet false hero true
+2026-12-10 23:15:37.166 [ 5552] [lua] [sync] puppet re-equipped: SwordWeapon -> none
+2026-12-10 23:15:37.166 [ 5552] [lua] [sync] puppet 39999 auto-lock off: 3 properties changed: SwordWeapon.AutoLock puppet false hero true; SwordWeapon2.AutoLock puppet false hero true; SwordWeapon3.AutoLock puppet false hero true
+2026-12-10 23:15:37.179 [ 5552] [lua] [sync] puppet re-equipped: SwordWeapon -> none
+2026-12-10 23:15:37.179 [ 5552] [lua] [sync] puppet 39999 auto-lock off: 3 properties changed: SwordWeapon.AutoLock puppet false hero true; SwordWeapon2.AutoLock puppet false hero true; SwordWeapon3.AutoLock puppet false hero true
+2026-12-10 23:15:37.199 [ 5552] [lua] [sync] puppet re-equipped: SwordWeapon -> none
+2026-12-10 23:15:37.200 [ 5552] [lua] [sync] puppet 39999 auto-lock off: 3 properties changed: SwordWeapon.AutoLock puppet false hero true; SwordWeapon2.AutoLock puppet false hero true; SwordWeapon3.AutoLock puppet false hero true
+2026-12-10 23:15:37.213 [ 5552] [lua] [sync] puppet re-equipped: SwordWeapon -> none
+2026-12-10 23:15:37.213 [ 5552] [lua] [sync] puppet 39999 auto-lock off: 3 properties changed: SwordWeapon.AutoLock puppet false hero true; SwordWeapon2.AutoLock puppet false hero true; SwordWeapon3.AutoLock puppet false hero true
+2026-12-10 23:15:37.233 [ 5552] [lua] [sync] puppet re-equipped: SwordWeapon -> none
+2026-12-10 23:15:37.233 [ 5552] [lua] [sync] puppet 39999 auto-lock off: 3 properties changed: SwordWeapon.AutoLock puppet false hero true; SwordWeapon2.AutoLock puppet false hero true; SwordWeapon3.AutoLock puppet false hero true
+2026-12-10 23:15:37.247 [ 5552] [lua] [sync] puppet re-equipped: SwordWeapon -> none
+2026-12-10 23:15:37.247 [ 5552] [lua] [sync] puppet 39999 auto-lock off: 3 properties changed: SwordWeapon.AutoLock puppet false hero true; SwordWeapon2.AutoLock puppet false hero true; SwordWeapon3.AutoLock puppet false hero true
+2026-12-10 23:15:58.519 [14860] [net] peer 2 disconnected

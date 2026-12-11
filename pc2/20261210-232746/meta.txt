@@ -1,0 +1,6 @@
+pc: pc2
+local time: 2026-12-10T23:27:46.1032117-08:00
+note: 0.2.0 crash after load
+HadesOnline.log: original 26495 bytes
+Hades.log: original 66274 bytes, 614 lines; uploaded 45695 bytes, 406 lines (repeats collapsed)
+extra: HC_456.dmp 966840 bytes
