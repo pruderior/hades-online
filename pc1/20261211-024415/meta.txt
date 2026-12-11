@@ -1,0 +1,5 @@
+pc: pc1
+local time: 2026-12-11T02:44:15.6845419-08:00
+note: 0.3.1 two-PC test: all three fixes confirmed, guest ran 60 s minimised without stalling; input frames dropped on rate mismatch
+HadesOnline.log: original 9236843 bytes
+Hades.log: original 69499 bytes, 622 lines; uploaded 50496 bytes, 431 lines (repeats collapsed)
