@@ -533,6 +533,7 @@ int main(int argc, char **argv) {
     ho::test::TestSave();
     ho::test::TestSteam(std::string(HO_MOD_DIR) + "/scripts/net/Session.lua");
     ho::test::TestRoom();
+    ho::test::TestEnemy();
 
     // [6] every Lua file of the mod must at least compile (Lua 5.2 syntax).
     {

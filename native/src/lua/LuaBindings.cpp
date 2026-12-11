@@ -254,7 +254,7 @@ int L_OnlineState(lua_State *L) {
     return 2;
 }
 
-// OnlineSend(msgType, reliable, table [, slot [, peer]]) -> true | false, err
+// OnlineSend(msgType, reliable, table [, slot [, peer]]) -> true, encodedBytes | false, err
 // Wire format: msgpack(msgType) .. msgpack(table)
 int L_OnlineSend(lua_State *L) {
     const int mt = lua_type(L, 1);
@@ -281,9 +281,23 @@ int L_OnlineSend(lua_State *L) {
         return PushFail(L, "OnlineSend: " + error);
 
     auto &t = net::SlotTransport(slot);
+    const size_t size = bytes.size();
     if (!t.Send(peer, reliable ? net::kChannelReliable : net::kChannelUnreliable, reliable, std::move(bytes)))
         return PushFail(L, std::string("OnlineSend: not connected (state ") + net::ToString(t.GetState()) + ")");
     lua_pushboolean(L, 1);
+    // 0.6.0 stage 2: the encoded message size (msgpack bytes, type + payload) for the logs.
+    lua_pushnumber(L, static_cast<double>(size));
+    return 2;
+}
+
+// OnlineEncodedSize(table) -> bytes of its msgpack encoding (what OnlineSend puts on
+// the wire for the payload) | false, err. 0.6.0 stage 2 (sizes in the self-test).
+int L_OnlineEncodedSize(lua_State *L) {
+    std::vector<uint8_t> bytes;
+    std::string error;
+    if (!codec::Encode(L, 1, bytes, error))
+        return PushFail(L, "OnlineEncodedSize: " + error);
+    lua_pushnumber(L, static_cast<double>(bytes.size()));
     return 1;
 }
 
@@ -1022,6 +1036,7 @@ constexpr Fn kFunctions[] = {
     {"OnlineRelayStats", L_OnlineRelayStats},
     {"OnlineState", L_OnlineState},
     {"OnlineSend", L_OnlineSend},
+    {"OnlineEncodedSize", L_OnlineEncodedSize},
     {"OnlinePoll", L_OnlinePoll},
     {"OnlineSleep", L_OnlineSleep},
     {"OnlineTimeMs", L_OnlineTimeMs},

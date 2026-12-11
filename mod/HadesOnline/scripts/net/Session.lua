@@ -66,7 +66,12 @@ Session.__index = Session
 -- 6 (0.6.0, M2 stage 1, decision 21): the guests follow the host's map: RoomState
 --    {id, map, kind, room, startPoint, endPoint, ...} + RunOffer / RunChunk (the
 --    host's CurrentRun on the save-transfer wire), RoomLeave, RoomRequest.
-Session.PROTOCOL_VERSION = 6
+-- 7 (0.6.0, M2 stage 2, decisions 21, 22): enemy mirroring: EnemySpawn, EnemySnap,
+--    EnemyAnim, EnemyFire, EnemyDeath, EncounterStart, EncounterEnd, EnemyRoom (host -> guests),
+--    EnemyHit, EnemySyncReq (guest -> host); RoomState carries "es" (the host's map
+--    serial) and "seed". Stage-1 peers (0.6.0-dev, protocol 6) are rejected with the
+--    version-mismatch text.
+Session.PROTOCOL_VERSION = 7
 Session.MAX_PLAYERS = 4
 Session.HOST_ID = 1
 Session.DEFAULT_NAME = "Player"

@@ -35,6 +35,19 @@
 --     shipped death flow; it goes down (no input, invulnerable, HeroSnap dead)
 --     and stands up with 50% health on the next map the host loads.
 --
+-- 0.6.0 stage 2 (enemy mirroring, SyncEnemy.lua fills SyncRoom.Hooks):
+--   * RoomState carries the host's map serial "es" (enemy messages name the room
+--     by it) and the host's RNG seed for the next room start "seed" (NextSeeds[1]
+--     at LoadMap); the guest loads the map with the same seed, so the props and
+--     breakables of the room start agree. RandomInit logs the seed on both PCs.
+--   * pots / breakables (Breakable*) and neutral hazards (traps, blast cubes: DamageType
+--     "Neutral") are set up on the guest too (local to each PC, never mirrored);
+--     SetupEnemyObject for a mirror passes the guest gate (SyncRoom.mirrorSetup).
+--   * downed rule, complete: the HOST's hero also goes down instead of dying while
+--     at least one other player is up (HeroSnap); everybody stands up with 50%
+--     health at the encounter end or on the next map; when every player is down,
+--     the host runs the shipped death flow (run over for everybody).
+--
 
 local Online = ModRequire "Online.lua"
 local CoopPlayers = ModRequire "../coop/CoopPlayers.lua"
@@ -43,6 +56,25 @@ local HeroEx = ModRequire "../coop/HeroEx.lua"
 local LootHooks = ModRequire "../coop/hooks/LootHooks.lua"
 
 local SyncRoom = {}
+-- Filled by SyncEnemy.lua (stage 2): Install, OnHostLoadMap, HostSerial, OnGuestFollow,
+-- OnGuestMapLoaded, OnHostEnemySetup, BeginSetup, EndSetup. SyncRoom.RemoteUp:
+-- function(map) -> true if another player in this room is up (SyncHero's HeroSnaps).
+SyncRoom.Hooks = {}
+SyncRoom.mirrorSetup = false
+
+-- Pots (Breakable*) and neutral hazards (traps, blast cubes) are each PC's own.
+local function LocalThing(name, data)
+	return tostring(name):find("Breakable", 1, true) ~= nil or (type(data) == "table" and data.DamageType == "Neutral")
+end
+
+local function Hook(name, ...)
+	local f = SyncRoom.Hooks[name]
+	if f then
+		local ok, r = pcall(f, ...)
+		if not ok then OnlineLog("[room] hook " .. name .. " failed: " .. tostring(r)) end
+		return r
+	end
+end
 
 local SLOT = 1
 local TEXT_BLOCKED = "The host decides when to move on."
@@ -173,6 +205,7 @@ local function CaptureForLoadMap(args)
 	if not IsHost() or not CurrentRun or type(OnlineRunCapture) ~= "function" then return end
 	local kind = state.pendingKind or "other"
 	state.pendingKind = nil
+	local seed = type(NextSeeds) == "table" and NextSeeds[1] or nil
 	local info, err = OnlineRunCapture(CurrentRun)
 	if not info then
 		log("host: CurrentRun capture for map %s FAILED: %s", tostring(args and args.Name), tostring(err))
@@ -187,16 +220,18 @@ local function CaptureForLoadMap(args)
 		resetBinks = args and args.ResetBinks or nil, resetWeaponBinks = args and args.ResetWeaponBinks or nil,
 		depth = CurrentRun.RunDepthCache, rooms = CurrentRun.RoomHistory and #CurrentRun.RoomHistory or 0,
 		size = info.size, ms = info.ms, skipped = info.skipped, capturedAt = OnlineTimeMs(),
+		es = Hook("HostSerial"), seed = seed,
 	}
 	log("host: LoadMap(%s) [%s]: CurrentRun captured as run %d: %d bytes (%d values left out), encoded in %.1f ms; "
-		.. "room %s, %d room(s) in RoomHistory", tostring(state.capture.map), kind, info.id, info.size, info.skipped,
-		info.ms, tostring(state.capture.room), state.capture.rooms)
+		.. "room %s, %d room(s) in RoomHistory; enemy serial %s, next room seed %s", tostring(state.capture.map), kind,
+		info.id, info.size, info.skipped, info.ms, tostring(state.capture.room), state.capture.rooms,
+		tostring(state.capture.es), tostring(seed))
 end
 
 local function MetaOf(c)
 	return {
 		id = c.id, map = c.map, kind = c.kind, room = c.room, startPoint = c.startPoint, endPoint = c.endPoint,
-		resetBinks = c.resetBinks, resetWeaponBinks = c.resetWeaponBinks, size = c.size,
+		resetBinks = c.resetBinks, resetWeaponBinks = c.resetWeaponBinks, size = c.size, es = c.es, seed = c.seed,
 	}
 end
 
@@ -255,7 +290,8 @@ local function OnRoomRequest(d, session, peer)
 	if session.role ~= "host" or type(d.p) ~= "number" or d.p < 2 then return end
 	log("host: player %d asks for the room (it is on %s, the host on %s)", d.p, tostring(d.map), tostring(state.map))
 	if d.map ~= nil and d.map == state.map then
-		log("host: player %d is on the host's map already: nothing sent", d.p)
+		log("host: player %d is on the host's map already: no run sent (enemy room id only)", d.p)
+		Hook("OnSameMapRequest", peer, d.p)
 		return
 	end
 	if not state.capture then
@@ -274,7 +310,7 @@ local function ScaleEnemyHealth(enemy)
 	local players = 1 + GuestCount()
 	if players <= 1 or not enemy.MaxHealth or enemy.AlwaysTraitor or enemy.IsAlly then return end
 	-- enemies in run rooms only: not the courtyard's training dummy, not pots (Breakable*) or traps
-	if not InRunRoom() or tostring(enemy.Name):find("Breakable") or enemy.MaxHealth <= 1 then return end
+	if not InRunRoom() or LocalThing(enemy.Name, enemy) or enemy.MaxHealth <= 1 then return end
 	local mult = 1 + HEALTH_PER_PLAYER * (players - 1)
 	local before = enemy.MaxHealth
 	enemy.MaxHealth = enemy.MaxHealth * mult
@@ -341,14 +377,30 @@ local function LeaveRoomForHero(hero, nextRoom, kind)
 	end
 end
 
-local function StandUp(hero, why)
+local function RoleText() return Session().role == "host" and "host" or "guest" end
+
+local function StandUp(hero, why, inPlace)
 	if not state.downed then return end
 	state.downed = false
+	state.downTriggerArgs = nil
 	hero.IsDead = false
 	hero.Health = math.max(1, math.floor((hero.MaxHealth or 50) * 0.5 + 0.5))
 	pcall(RemoveInputBlock, { Name = DOWNED_BLOCK })
 	pcall(SetPlayerVulnerable, DOWNED_BLOCK)
-	log("guest: the local hero stands up with %s/%s health (%s)", tostring(hero.Health), tostring(hero.MaxHealth), why)
+	if inPlace and hero.ObjectId then
+		pcall(SetAnimation, { Name = "ZagreusLanding", DestinationId = hero.ObjectId })
+		pcall(UpdateHealthUI)
+	end
+	log("%s: the local hero stands up with %s/%s health (%s)", RoleText(), tostring(hero.Health), tostring(hero.MaxHealth),
+		why)
+end
+
+-- Stage 2: at the encounter end (host: before EndEncounterEffects; guest: EncounterEnd).
+function SyncRoom.StandUpIfDown(why)
+	if not state.downed then return false end
+	local hero = MainHero()
+	if hero then StandUp(hero, why, true) end
+	return true
 end
 
 local function DoFollow(meta, run)
@@ -394,9 +446,15 @@ local function DoFollow(meta, run)
 	if meta.endPoint ~= nil then NextHeroEndPoint = meta.endPoint end
 	state.follows = state.follows + 1
 	state.following = { meta = meta, before = before, startMs = OnlineTimeMs(), wasDown = wasDown }
-	log("guest: CurrentRun replaced by the host's run %d (room %s, %d room(s) in history; kept %s); LoadMap(%s)",
-		meta.id or 0, tostring(run.CurrentRoom and run.CurrentRoom.Name), run.RoomHistory and #run.RoomHistory or 0,
-		#kept > 0 and table.concat(kept, ",") or "-", tostring(meta.map))
+	Hook("OnGuestFollow", meta)
+	if type(meta.seed) == "number" then
+		NextSeeds = type(NextSeeds) == "table" and NextSeeds or {}
+		NextSeeds[1] = meta.seed
+	end
+	log("guest: CurrentRun replaced by the host's run %d (room %s, %d room(s) in history; kept %s); LoadMap(%s), "
+		.. "enemy serial %s, room seed %s", meta.id or 0, tostring(run.CurrentRoom and run.CurrentRoom.Name),
+		run.RoomHistory and #run.RoomHistory or 0, #kept > 0 and table.concat(kept, ",") or "-", tostring(meta.map),
+		tostring(meta.es), tostring(meta.seed))
 	AddInputBlock({ Name = "MapLoad" })
 	LoadMap({ Name = meta.map, ResetBinks = meta.resetBinks, ResetWeaponBinks = meta.resetWeaponBinks })
 end
@@ -421,6 +479,10 @@ local function TryFollow()
 		return
 	end
 	if state.map == nil then return end -- not on a map yet (loading)
+	-- stage 2: not in the first 2 s of a map: its own start threads (e.g. the courtyard's
+	-- UpdateWeaponKits) would run on the next map and stop the Lua update with a script
+	-- crash (seen once: a late joiner followed 0.5 s after its save loaded)
+	if state.mapAt and OnlineTimeMs() - state.mapAt < 2000 then return end
 	StartFollow(p.meta, p.run)
 end
 
@@ -500,6 +562,7 @@ local function OnGuestMapLoaded(map)
 			after.text, verdict)
 		pcall(RemoveInputBlock, { Name = DOWNED_BLOCK })
 		pcall(SetPlayerVulnerable, DOWNED_BLOCK)
+		Hook("OnGuestMapLoaded", map)
 		return
 	end
 	-- a map this PC loaded itself (the host's save): ask for the host's room
@@ -514,8 +577,10 @@ end
 
 ---------------------------------------------------------------- guest: downed rule
 
-local function GoDown(hero)
+local function GoDown(hero, triggerArgs)
 	state.downed = true
+	state.downTriggerArgs = triggerArgs
+	state.downSince = OnlineTimeMs()
 	hero.IsDead = true
 	hero.Health = 0
 	pcall(AddInputBlock, { Name = DOWNED_BLOCK })
@@ -523,8 +588,16 @@ local function GoDown(hero)
 	if hero.ObjectId then
 		pcall(SetAnimation, { Name = "ZagreusDeadStartBlood", DestinationId = hero.ObjectId })
 	end
-	log("guest: the local hero went DOWN on %s (no input, invulnerable, HeroSnap dead); it stands up with 50%% "
-		.. "health on the next map the host loads", tostring(state.map))
+	log("%s: the local hero went DOWN on %s (no input, invulnerable, HeroSnap dead); it stands up with 50%% "
+		.. "health at the encounter end or on the next map%s", RoleText(), tostring(state.map),
+		Session().role == "host" and "; the run ends when every player is down" or "")
+end
+
+-- Host: is another player in this room up? (SyncEnemy sets SyncRoom.RemoteUp.)
+local function AnyRemoteUp()
+	if type(SyncRoom.RemoteUp) ~= "function" then return false end
+	local ok, up = pcall(SyncRoom.RemoteUp, state.map)
+	return ok and up == true
 end
 
 ---------------------------------------------------------------- wrappers
@@ -597,6 +670,13 @@ local function Install(why)
 		return base(source, args, ...)
 	end)
 	Wrap("LoadMap", function(base, args, ...)
+		if Session().role == "host" then
+			Hook("OnHostLoadMap", args and args.Name)
+			if state.downed then
+				local hero = MainHero()
+				if hero then StandUp(hero, "LoadMap " .. tostring(args and args.Name)) end
+			end
+		end
 		local ok, err = pcall(CaptureForLoadMap, args)
 		if not ok then log("host: capture error: %s", tostring(err)) end
 		return base(args, ...)
@@ -607,35 +687,90 @@ local function Install(why)
 	GuestGate("LeaveRoomWithNoDoor", "LeaveRoomWithNoDoor")
 	-- guest: the encounter is the host's
 	EncounterGate("StartEncounter")
-	EncounterGate("SetupPreActivatedEnemies")
+	-- stage 2: the pots / breakables of the room are each PC's own (the enemies are mirrors)
+	Wrap("SetupPreActivatedEnemies", function(base, currentRun, ...)
+		if Following() and InRunRoom() then
+			local n = 0
+			for enemyName, enemyData in pairs(type(EnemyData) == "table" and EnemyData or {}) do
+				if LocalThing(enemyName, enemyData) then
+					for _, id in pairs(GetIdsByType({ Name = enemyName }) or {}) do
+						local e = DeepCopyTable(enemyData)
+						e.ObjectId = id
+						local ok, err = pcall(SetupEnemyObject, e, currentRun)
+						if ok then n = n + 1 else log("guest: breakable %s %s: %s", enemyName, tostring(id), tostring(err)) end
+					end
+				end
+			end
+			state.gated.SetupPreActivatedEnemies = (state.gated.SetupPreActivatedEnemies or 0) + 1
+			log("guest: SetupPreActivatedEnemies on %s: %d pot(s) / trap(s) set up on this PC; the enemies are the host's",
+				tostring(state.map), n)
+			return
+		end
+		return base(currentRun, ...)
+	end)
 	EncounterGate("HandleSecretSpawns")
 	EncounterGate("DoUnlockRoomExits")
 	EncounterGate("UnlockRoomExits")
 	-- rewards are the host's in M2 (RoomOpening's start reward would also wait for its pickup)
 	EncounterGate("SpawnRoomReward")
 	Wrap("SetupEnemyObject", function(base, newEnemy, currentRun, args, ...)
-		if Following() and InRunRoom() and type(newEnemy) == "table" then
+		if Following() and InRunRoom() and type(newEnemy) == "table" and not SyncRoom.mirrorSetup
+			and not LocalThing(newEnemy.Name, newEnemy) then
 			state.gated.SetupEnemyObject = (state.gated.SetupEnemyObject or 0) + 1
 			log("guest: enemy %s (%s) set up on %s although the encounter is the host's: destroyed (#%d)",
 				tostring(newEnemy.Name), tostring(newEnemy.ObjectId), tostring(state.map), state.gated.SetupEnemyObject)
 			if newEnemy.ObjectId then pcall(Destroy, { Id = newEnemy.ObjectId }) end
 			return
 		end
-		local r = base(newEnemy, currentRun, args, ...)
+		Hook("BeginSetup", newEnemy)
+		local results = { pcall(base, newEnemy, currentRun, args, ...) }
+		Hook("EndSetup")
+		if not results[1] then error(results[2], 0) end
 		pcall(ScaleEnemyHealth, newEnemy)
-		return r
+		if IsHost() then Hook("OnHostEnemySetup", newEnemy, args) end
+		return table.unpack(results, 2)
 	end)
-	-- guest: downed rule (outermost wrapper: the fork's KillHero hook is not run)
+	-- downed rule (outermost wrapper: the fork's KillHero hook is not run). Guest:
+	-- always in a run room. Host (stage 2): while another player is up.
 	Wrap("KillHero", function(base, victim, triggerArgs, ...)
 		local hero = MainHero()
-		if Following() and victim ~= nil and victim == hero and InRunRoom() then
-			GoDown(hero)
-			return
+		if victim ~= nil and victim == hero and InRunRoom() and not state.downed then
+			if Following() or (IsHost() and AnyRemoteUp()) then
+				GoDown(hero, triggerArgs)
+				return
+			end
 		end
 		return base(victim, triggerArgs, ...)
 	end)
+	-- the seed each room start really used (both PCs; compare host and guest)
+	Wrap("RandomInit", function(base, rngId, ...)
+		local rng = base(rngId, ...)
+		if (rngId == nil or rngId == 1) and type(rng) == "table" and rng.seed ~= state.lastSeedLogged then
+			state.lastSeedLogged = rng.seed
+			log("RandomInit: room start seed %s (%s, map %s)", tostring(rng.seed), RoleText(), tostring(state.map))
+		end
+		return rng
+	end)
 	log("installed (%s): host capture at LoadMap, guest gates and encounter gates; enemy health +%d%% per extra "
 		.. "player on the host", why, math.floor(HEALTH_PER_PLAYER * 100 + 0.5))
+	Hook("Install")
+end
+
+-- Host: its hero is down and nobody else is up any more: the shipped death flow.
+local function CheckAllDown()
+	if not state.downed or Session().role ~= "host" then return end
+	if OnlineTimeMs() - (state.downSince or 0) < 500 then return end
+	if AnyRemoteUp() then return end
+	local hero = MainHero()
+	if not hero then return end
+	log("host: every player is down: the shipped death flow (the run is over for everybody)")
+	local triggerArgs = state.downTriggerArgs or {}
+	state.downed = false
+	state.downTriggerArgs = nil
+	pcall(RemoveInputBlock, { Name = DOWNED_BLOCK })
+	pcall(SetPlayerVulnerable, DOWNED_BLOCK)
+	hero.Health = 0
+	thread(function() KillHero(hero, triggerArgs) end)
 end
 
 ---------------------------------------------------------------- tick, init
@@ -655,6 +790,10 @@ function SyncRoom.Tick()
 		end
 	end
 	if state.pending then TryFollow() end
+	if state.downed and Session().role == "host" then
+		local ok, err = pcall(CheckAllDown)
+		if not ok then log("all-down check failed: %s", tostring(err)) end
+	end
 end
 
 function SyncRoom.Init()
@@ -672,6 +811,7 @@ function SyncRoom.Init()
 			function(triggerArgs)
 				local map = triggerArgs and triggerArgs.name
 				state.map = map
+				state.mapAt = OnlineTimeMs()
 				pcall(Install, "map loaded")
 				state.textId = nil -- the previous map's obstacles are gone
 				local ok, err = true, nil

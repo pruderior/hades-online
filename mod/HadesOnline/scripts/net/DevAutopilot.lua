@@ -21,8 +21,23 @@
 --   called (the guest's downed rule must catch it). "weapon=SwordWeapon": in the
 --   courtyard, pick up that weapon kit once (PickupWeaponKit, what the rack does).
 --
+-- M2 stage 2 (enemy mirroring) additions:
+--   autopilot.flag "mode=fight": in a run room the host's hero FIGHTS instead of
+--     Kill(): every 0.3 s it stands ~130 units from the nearest live enemy, faces
+--     it and fires its own melee weapon (FireWeaponFromUnit: the engine's weapon,
+--     projectiles, OnHit -> Damage as in play); after `timeout` s (default 150) the
+--     remaining required enemies are Kill()ed (logged). "mode=idle": the host's
+--     hero does nothing in the room (the guests fight; with kill=0 never Kill()).
+--     "god=1": the host's hero is invulnerable in run rooms (dev flag
+--     HadesOnlineDevGod). "weapon=SwordWeapon": take that weapon in the courtyard.
+--   devdown.flag (guest) "fight=1": the same fighting for the guest's hero against
+--     the mirrors; "approach=1": only move the guest's hero next to the nearest
+--     mirror every 1.2 s (the attacks come from real input, hd.ps1); "god=1": the
+--     guest's hero is invulnerable; "nodown=1": skip the room=N downing.
+--
 
 local Online = ModRequire "Online.lua"
+local CoopPlayers = ModRequire "../coop/CoopPlayers.lua"
 
 local Dev = {}
 
@@ -39,8 +54,15 @@ local down = OnlineFlag("devdown")
 local P = {
 	rooms = num(pilot, "rooms", 5), runs = num(pilot, "runs", 2), die = num(pilot, "die", 1) == 1,
 	start = num(pilot, "start", 8),
+	mode = pilot and pilot:match("mode=(%a+)") or "kill", god = num(pilot, "god", 0) == 1,
+	timeout = num(pilot, "timeout", 150), kill = num(pilot, "kill", 1) == 1,
+	weapon = pilot and pilot:match("weapon=(%w+)") or nil,
+	downat = num(pilot, "hostdown", -1), alldownat = num(pilot, "alldown", -1),
 }
-local D = { room = num(down, "room", 2), delay = num(down, "delay", 6), done = false }
+local D = { room = num(down, "room", 2), delay = num(down, "delay", 6), done = num(down, "nodown", 0) == 1,
+	fight = num(down, "fight", 0) == 1, approach = num(down, "approach", 0) == 1, god = num(down, "god", 0) == 1,
+	followDown = num(down, "dieonhostdown", 0) == 1, dieRoom = num(down, "dieroom", 1) }
+local GOD_FLAG = "HadesOnlineDevGod"
 local RUNS_STASH = "HadesOnline.devAutopilotRuns"
 
 local st = { map = nil, gen = 0, roomsInRun = 0, guestRooms = 0 }
@@ -70,7 +92,8 @@ local function DoorScore(door)
 		or door.OnUsedPresentationFunctionName == "ShrinePointDoorUsedPresentation" then
 		return nil
 	end
-	if name:find("Boss") or door.ForceRoomName == "D_Boss01" then return nil end
+	-- stage 2: mode fight / idle goes on to the boss (out of scope, reported); mode kill never does
+	if P.mode == "kill" and (name:find("Boss") or door.ForceRoomName == "D_Boss01") then return nil end
 	if CheckSpecialDoorRequirement and CheckSpecialDoorRequirement(door) ~= nil then return nil end
 	for _, n in ipairs(NONCOMBAT) do
 		if name:find(n) then return 2 end
@@ -108,20 +131,111 @@ local function MoveToEncounterStart(map)
 	end
 end
 
+---------------------------------------------------------------- stage 2: fighting
+
+local function MeleeWeapon(hero)
+	for _, w in ipairs(WeaponSets and WeaponSets.HeroMeleeWeapons or {}) do
+		if hero.Weapons and hero.Weapons[w] then return w end
+	end
+	return nil
+end
+
+-- The nearest live enemy of `pool` (table of enemy tables) to unit `from`.
+local function Nearest(pool, from)
+	local best, bestD
+	for _, e in pairs(pool or {}) do
+		if type(e) == "table" and not e.IsDead and e.ObjectId and not tostring(e.Name):find("Breakable", 1, true)
+			and e.DamageType ~= "Neutral" and (pool ~= ActiveEnemies or e.RequiredKill or e.HadesOnlineMirror)
+			and not e.IsAlly and not e.AlwaysTraitor then
+			local ok, d = pcall(GetDistance, { Id = from, DestinationId = e.ObjectId })
+			if ok and type(d) == "number" and (not bestD or d < bestD) then best, bestD = e, d end
+		end
+	end
+	return best, bestD
+end
+
+-- Stand ~130 units from the target (on the line to it), face it.
+local function StandNear(hero, target)
+	local hx, hy, tx, ty
+	local hl = GetLocation({ Id = hero.ObjectId })
+	local tl = GetLocation({ Id = target.ObjectId })
+	if not (hl and tl and hl.X and tl.X) then return false end
+	hx, hy, tx, ty = hl.X, hl.Y, tl.X, tl.Y
+	local dx, dy = hx - tx, hy - ty
+	local d = math.sqrt(dx * dx + dy * dy)
+	if d > 180 then
+		if d < 1 then dx, dy, d = 1, 0, 1 end
+		Teleport({ Id = hero.ObjectId, OffsetX = tx + dx / d * 130, OffsetY = ty + dy / d * 130 })
+	end
+	local angle = GetAngleBetween and GetAngleBetween({ Id = hero.ObjectId, DestinationId = target.ObjectId }) or nil
+	if angle then SetAngle({ Id = hero.ObjectId, Angle = angle }) end
+	return true, angle
+end
+
+local fightStats = { fires = 0 }
+
+-- One fighting step of a hero against the nearest enemy of `pool`. Returns the target.
+local function FightStep(hero, pool, who)
+	if not hero or not hero.ObjectId or hero.IsDead then return nil end
+	local target = Nearest(pool, hero.ObjectId)
+	if not target then return nil end
+	local ok, angle = StandNear(hero, target)
+	if not ok then return target end
+	local w = MeleeWeapon(hero)
+	if not w then return target end
+	-- a charge weapon (bow) fires from a one-frame request only without a minimum charge (dev hero only)
+	local okC, minCharge = pcall(GetWeaponDataValue, { Id = hero.ObjectId, WeaponName = w, Property = "MinChargeToFire" })
+	if okC and type(minCharge) == "number" and minCharge > 0 then
+		SetWeaponProperty({ WeaponName = w, DestinationId = hero.ObjectId, Property = "MinChargeToFire", Value = 0 })
+	end
+	local fired = pcall(FireWeaponFromUnit, { Weapon = w, Id = hero.ObjectId, DestinationId = target.ObjectId, Angle = angle })
+	if fired then
+		fightStats.fires = fightStats.fires + 1
+		if fightStats.fires <= 5 or fightStats.fires % 100 == 0 then
+			log("%s fights: %s at %s %s (fire #%d)", who, w, tostring(target.Name), tostring(target.ObjectId), fightStats.fires)
+		end
+	end
+	return target
+end
+
+local function GodOn(hero, why)
+	if hero and hero.ObjectId then
+		hero.InvulnerableFlags = hero.InvulnerableFlags or {}
+		hero.InvulnerableFlags[GOD_FLAG] = true
+		SetInvulnerable({ Id = hero.ObjectId })
+		log("dev god=1: the local hero is invulnerable (%s)", why)
+	end
+end
+
 local function RunRoom(gen, map)
 	wait(4)
+	if P.god then GodOn(CurrentRun and CurrentRun.Hero, map) end
 	local t, moved, lastStatus, released, completedFor = 0, false, 0, false, 0
+	local fightUntil = P.timeout
+	local downDone, encFor = false, 0
 	while Current(gen) and t < 300 do
 		local room = CurrentRun and CurrentRun.CurrentRoom
 		local enc = room and room.Encounter
 		local killed = 0
-		for id, enemy in pairs(RequiredKillEnemies or {}) do
-			if not enemy.IsDead then
-				killed = killed + 1
-				thread(Kill, enemy, {})
+		local fighting = false
+		if P.mode == "fight" and t < fightUntil then
+			-- 0.3 s steps for one second
+			for _ = 1, 3 do
+				if not Current(gen) then return end
+				FightStep(CurrentRun.Hero, ActiveEnemies, "host")
+				wait(0.3)
 			end
+			fighting = true
+		elseif P.mode == "kill" or (P.kill and t >= fightUntil) then
+			for id, enemy in pairs(RequiredKillEnemies or {}) do
+				if not enemy.IsDead then
+					killed = killed + 1
+					thread(Kill, enemy, {})
+				end
+			end
+			if killed > 0 then log("%s: Kill() for %d required enemies%s", map, killed,
+				P.mode ~= "kill" and string.format(" (mode %s: %d s timeout)", P.mode, fightUntil) or "") end
 		end
-		if killed > 0 then log("%s: Kill() for %d required enemies", map, killed) end
 		-- RoomOpening and the like: the room start waits until its reward is picked
 		-- up (SpawnRoomReward WaitUntilPickup). The autopilot cannot choose a boon:
 		-- it releases that wait once (the reward stays on the floor).
@@ -154,6 +268,19 @@ local function RunRoom(gen, map)
 				thread(UnlockRoomExits, CurrentRun, room)
 			end
 		end
+		-- stage 2: downat=N / alldownat=N: the host's hero dies (health 0, KillHero) 8 s into the
+		-- encounter of run room N (the downed rule decides what happens; dev call, not enemy damage)
+		if (P.downat == st.roomsInRun or P.alldownat == st.roomsInRun) and enc and enc.InProgress and not downDone then
+			encFor = encFor + 1
+			if encFor >= 8 then
+				downDone = true
+				local hero = CurrentRun.Hero
+				log("%s: room %d: health %s -> 0, KillHero on the host's hero (%s)", map, st.roomsInRun, tostring(hero.Health),
+					P.downat == st.roomsInRun and "downat" or "alldownat")
+				hero.Health = 0
+				KillHero(hero, {})
+			end
+		end
 		if not moved and t >= 2 and killed == 0 and not (room and room.ExitsUnlocked) then
 			moved = true
 			MoveToEncounterStart(map)
@@ -167,9 +294,18 @@ local function RunRoom(gen, map)
 		local best, bestScore
 		for _, door in pairs(OfferedExitDoors or {}) do
 			local s = DoorScore(door)
+			-- stage 2: mode fight / idle wants combat rooms (non-combat rooms score below them)
+			if s and P.mode ~= "kill" then s = 3 - s end
 			if s and (not bestScore or s > bestScore) then best, bestScore = door, s end
 		end
-		if room and room.ExitsUnlocked and best and IsInputAllowed({}) then
+		-- a door that never becomes ready (seen in a shop): after 40 s with open exits, any door with a room
+		if room and room.ExitsUnlocked and not best and t >= 40 then
+			for _, door in pairs(OfferedExitDoors or {}) do
+				if door.Room and (P.mode ~= "kill" or not (door.Room.Name or ""):find("Boss")) then best = door break end
+			end
+			if best then log("%s: no door ready after %d s: taking the door to %s anyway", map, t, tostring(best.Room.Name)) end
+		end
+		if room and room.ExitsUnlocked and best and (IsInputAllowed({}) or t >= 40) then
 			wait(2) -- let the room's own end-of-encounter presentation run
 			if P.die and st.roomsInRun >= P.rooms then
 				log("%s: room %d of the run: KillHero on the local hero (die=1)", map, st.roomsInRun)
@@ -196,7 +332,7 @@ local function RunRoom(gen, map)
 			end
 			return
 		end
-		wait(1)
+		wait(fighting and 0.1 or 1)
 		t = t + 1
 	end
 	if Current(gen) then log("%s: gave up waiting for the exits after %d s", map, t) end
@@ -211,6 +347,19 @@ local function Courtyard(gen, map)
 	wait(P.start)
 	local waited = WaitInput(60)
 	if not Current(gen) then return end
+	if P.weapon then
+		local hero = CurrentRun and CurrentRun.Hero
+		if hero and not (hero.Weapons and hero.Weapons[P.weapon]) then
+			for _, kit in pairs(MapState and MapState.WeaponKits or {}) do
+				if kit and kit.Name == P.weapon then
+					log("%s: weapon=%s: PickupWeaponKit (the courtyard rack's own function)", map, P.weapon)
+					PickupWeaponKit(kit)
+					wait(2)
+					break
+				end
+			end
+		end
+	end
 	OnlineStash(RUNS_STASH, runs + 1)
 	st.roomsInRun = 0
 	log("%s: StartOver (run %d of %d; waited %.1f s for input)", map, runs + 1, P.runs, waited)
@@ -236,6 +385,8 @@ local function OnMap(map)
 	st.map = map
 	st.gen = st.gen + 1
 	local gen = st.gen
+	if IsRunRoom(map) and Online.Session.role == "guest" then st.guestRunRooms = (st.guestRunRooms or 0) + 1 end
+	if map == "DeathArea" or map == "RoomPreRun" then st.guestRunRooms = 0 end
 	if pilot then
 		if map == "RoomPreRun" then
 			thread(Courtyard, gen, map)
@@ -246,6 +397,42 @@ local function OnMap(map)
 			log("%s: run room %d", map, st.roomsInRun)
 			thread(RunRoom, gen, map)
 		end
+	end
+	-- stage 2, guest: fight the mirrors / stand next to them / god / follow the host's downing
+	if down and IsRunRoom(map) and Online.Session.role == "guest" and (D.fight or D.approach or D.god or D.followDown) then
+		thread(function()
+			wait(3)
+			local hero = CurrentRun and CurrentRun.Hero
+			if D.god then GodOn(hero, map) end
+			local hostDownFor = 0
+			while Current(gen) do
+				hero = CurrentRun and CurrentRun.Hero
+				if hero and not hero.IsDead then
+					if D.fight then
+						FightStep(hero, ActiveEnemies, "guest")
+					elseif D.approach then
+						local target = Nearest(ActiveEnemies, hero.ObjectId)
+						-- real attacks come from hd.ps1 with the cursor right of the screen centre:
+						-- the hero stands 110 units left of the target (screen-aligned world axes)
+						if target then
+							local tl = GetLocation({ Id = target.ObjectId })
+							if tl and tl.X then Teleport({ Id = hero.ObjectId, OffsetX = tl.X - 110, OffsetY = tl.Y }) end
+						end
+					end
+				end
+				if D.followDown and hero and not hero.IsDead and (st.guestRunRooms or 0) >= D.dieRoom then
+					local hp = CoopPlayers.GetHero(Online.CoopIndexOf(1))
+					hostDownFor = (hp and hp.HadesOnlineDown) and hostDownFor + 1 or 0
+					if hostDownFor >= 10 then
+						hostDownFor = -1000
+						log("%s (guest): the host has been down for 3 s: health -> 0, KillHero (dieonhostdown=1)", map)
+						hero.Health = 0
+						KillHero(hero, {})
+					end
+				end
+				wait(D.fight and 0.3 or (D.approach and 0.8 or 0.3))
+			end
+		end)
 	end
 	if down and IsRunRoom(map) and Online.Session.role == "guest" then
 		thread(function()
@@ -324,8 +511,10 @@ function Dev.Init()
 	Online.Deferred.WhenDefined("dev autopilot", { "OnAnyLoad" }, function()
 		OnAnyLoad { function(triggerArgs) OnMap(triggerArgs and triggerArgs.name) end }
 	end)
-	log("DEV switches: autopilot %s (rooms=%d runs=%d die=%s start=%d), devdown %s (room=%d delay=%d)",
-		pilot and "ON" or "off", P.rooms, P.runs, tostring(P.die), P.start, down and "ON" or "off", D.room, D.delay)
+	log("DEV switches: autopilot %s (rooms=%d runs=%d die=%s start=%d mode=%s god=%s timeout=%d kill=%s weapon=%s), devdown %s "
+		.. "(room=%d delay=%d%s fight=%s approach=%s god=%s dieonhostdown=%s dieroom=%d; host hostdown=%d alldown=%d)", pilot and "ON" or "off", P.rooms, P.runs,
+		tostring(P.die), P.start, P.mode, tostring(P.god), P.timeout, tostring(P.kill), tostring(P.weapon), down and "ON" or "off",
+		D.room, D.delay, D.done and " nodown" or "", tostring(D.fight), tostring(D.approach), tostring(D.god), tostring(D.followDown), D.dieRoom, P.downat, P.alldownat)
 	return true
 end
 

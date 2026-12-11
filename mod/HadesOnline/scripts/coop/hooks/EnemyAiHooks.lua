@@ -34,7 +34,8 @@ function EnemyAiHooks.getNearestHero(unitId)
     local distance = 99999
 
     for _, hero in CoopPlayers.PlayersIterator() do
-        if not hero.IsDead and hero.ObjectId then
+        -- HadesOnline (M2 stage 2, decision 21): a downed remote player (its HeroSnap) is no target
+        if not hero.IsDead and not hero.HadesOnlineDown and hero.ObjectId then
             local thisDistance = GetDistance { Id = hero.ObjectId, DestinationId = unitId }
             if thisDistance <= distance then
                 nearest = hero

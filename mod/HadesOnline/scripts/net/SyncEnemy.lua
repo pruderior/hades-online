@@ -1,0 +1,1352 @@
+--
+-- Hades Online - MIT License, Copyright (c) Hades Online contributors
+--
+-- M2 stage 2 (DESIGN.md 6.1 decisions 21, 22): enemy mirroring. Loaded only in
+-- the "Online" gamemode (init.lua, after SyncRoom). Log prefix "[enemy]".
+--
+-- The host is the only PC that runs enemy AI and decides enemy life and death.
+-- Every message carries r = the host's map serial (one per host LoadMap, sent
+-- with RoomState as "es"); a guest takes enemy messages only for the room it
+-- follows. Times t are the sender's input clock (ms).
+--
+-- Host (role host, run rooms):
+--   * SetupEnemyObject (after the stage-1 health scaling): net id, "EnemySpawn"
+--     (reliable) with name, position, angle, health / max / armour, the weapon,
+--     elite attributes, flip, speed and scale it rolled, and the map ObjectId of
+--     a pre-placed unit (not made by SpawnUnit). Pots (Breakable*) and allies
+--     are not mirrored.
+--   * "EnemySnap" (unreliable, Sync.EnemySnapHz, one message for all live
+--     enemies: net id, x, y, angle, health, armour).
+--   * "EnemyAnim" (reliable): SetAnimation / CreateAnimation on an enemy.
+--   * "EnemyFire" (reliable): FireWeaponFromUnit from an enemy: weapon, where the
+--     enemy stands and faces, and the target as a player id / net id / itself /
+--     a map object or point.
+--   * "EnemyDeath" (reliable): KillEnemy (the game's kill), or g=1 when an
+--     enemy left without a kill (Destroy, cleanup).
+--   * "EncounterStart" / "EncounterEnd" (reliable) for the room's encounter.
+--   * "EnemyHit" from a guest: applied with the game's Damage, attacker = that
+--     player's puppet (in its hero context), without the damage multipliers a
+--     second time (the guest computed them). A puppet's own hits deal 0.
+--   * "EnemySyncReq" from a guest that (re)entered the room: every live enemy is
+--     sent to it again (sy=1).
+-- Guest (following a host):
+--   * mirrors: the game's SpawnUnit + SetupEnemyObject(e, run, { IgnoreAI = true })
+--     with the host's rolls; never RequiredKill, no AI, the spawn-side scripts
+--     with gameplay effects removed from the copy; a pre-placed enemy is this
+--     map's own unit with the same ObjectId. Health and armour always follow the
+--     host's snapshots.
+--   * movement: interpolation of the snapshot stream with a render delay
+--     (Sync.EnemyRenderDelayMs) on the host's clock (offset estimated from the
+--     messages), driven by the engine's own locomotion (Move to a waypoint) or by
+--     Teleport (Sync.EnemyMoveMode); anims, fires and deaths are played at the
+--     same render time, so they line up with the positions.
+--   * own hits on a mirror: the game's Damage computes the amount (numbers, hit
+--     effects), the mirror's health is not touched (ProcessHealthBuffer says
+--     "protected"), EnemyHit goes to the host. Hits on a mirror by anything else
+--     (puppets, traps, other enemies) deal 0 and send nothing.
+--   * death: presentation, the guest's own cast ammo lodged in the mirror drops,
+--     the unit goes; no loot, money, records, kill credit.
+--   * EncounterStart / EncounterEnd: the shipped encounter start / end effects for
+--     this PC's own hero only; a downed hero stands up at the end.
+--
+
+local Online = ModRequire "Online.lua"
+local EnemyLogic = ModRequire "EnemyLogic.lua"
+local CoopPlayers = ModRequire "../coop/CoopPlayers.lua"
+local HeroContext = ModRequire "../coop/HeroContext.lua"
+
+local SyncEnemy = {}
+
+local cfg = Online.Config.Sync or {}
+local SNAP_HZ = tonumber(cfg.EnemySnapHz) or 15
+local RENDER_DELAY_MS = tonumber(cfg.EnemyRenderDelayMs) or 100
+local TELEPORT_DISTANCE = tonumber(cfg.EnemyTeleportDistance) or 250
+local MOVE_MODE = cfg.EnemyMoveMode == "teleport" and "teleport" or "move"
+local STATS_LOG_MS = 5000
+local ORPHAN_REMOVE_MS = 5000   -- a mirror absent from the host's snapshots this long is removed
+local MISSING_GRACE_MS = 1500   -- a host enemy without a mirror this long is "missing"
+local SYNC_REQ_MIN_MS = 3000
+
+local SyncRoom -- set in Init (SyncRoom requires nothing from here)
+local SyncHero
+
+local function log(fmt, ...)
+	OnlineLog("[enemy] " .. string.format(fmt, ...))
+end
+
+local function Session() return Online.Session end
+local function Now() return OnlineInputClockMs() end
+
+local state = {
+	installed = false,
+	serial = 0,               -- host: map serial (every LoadMap); guest: the serial of the followed room
+	ids = EnemyLogic.NewIds(),
+	ledger = EnemyLogic.NewLedger(),
+	-- host
+	enemies = {},             -- [net] = enemy table
+	spawned = {},             -- [ObjectId] = { act = DoActivatePresentation } from SpawnUnit
+	flips = {},               -- [ObjectId] = true: FlipHorizontal during its SetupEnemyObject
+	settingUp = nil,          -- the enemy in SetupEnemyObject (host)
+	lastSnap = 0,
+	applyHit = nil,           -- host: { victim, reached, amount } while an EnemyHit is applied
+	-- guest
+	mirrors = {},             -- [net] = { e, unit, track, born, lastSeen, wp, moving, lastMove }
+	queue = {},               -- events waiting for their render time: { lt, kind, d }
+	future = {},              -- [serial] = { msgs } for a room this PC does not follow yet
+	ready = false,            -- guest: the followed map has loaded
+	clock = EnemyLogic.NewClock(), -- guest: the host's input clock on this PC
+	hitCapture = nil,         -- guest: { victim, amount } while this PC's hero hits a mirror
+	dying = {},               -- [unit] = true: the mirror dies by the host's word
+	lastSnapNets = {}, lastSnapAt = 0,
+	missingSince = {},        -- [net] = first time seen in a snapshot without a mirror
+	lastSyncReq = -1e9,
+	-- counters (per room and total)
+	c = {}, room = {},
+	posErr = EnemyLogic.NewDist(2048), roomPosErr = EnemyLogic.NewDist(2048),
+	snapBytes = EnemyLogic.NewDist(256),
+	lastStats = 0,
+}
+SyncEnemy.state = state
+
+local function Count(key, n)
+	n = n or 1
+	state.c[key] = (state.c[key] or 0) + n
+	state.room[key] = (state.room[key] or 0) + n
+end
+local function C(key, room)
+	if room then return state.room[key] or 0 end
+	return state.c[key] or 0
+end
+
+---------------------------------------------------------------- roles
+
+local function IsHost()
+	local s = Session()
+	return s.role == "host" and not s.offlineTest and (s.state == "Connected" or s.state == "Hosting" or s.state == "Handshake")
+end
+
+local function Following() return SyncRoom and SyncRoom.Following() end
+
+local function GuestCount()
+	local n = 0
+	for _, id in ipairs(Session():RemotePlayerIds()) do
+		if id ~= 1 then n = n + 1 end
+	end
+	return n
+end
+
+local function InRunRoom(map)
+	map = map or (SyncRoom and SyncRoom.state.map)
+	return map ~= nil and type(RoomData) == "table" and RoomData[map] ~= nil
+		and not (type(DeathLoopData) == "table" and DeathLoopData[map] ~= nil)
+end
+
+-- Pots (Breakable*) and neutral hazards (traps, blast cubes: DamageType "Neutral")
+-- are each PC's own; SyncRoom sets them up on the guest too.
+function SyncEnemy.IsLocalThing(enemy)
+	return type(enemy) == "table" and (tostring(enemy.Name):find("Breakable", 1, true) ~= nil or enemy.DamageType == "Neutral")
+end
+
+local function Mirrorable(enemy)
+	if type(enemy) ~= "table" or not enemy.ObjectId or not enemy.Name then return false end
+	if SyncEnemy.IsLocalThing(enemy) then return false end
+	if enemy.AlwaysTraitor or enemy.IsAlly then return false end
+	return true
+end
+SyncEnemy.Mirrorable = Mirrorable
+
+local function Send(msgType, d, reliable, peer)
+	local s = Session()
+	if not s:IsConnected() then return false end
+	d.r = state.serial
+	local ok, size = s:Send(msgType, d, reliable, peer)
+	return ok, size
+end
+
+local function Loc(id)
+	local ok, l = pcall(GetLocation, { Id = id })
+	if ok and l and l.X then return l.X, l.Y end
+	return nil
+end
+
+local function Ang(id)
+	local ok, a = pcall(GetAngle, { Id = id })
+	if ok and type(a) == "number" then return a end
+	return 0
+end
+
+---------------------------------------------------------------- room summary
+
+local function RoomSummary(why)
+	local r = state.room
+	if next(r) == nil and state.ids:Count() == 0 and next(state.mirrors) == nil then return end
+	if Session().role == "host" then
+		local left = {}
+		for n, e in pairs(state.enemies) do
+			if not e.IsDead then left[#left + 1] = string.format("%d:%s", n, tostring(e.Name)) end
+		end
+		table.sort(left)
+		log("ROOM host serial %d %s (%s): spawns sent %d (pre-placed %d, by enemies %d, engine-made %d, sync %d), deaths sent %d (despawn %d), "
+			.. "fires sent %d, anims sent %d, snaps sent %d (%s bytes), hits applied %d refused %d unknown %d, puppet hits "
+			.. "dealt 0: %d; host enemies alive at the end: %d%s", state.serial, tostring(state.roomMap), why, C("spawnSent", true),
+			C("spawnPre", true), C("spawnByEnemy", true), C("spawnEngine", true), C("syncSent", true), C("deathSent", true),
+			C("despawnSent", true),
+			C("fireSent", true), C("animSent", true), C("snapSent", true), state.snapBytes:Text(), C("hitApplied", true),
+			C("hitRefused", true), C("hitUnknown", true), C("puppetHit", true), #left,
+			#left > 0 and (" [" .. table.concat(left, ",") .. "]") or "")
+	else
+		local left = {}
+		for n, m in pairs(state.mirrors) do left[#left + 1] = string.format("%d:%s", n, tostring(m.e.Name)) end
+		table.sort(left)
+		log("ROOM guest serial %d %s (%s): mirrors created %d (pre-placed %d, sync %d), removed by EnemyDeath %d (despawn %d), "
+			.. "orphans removed %d; fires played %d (unknown net id %d), anims played %d; snaps recv %d; position error %s; "
+			.. "hits sent %d (%s dmg), other hits on mirrors dealt 0: %d; move commands %d, pulls %d, far teleports %d; "
+			.. "mirrors left at the end: %d%s", state.serial,
+			tostring(state.roomMap), why,
+			C("mirrorMade", true), C("mirrorPre", true), C("mirrorSync", true), C("mirrorDied", true), C("mirrorGone", true),
+			C("orphanRemoved", true), C("firePlayed", true), C("fireUnknown", true), C("animPlayed", true),
+			C("snapRecv", true), state.roomPosErr:Text(), C("hitSent", true), tostring(C("hitSentDmg", true)),
+			C("mirrorHitIgnored", true), C("moveCmd", true), C("nudge", true), C("teleportFar", true), #left,
+			#left > 0 and (" [" .. table.concat(left, ",") .. "]") or "")
+	end
+	state.room = {}
+	state.roomPosErr = EnemyLogic.NewDist(2048)
+	state.snapBytes = EnemyLogic.NewDist(256)
+end
+
+---------------------------------------------------------------- host: spawn
+
+local function SpawnMsg(n, e, sync)
+	local x, y = Loc(e.ObjectId)
+	local sp = state.spawned[e.ObjectId]
+	local el
+	if type(e.EliteAttributes) == "table" and #e.EliteAttributes > 0 then
+		el = {}
+		for i, v in ipairs(e.EliteAttributes) do el[i] = tostring(v) end
+	end
+	return {
+		n = n, nm = e.Name, id = e.HadesOnlinePre and e.ObjectId or nil, x = x or 0, y = y or 0, a = Ang(e.ObjectId),
+		h = e.Health, mh = e.MaxHealth, hb = e.HealthBuffer, w = e.WeaponName, el = el,
+		fl = state.flips[e.ObjectId] or nil, spd = e.MoveSpeed, sc = e.Scale,
+		act = (sp == nil or sp.act) and true or false, sy = sync and 1 or nil, t = Now(),
+	}
+end
+
+-- After SetupEnemyObject (and the stage-1 health scaling) on the host.
+function SyncEnemy.OnHostEnemySetup(enemy, args)
+	if not IsHost() or not InRunRoom() or not Mirrorable(enemy) or enemy.HadesOnlineNet then return end
+	local n = state.ids:Assign(enemy.ObjectId)
+	enemy.HadesOnlineNet = n
+	local sp = state.spawned[enemy.ObjectId]
+	-- a unit of the map itself (ObjectIds of map units are below 1000000; units the engine makes
+	-- at run time - SpawnUnit, or a projectile that spawns a unit, e.g. the Splitter's fragments -
+	-- are numbered from 1000000 on and differ between the PCs)
+	enemy.HadesOnlinePre = (sp == nil and enemy.ObjectId < 1000000) or nil
+	if sp == nil and not enemy.HadesOnlinePre then Count("spawnEngine") end
+	state.enemies[n] = enemy
+	if enemy.HadesOnlinePre then Count("spawnPre") end
+	if sp and sp.byEnemy then Count("spawnByEnemy") end
+	if GuestCount() == 0 then return end
+	local d = SpawnMsg(n, enemy, false)
+	if Send("EnemySpawn", d, true) then
+		Count("spawnSent")
+		if C("spawnSent", true) <= 30 then
+			log("host: EnemySpawn %d %s (unit %s%s) at %.0f,%.0f health %s/%s armour %s weapon %s elite %s flip %s",
+				n, tostring(enemy.Name), tostring(enemy.ObjectId), enemy.HadesOnlinePre and ", pre-placed" or "", d.x, d.y,
+				tostring(d.h), tostring(d.mh), tostring(d.hb), tostring(d.w), d.el and table.concat(d.el, "+") or "-",
+				tostring(d.fl))
+		end
+	end
+end
+
+local function HostDeath(n, e, gone, triggerArgs)
+	if e.HadesOnlineDeathSent then return end
+	e.HadesOnlineDeathSent = true
+	state.enemies[n] = nil
+	state.ids:Remove(n)
+	if GuestCount() == 0 then return end
+	local x, y = Loc(e.ObjectId)
+	if Send("EnemyDeath", { n = n, x = x, y = y, g = gone and 1 or nil, t = Now() }, true) then
+		Count(gone and "despawnSent" or "deathSent")
+		local killer = triggerArgs and triggerArgs.AttackerTable
+		local by = killer and (killer == CoopPlayers.GetHero(1) and "host hero"
+			or (CoopPlayers.IsPlayerHero(killer) and ("puppet of player " .. tostring(Online.NetIdOfCoop(CoopPlayers.GetPlayerByHero(killer)))))
+			or tostring(killer.Name)) or "-"
+		if C("deathSent", true) + C("despawnSent", true) <= 40 then
+			log("host: EnemyDeath %d %s%s (killer %s, weapon %s)", n, tostring(e.Name), gone and " [despawn]" or "", by,
+				tostring(triggerArgs and triggerArgs.SourceWeapon))
+		end
+	end
+end
+
+---------------------------------------------------------------- host: snapshots, sync
+
+local function HostTick(t)
+	-- enemies gone without KillEnemy (Destroy, cleanup)
+	for n, e in pairs(state.enemies) do
+		if e.IsDead or (ActiveEnemies and ActiveEnemies[e.ObjectId] ~= e) then
+			HostDeath(n, e, not e.IsDead, nil)
+		end
+	end
+	if GuestCount() == 0 or not InRunRoom() or (SyncHero and SyncHero.state.atMainMenu) then return end
+	if t - state.lastSnap < 1000 / SNAP_HZ then return end
+	state.lastSnap = t
+	local list = {}
+	for n, e in pairs(state.enemies) do
+		local x, y = Loc(e.ObjectId)
+		if x then
+			list[#list + 1] = { n = n, x = x, y = y, a = Ang(e.ObjectId), h = e.Health or 0, hb = e.HealthBuffer or 0 }
+		end
+	end
+	table.sort(list, function(a, b) return a.n < b.n end)
+	local ok, size = Send("EnemySnap", { t = t, s = EnemyLogic.EncodeSnap(list) }, false)
+	if ok then
+		Count("snapSent")
+		if type(size) == "number" then state.snapBytes:Add(size) end
+	end
+end
+
+local function OnSyncReq(d, session, peer)
+	if session.role ~= "host" then return end
+	if d.r ~= state.serial then
+		log("host: EnemySyncReq from player %s for serial %s, the host is on %d: nothing sent", tostring(d.p),
+			tostring(d.r), state.serial)
+		return
+	end
+	local n = 0
+	local nets = {}
+	for net in pairs(state.enemies) do nets[#nets + 1] = net end
+	table.sort(nets)
+	for _, net in ipairs(nets) do
+		local e = state.enemies[net]
+		if e and not e.IsDead and Send("EnemySpawn", SpawnMsg(net, e, true), true, peer) then n = n + 1 end
+	end
+	Count("syncSent", n)
+	log("host: EnemySyncReq from player %s (serial %d): %d live enemies sent", tostring(d.p), state.serial, n)
+end
+
+---------------------------------------------------------------- host: EnemyHit
+
+local function OnEnemyHit(d, session)
+	if session.role ~= "host" or not Online.IsRemoteId(d.p) then return end
+	local amount = tonumber(d.d) or 0
+	if d.r ~= state.serial then
+		state.ledger:Count(d.p, "unknown", amount)
+		Count("hitUnknown")
+		return
+	end
+	local e = state.enemies[d.n]
+	if not e or e.IsDead or (e.Health or 0) <= 0 then
+		state.ledger:Count(d.p, "unknown", amount)
+		Count("hitUnknown")
+		if C("hitUnknown", true) <= 10 then
+			log("host: EnemyHit from player %d on %s (%s dmg): no such live enemy", d.p, tostring(d.n), tostring(d.d))
+		end
+		return
+	end
+	local puppet = CoopPlayers.GetHero(Online.CoopIndexOf(d.p))
+	local before = (e.Health or 0) + (e.HealthBuffer or 0)
+	local args = {
+		DamageAmount = amount, SourceWeapon = d.w, IsCrit = d.c and true or nil,
+		AttackerTable = puppet, AttackerId = puppet and puppet.ObjectId or nil,
+		triggeredById = e.ObjectId, TriggeredByTable = e, HadesOnlineHit = d.p,
+		-- what the shipped OnHit would have set (the damage text groups numbers by them)
+		SourceProjectile = d.pj or d.w, AttackerName = puppet and puppet.Name or nil,
+	}
+	if puppet and d.w then
+		local okW, wd = pcall(GetWeaponData, puppet, d.w)
+		if okW then args.AttackerWeaponData = wd end
+	end
+	state.applyHit = { victim = e, reached = false }
+	local ok, err
+	if puppet then
+		ok, err = pcall(HeroContext.RunWithHeroContext, puppet, Damage, e, args)
+	else
+		ok, err = pcall(Damage, e, args)
+	end
+	local ap = state.applyHit
+	state.applyHit = nil
+	-- the hit took the last health but the game's Damage did not get to Kill (an error
+	-- in its presentation part): the kill must still happen on the host
+	if ap.reached and (e.Health or 1) <= 0 and not e.IsDead and not e.CannotDieFromDamage
+		and not (e.Phases ~= nil and (e.CurrentPhase or 1) < e.Phases) then
+		Count("hitKillFallback")
+		log("host: EnemyHit took %d %s to 0 health without a kill: Kill()", d.n, tostring(e.Name))
+		if puppet then
+			HeroContext.RunWithHeroContext(puppet, Kill, e, args)
+		else
+			thread(Kill, e, args)
+		end
+	end
+	local after = (e.Health or 0) + (e.HealthBuffer or 0)
+	if ok and ap.reached then
+		state.ledger:Count(d.p, "applied", amount)
+		Count("hitApplied")
+		if C("hitApplied", true) <= 25 or C("hitApplied") % 50 == 0 then
+			log("host: EnemyHit from player %d: %s dmg %s on %d %s -> applied (health+armour %s -> %s%s)", d.p,
+				tostring(d.w), tostring(d.d), d.n, tostring(e.Name), tostring(before), tostring(after),
+				e.IsDead and ", killed" or "")
+		end
+	else
+		state.ledger:Count(d.p, "refused", amount)
+		Count("hitRefused")
+		if C("hitRefused", true) <= 20 then
+			log("host: EnemyHit from player %d: %s dmg %s on %d %s -> refused by the game (%s)", d.p, tostring(d.w),
+				tostring(d.d), d.n, tostring(e.Name), ok and "invulnerable or 0 damage" or tostring(err))
+		end
+	end
+end
+
+---------------------------------------------------------------- host: encounter
+
+local function LiveNets()
+	local out = {}
+	for n, e in pairs(state.enemies) do
+		if not e.IsDead then out[#out + 1] = n end
+	end
+	table.sort(out)
+	return out
+end
+
+---------------------------------------------------------------- guest: clock, queue
+
+local function UpdateOffset(t)
+	state.clock:Update(t, Now())
+end
+
+local function LocalTime(t)
+	return state.clock:Local(t, Now())
+end
+
+local function RenderTime() return Now() - RENDER_DELAY_MS end
+
+local function Enqueue(kind, d)
+	UpdateOffset(d.t)
+	local lt = LocalTime(d.t)
+	local q = state.queue
+	local i = #q
+	while i >= 1 and q[i].lt > lt do i = i - 1 end
+	table.insert(q, i + 1, { lt = lt, kind = kind, d = d })
+end
+
+---------------------------------------------------------------- guest: mirrors
+
+-- Fields of a copy of EnemyData that would run gameplay code on the guest
+-- (spawn-side scripts, AI, loot, encounter, death scripts) or roll the guest's RNG.
+local STRIP = {
+	"DistanceTriggers", "SpawnUnthreadedEvents", "AdditionalEnemySetupFunctionName", "OnSpawnFireFunction",
+	"PermanentlyEnrage", "SelectCustomSpawnOptions", "OnSpawnVoiceLines", "RandomFlipHorizontal", "SpeedMin", "SpeedMax",
+	"ScaleMin", "ScaleMax", "RespawnOnDeath", "RespawnInPlaceOnDeath", "RespawnAtIdOnDeath", "CharacterInteractions",
+	"OnHitFunctionName", "OnDamagedFunctionName", "OnFinalDamageFunctionName", "AggroSpawnsOnHit", "OnDeathFunctionName",
+	"OnDeathThreadedFunctionName", "OnHealthBufferDepleteFunctionName", "OnHealthBufferedFunctionName",
+	"FireWeaponOnActivationFinished", "OnActivationFinishedVoiceLines", "PreDeathFunctionName", "SpawnUnitOnDeath",
+	"SpawnBossOnDeath", "OnDeathSpawnEncounter", "KillSpawnsOnDeath", "WipeEnemiesOnKill", "WipeEnemyTypesOnKill",
+	"EnrageOnDeath", "SupportAIUnitId", "OnHitForcedWeapon", "PreDamageIfEncounterCompleted", "MoneyDropOnDeath",
+	"HealDropOnDeath", "OnHitVoiceLines", "OnHitByWeaponVoiceLines", "LowHealthVoiceLines", "CriticalHealthVoiceLines",
+	"DeathVoiceLines", "OnKillVoiceLines", "OnKillGlobalVoiceLines", "OnDeathVoiceLines", "UseableOnHit",
+}
+
+local function HeroUnit()
+	local h = CoopPlayers.GetHero(1)
+	return h and h.ObjectId
+end
+
+local function MakeMirror(d)
+	local data = EnemyData and EnemyData[d.nm]
+	if not data then
+		log("guest: EnemySpawn %s: unknown enemy %s", tostring(d.n), tostring(d.nm))
+		Count("spawnUnknownName")
+		return nil
+	end
+	local unit
+	if d.id then
+		unit = d.id
+		local ok, name = pcall(GetName, { Id = unit, CheckInactive = true })
+		if not ok or name == nil then
+			log("guest: EnemySpawn %d %s: pre-placed unit %s does not exist on this map", d.n, tostring(d.nm), tostring(unit))
+			Count("spawnNoUnit")
+			return nil
+		end
+		pcall(Activate, { Id = unit, DoPresentation = d.act and not d.sy })
+	else
+		local at = HeroUnit()
+		if not at then return nil end
+		unit = SpawnUnit({ Name = d.nm, Group = "Standing", DestinationId = at, DoActivatePresentation = d.act and not d.sy })
+		if not unit or unit == 0 then
+			log("guest: EnemySpawn %d %s: SpawnUnit failed", d.n, tostring(d.nm))
+			Count("spawnFailed")
+			return nil
+		end
+		Teleport({ Id = unit, OffsetX = d.x, OffsetY = d.y })
+	end
+	local e = DeepCopyTable(data)
+	e.ObjectId = unit
+	for _, k in ipairs(STRIP) do e[k] = nil end
+	e.RequiredKill = false
+	e.CanBeAggroed = false
+	e.HadesOnlineMirror = d.n
+	e.CannotDieFromDamage = true
+	if d.w then
+		e.WeaponName = d.w
+		e.SkipSetupSelectWeapon = true
+	end
+	-- the host's elite attributes for this enemy type (the room table, put back afterwards)
+	local room = CurrentRun and CurrentRun.CurrentRoom
+	local prevElite
+	if room and e.IsElite then
+		room.EliteAttributes = room.EliteAttributes or {}
+		prevElite = room.EliteAttributes[d.nm]
+		room.EliteAttributes[d.nm] = d.el or {}
+	end
+	local gsSpawns = GameState and GameState.EnemySpawns and GameState.EnemySpawns[d.nm]
+	SyncRoom.mirrorSetup = true
+	local ok, err = pcall(SetupEnemyObject, e, CurrentRun, { IgnoreAI = true, SkipSpawnVoiceLines = true })
+	SyncRoom.mirrorSetup = false
+	if room and e.IsElite then room.EliteAttributes[d.nm] = prevElite end
+	if GameState and GameState.EnemySpawns then GameState.EnemySpawns[d.nm] = gsSpawns end -- no records on the guest
+	if not ok then
+		log("guest: SetupEnemyObject for mirror %d %s failed: %s", d.n, tostring(d.nm), tostring(err))
+		Count("spawnFailed")
+		pcall(Destroy, { Id = unit })
+		return nil
+	end
+	if d.w then pcall(EquipWeapon, { Name = d.w, DestinationId = unit }) end
+	if d.spd then
+		e.MoveSpeed = d.spd
+		pcall(SetUnitProperty, { Property = "Speed", Value = d.spd, DestinationId = unit })
+	end
+	if d.sc then
+		e.Scale = d.sc
+		pcall(SetScale, { Fraction = d.sc, Id = unit })
+	end
+	if d.fl then pcall(FlipHorizontal, { Id = unit }) end
+	e.MaxHealth = d.mh or e.MaxHealth
+	e.Health = d.h or e.Health
+	if d.hb ~= nil then e.HealthBuffer = d.hb end
+	pcall(SetAngle, { Id = unit, Angle = d.a or 0 })
+	local m = { e = e, unit = unit, track = EnemyLogic.NewTrack(12, 120), born = Now(), lastSeen = Now() }
+	m.track:Push(LocalTime(d.t), d.x, d.y, d.a or 0)
+	state.mirrors[d.n] = m
+	state.ids:Map(d.n, unit)
+	state.missingSince[d.n] = nil
+	Count("mirrorMade")
+	if d.id then Count("mirrorPre") end
+	if d.sy then Count("mirrorSync") end
+	if C("mirrorMade", true) <= 30 then
+		log("guest: mirror %d %s = unit %s%s%s at %.0f,%.0f health %s/%s armour %s weapon %s elite %s", d.n, tostring(d.nm),
+			tostring(unit), d.id and " (this map's pre-placed unit)" or "", d.sy and " [sync]" or "", d.x or 0, d.y or 0,
+			tostring(e.Health), tostring(e.MaxHealth), tostring(e.HealthBuffer), tostring(d.w),
+			d.el and table.concat(d.el, "+") or "-")
+	end
+	return m
+end
+
+local function DestroyWaypoint(m)
+	if m.wp then pcall(Destroy, { Id = m.wp }) end
+	m.wp = nil
+end
+
+-- The host said this enemy died (or left: gone).
+local function MirrorDie(n, m, gone)
+	state.mirrors[n] = nil
+	state.ids:Remove(n)
+	DestroyWaypoint(m)
+	local e = m.e
+	if e.IsDead then return end
+	e.IsDead = true
+	local id = e.ObjectId
+	state.dying[id] = true
+	pcall(Stop, { Id = id })
+	pcall(ClearEffect, { Id = id, All = true, BlockAll = true })
+	pcall(StopStatusAnimation, e)
+	pcall(CleanupEnemy, e)
+	-- this PC's own cast ammo lodged in the mirror drops, as in the shipped Kill
+	local ammo = 0
+	if type(e.StoredAmmo) == "table" and not IsEmpty(e.StoredAmmo) then
+		for i = 1, TableLength(e.StoredAmmo) do
+			local a = e.StoredAmmo[i]
+			if a then
+				a.ForceMin, a.ForceMax, a.UpwardForceMin, a.UpwardForceMax = 75, 200, 500, 700
+				a.Angle, a.LocationX, a.LocationY = nil, nil, nil
+				local ok, err = pcall(CheckAmmoDrop, CurrentRun, id, a)
+				if ok then ammo = ammo + 1 else log("guest: ammo drop from mirror %d failed: %s", n, tostring(err)) end
+			end
+		end
+		e.StoredAmmo = {}
+	end
+	if ammo > 0 then
+		Count("ammoDropped", ammo)
+		log("guest: mirror %d %s: %d lodged ammo of this PC's hero dropped", n, tostring(e.Name), ammo)
+	end
+	pcall(thread, HandleTetherParentDeath, e)
+	if ActiveEnemies then ActiveEnemies[id] = nil end
+	Count(gone and "mirrorGone" or "mirrorDied")
+	if gone then
+		pcall(Destroy, { Id = id })
+		state.dying[id] = nil
+		return
+	end
+	if e.DeathAnimation ~= nil and not e.ManualDeathAnimation and m.lastAnim ~= e.DeathAnimation then
+		pcall(SetAnimation, { Name = e.DeathAnimation, DestinationId = id })
+	end
+	thread(function()
+		pcall(KillPresentation, e, {})
+		if e.DestroyDelay and e.DestroyDelay > 0 then wait(e.DestroyDelay) end
+		pcall(Destroy, { Id = id })
+		state.dying[id] = nil
+	end)
+end
+
+local function ApplyHealth(m, h, hb)
+	local e = m.e
+	if type(h) == "number" and h ~= e.Health then
+		local delta = (e.Health or h) - h
+		e.Health = h
+		if not e.HasHealthBar and e.MaxHealth and h < e.MaxHealth then pcall(CreateHealthBar, e) end
+		pcall(UpdateHealthBar, e, delta, { Force = true })
+	end
+	if type(hb) == "number" and hb ~= (e.HealthBuffer or 0) then
+		local had = (e.HealthBuffer or 0) > 0
+		e.HealthBuffer = hb
+		if had and hb <= 0 then
+			pcall(DoEnemyHealthBufferDeplete, e)
+			thread(ArmorBreakPresentation, e)
+			Count("armourBroken")
+		end
+		pcall(UpdateHealthBar, e, 0, { Force = true })
+	end
+end
+
+local function UnitFor(d)
+	if d.ts then return nil, "self" end
+	if d.tp then
+		if d.tp == Online.LocalPlayerId() then return HeroUnit(), "this PC's hero" end
+		local p = CoopPlayers.GetHero(Online.CoopIndexOf(d.tp))
+		if p and p.ObjectId then return p.ObjectId, "puppet of player " .. d.tp end
+		return HeroUnit(), "player " .. d.tp .. " (no puppet: this PC's hero)"
+	end
+	if d.tn then
+		local m = state.mirrors[d.tn]
+		if m then return m.unit, "mirror " .. d.tn end
+		return nil, "unknown mirror " .. d.tn
+	end
+	if d.tid then
+		local x, y = Loc(d.tid)
+		if x and d.tx and math.abs(x - d.tx) + math.abs(y - d.ty) < 60 then return d.tid, "map object" end
+		if d.tx and HeroUnit() then
+			local ok, id = pcall(SpawnObstacle, { Name = "InvisibleTarget", Group = "Standing", DestinationId = HeroUnit() })
+			if ok and id then
+				Teleport({ Id = id, OffsetX = d.tx, OffsetY = d.ty })
+				thread(function() wait(5) pcall(Destroy, { Id = id }) end)
+				return id, "point"
+			end
+		end
+	end
+	return nil, "none"
+end
+
+local function PlayFire(d)
+	local m = state.mirrors[d.n]
+	if not m then
+		Count("fireUnknown")
+		return
+	end
+	local unit = m.unit
+	if d.x then
+		local x, y = Loc(unit)
+		if x and math.abs(x - d.x) + math.abs(y - d.y) > 8 then Teleport({ Id = unit, OffsetX = d.x, OffsetY = d.y }) end
+	end
+	if d.a then pcall(SetAngle, { Id = unit, Angle = d.a }) end
+	local dest, what = UnitFor(d)
+	if d.ts then dest = unit end
+	local args = {}
+	for k, v in pairs(d.o or {}) do args[k] = v end
+	args.Weapon, args.Id, args.DestinationId, args.AutoEquip = d.w, unit, dest, true
+	local ok, err = pcall(FireWeaponFromUnit, args)
+	if ok then
+		Count("firePlayed")
+		if C("firePlayed", true) <= 25 then
+			log("guest: EnemyFire %d %s %s at %s", d.n, tostring(m.e.Name), tostring(d.w), what)
+		end
+	else
+		Count("fireFailed")
+		log("guest: EnemyFire %d %s failed: %s", d.n, tostring(d.w), tostring(err))
+	end
+end
+
+local function PlayAnim(d)
+	local m = state.mirrors[d.n]
+	if not m then
+		Count("animUnknown")
+		return
+	end
+	local args = {}
+	for k, v in pairs(d.o or {}) do args[k] = v end
+	args.Name, args.DestinationId = d.nm, m.unit
+	local fn = d.k == "c" and CreateAnimation or SetAnimation
+	if pcall(fn, args) then
+		Count("animPlayed")
+		if d.k ~= "c" then m.lastAnim = d.nm end
+	end
+end
+
+local function PlaySpawn(d)
+	if state.mirrors[d.n] then
+		Count("spawnDuplicate")
+		return
+	end
+	MakeMirror(d)
+end
+
+local function PlayDeath(d)
+	local m = state.mirrors[d.n]
+	if not m then
+		Count("deathUnknown")
+		return
+	end
+	MirrorDie(d.n, m, d.g == 1)
+end
+
+local PLAY = { spawn = PlaySpawn, fire = PlayFire, anim = PlayAnim, death = PlayDeath }
+
+local function GuestEvent(kind, d, session)
+	if session.role ~= "guest" or d.p ~= 1 then return end
+	if not Following() then return end
+	if d.r ~= state.serial or not state.ready then
+		-- for a room this PC is not in yet (or still loading)
+		if type(d.r) == "number" and (d.r > state.serial or (d.r == state.serial and not state.ready)) then
+			local f = state.future[d.r] or {}
+			state.future[d.r] = f
+			f[#f + 1] = { kind = kind, d = d }
+			UpdateOffset(d.t)
+		else
+			Count("staleMsg")
+		end
+		return
+	end
+	if kind == "spawn" and d.sy then
+		UpdateOffset(d.t)
+		PlaySpawn(d)
+		return
+	end
+	Enqueue(kind, d)
+end
+
+---------------------------------------------------------------- guest: snapshots, motion
+
+local function OnSnap(d, session)
+	if session.role ~= "guest" or d.p ~= 1 or not Following() then return end
+	if d.r ~= state.serial or not state.ready then return end
+	local list, err = EnemyLogic.DecodeSnap(d.s)
+	if not list then
+		Count("snapBad")
+		log("guest: EnemySnap rejected: %s", tostring(err))
+		return
+	end
+	UpdateOffset(d.t)
+	Count("snapRecv")
+	local lt = LocalTime(d.t)
+	local now = Now()
+	local seen = {}
+	for _, s in ipairs(list) do
+		seen[s.n] = true
+		local m = state.mirrors[s.n]
+		if m then
+			m.track:Push(lt, s.x, s.y, s.a)
+			m.lastSeen = now
+			ApplyHealth(m, s.h, s.hb)
+		else
+			-- pending in the queue (spawn not played yet) is not missing
+			local queued = false
+			for _, q in ipairs(state.queue) do
+				if q.kind == "spawn" and q.d.n == s.n then queued = true break end
+			end
+			if not queued then state.missingSince[s.n] = state.missingSince[s.n] or now end
+		end
+	end
+	for n in pairs(state.missingSince) do
+		if not seen[n] then state.missingSince[n] = nil end
+	end
+	state.lastSnapNets, state.lastSnapAt = seen, now
+end
+
+local function MoveMirror(m, rt)
+	local x, y, a, mode = m.track:Sample(rt)
+	if not x then return end
+	local cx, cy = Loc(m.unit)
+	if not cx then return end
+	local err = math.sqrt((cx - x) ^ 2 + (cy - y) ^ 2)
+	state.posErr:Add(err)
+	state.roomPosErr:Add(err)
+	if err > TELEPORT_DISTANCE or MOVE_MODE == "teleport" then
+		if err > 2 then
+			Teleport({ Id = m.unit, OffsetX = x, OffsetY = y })
+			if err > TELEPORT_DISTANCE then Count("teleportFar") end
+		end
+		if MOVE_MODE == "teleport" or err > TELEPORT_DISTANCE then
+			if math.abs(EnemyLogic.AngleDelta(Ang(m.unit), a)) > 3 then pcall(SetAngle, { Id = m.unit, Angle = a }) end
+		end
+		m.moving = false
+		return
+	end
+	-- "move": the engine's own locomotion (walk animation) toward a waypoint at the
+	-- interpolated position; small errors are left alone, a standing enemy faces as on the host
+	if err > 30 then
+		if not m.wp then
+			local ok, id = pcall(SpawnObstacle, { Name = "InvisibleTarget", Group = "Standing", DestinationId = m.unit })
+			if ok and id then m.wp = id end
+		end
+		if m.wp then
+			Teleport({ Id = m.wp, OffsetX = x, OffsetY = y })
+			local t = Now()
+			if not m.moving or t - (m.lastMove or 0) > 150 then
+				local ok = pcall(Move, { Id = m.unit, DestinationId = m.wp, SuccessDistance = 12 })
+				m.moving, m.lastMove = ok, t
+				if ok then Count("moveCmd") end
+			end
+		end
+		-- falling behind (a dash the engine walk cannot follow, a slower start): pull 30% closer
+		if err > 60 then
+			Teleport({ Id = m.unit, OffsetX = cx + (x - cx) * 0.3, OffsetY = cy + (y - cy) * 0.3 })
+			Count("nudge")
+		end
+	else
+		if m.moving and err < 12 then
+			pcall(Stop, { Id = m.unit })
+			m.moving = false
+		end
+		if not m.moving and math.abs(EnemyLogic.AngleDelta(Ang(m.unit), a)) > 3 then
+			pcall(SetAngle, { Id = m.unit, Angle = a })
+		end
+	end
+end
+
+local function GuestTick(t)
+	if not state.ready or not Following() then return end
+	local rt = RenderTime()
+	-- events due
+	local q = state.queue
+	while q[1] and q[1].lt <= rt do
+		local ev = table.remove(q, 1)
+		local ok, err = pcall(PLAY[ev.kind], ev.d)
+		if not ok then log("guest: %s %s failed: %s", ev.kind, tostring(ev.d.n), tostring(err)) end
+	end
+	local now = Now()
+	for n, m in pairs(state.mirrors) do
+		if not m.e.IsDead then
+			local ok, err = pcall(MoveMirror, m, rt)
+			if not ok and not m.moveErr then
+				m.moveErr = true
+				log("guest: moving mirror %d failed: %s", n, tostring(err))
+			end
+			-- not in the host's snapshots for long: the host has no such enemy
+			if state.lastSnapAt > 0 and now - m.lastSeen > ORPHAN_REMOVE_MS and now - m.born > ORPHAN_REMOVE_MS then
+				log("guest: mirror %d %s not in the host's snapshots for %d ms: removed (orphan)", n, tostring(m.e.Name),
+					now - m.lastSeen)
+				Count("orphanRemoved")
+				MirrorDie(n, m, true)
+			end
+		end
+	end
+	-- host enemies without a mirror: ask for the list again
+	local missing = 0
+	for _, since in pairs(state.missingSince) do
+		if now - since > MISSING_GRACE_MS then missing = missing + 1 end
+	end
+	if missing > 0 and now - state.lastSyncReq > SYNC_REQ_MIN_MS then
+		state.lastSyncReq = now
+		Count("syncReqMissing")
+		log("guest: %d host enemies without a mirror for > %d ms: EnemySyncReq", missing, MISSING_GRACE_MS)
+		Send("EnemySyncReq", {}, true)
+	end
+end
+
+---------------------------------------------------------------- guest: encounter
+
+local function OnEncounterStart(d, session)
+	if session.role ~= "guest" or d.p ~= 1 or not Following() then return end
+	local room = CurrentRun and CurrentRun.CurrentRoom
+	local enc = room and room.Encounter
+	log("guest: EncounterStart %s (serial %s, this PC on %s; local encounter %s)", tostring(d.nm), tostring(d.r),
+		tostring(state.serial), tostring(enc and enc.Name))
+	if d.r ~= state.serial or not enc then return end
+	enc.InProgress = true
+	enc.Completed = false
+	if enc.EncounterType ~= "NonCombat" then
+		pcall(ShowSuperMeter)
+		if not enc.DelayedStart then
+			thread(function()
+				local ok, err = pcall(StartEncounterEffects, CurrentRun)
+				log("guest: StartEncounterEffects for this PC's hero: %s", ok and "done" or tostring(err))
+			end)
+		end
+	end
+	Count("encounterStart")
+end
+
+local function OnEncounterEnd(d, session)
+	if session.role ~= "guest" or d.p ~= 1 or not Following() then return end
+	local room = CurrentRun and CurrentRun.CurrentRoom
+	local enc = room and room.Encounter
+	local mine, theirs = {}, {}
+	for n in pairs(state.mirrors) do mine[n] = true end
+	local orphans, missing = {}, {}
+	for _, n in ipairs(d.live or {}) do
+		theirs[n] = true
+		if not mine[n] then missing[#missing + 1] = n end
+	end
+	for n in pairs(mine) do
+		if not theirs[n] then orphans[#orphans + 1] = n end
+	end
+	log("guest: EncounterEnd %s (serial %s): host enemies alive %d, mirrors %d; mirrors without a host enemy %d, host "
+		.. "enemies without a mirror %d", tostring(d.nm), tostring(d.r), #(d.live or {}), TableLength and TableLength(mine) or 0,
+		#orphans, #missing)
+	if d.r ~= state.serial or not enc then return end
+	enc.Completed = true
+	enc.InProgress = false
+	if enc.ClearTime == nil and type(_worldTime) == "number" then enc.ClearTime = _worldTime - (enc.StartTime or _worldTime) end
+	Count("encounterEnd")
+	if SyncRoom.StandUpIfDown then SyncRoom.StandUpIfDown("encounter end") end
+	thread(function()
+		local ok, err = pcall(EndEncounterEffects, CurrentRun, room, enc)
+		log("guest: EndEncounterEffects for this PC's hero: %s", ok and "done" or tostring(err))
+	end)
+end
+
+---------------------------------------------------------------- room changes (from SyncRoom)
+
+-- Host: every LoadMap (before the capture): a new map serial.
+function SyncEnemy.OnHostLoadMap(map)
+	if Session().role ~= "host" then return end
+	RoomSummary("left for " .. tostring(map))
+	state.roomMap = map
+	state.serial = state.serial + 1
+	state.enemies = {}
+	state.spawned = {}
+	state.flips = {}
+	state.ids:Clear()
+end
+
+function SyncEnemy.HostSerial() return state.serial end
+
+-- Guest: a follow starts (the units of the old map go with the LoadMap).
+function SyncEnemy.OnGuestFollow(meta)
+	RoomSummary("follow to " .. tostring(meta and meta.map))
+	state.roomMap = meta and meta.map
+	for _, m in pairs(state.mirrors) do DestroyWaypoint(m) end
+	state.mirrors = {}
+	state.ids:Clear()
+	state.queue = {}
+	state.dying = {}
+	state.missingSince = {}
+	state.lastSnapNets, state.lastSnapAt = {}, 0
+	state.ready = false
+	state.clock:Reset()
+	state.serial = tonumber(meta and meta.es) or state.serial
+	for r in pairs(state.future) do
+		if r < state.serial then state.future[r] = nil end
+	end
+end
+
+-- Guest: the followed map has loaded.
+function SyncEnemy.OnGuestMapLoaded(map)
+	state.ready = true
+	if not InRunRoom(map) then
+		state.future = {}
+		return
+	end
+	local f = state.future[state.serial] or {}
+	state.future = {}
+	for _, ev in ipairs(f) do
+		if ev.kind == "spawn" and ev.d.sy then PlaySpawn(ev.d) else Enqueue(ev.kind, ev.d) end
+	end
+	state.lastSyncReq = Now()
+	Send("EnemySyncReq", {}, true)
+	log("guest: map %s loaded (serial %d): %d buffered enemy message(s); EnemySyncReq sent", tostring(map), state.serial, #f)
+end
+
+-- Host: a guest that loaded the host's save is on the host's map already (no
+-- follow): it gets the room id ("EnemyRoom"), then asks for the enemies itself.
+function SyncEnemy.OnSameMapRequest(peer, playerId)
+	if Send("EnemyRoom", { map = SyncRoom.state.map, t = Now() }, true, peer) then
+		log("host: EnemyRoom (serial %d, map %s) sent to player %s", state.serial, tostring(SyncRoom.state.map),
+			tostring(playerId))
+	end
+end
+
+local function OnEnemyRoom(d, session)
+	if session.role ~= "guest" or d.p ~= 1 or not Following() then return end
+	if d.map ~= SyncRoom.state.map then
+		log("guest: EnemyRoom for %s, this PC is on %s: ignored", tostring(d.map), tostring(SyncRoom.state.map))
+		return
+	end
+	SyncEnemy.OnGuestFollow({ es = d.r, map = d.map })
+	SyncEnemy.OnGuestMapLoaded(d.map)
+end
+
+---------------------------------------------------------------- wrappers
+
+local function Wrap(name, fn)
+	local base = _G[name]
+	if type(base) ~= "function" then
+		log("cannot wrap %s: not defined", name)
+		return false
+	end
+	_G[name] = function(...) return fn(base, ...) end
+	return true
+end
+
+local function IsMirror(t) return type(t) == "table" and t.HadesOnlineMirror ~= nil end
+
+-- A weapon of the hero's own (its equipped weapons and their linked weapons, the cast).
+local function HeroWeapon(hero, name)
+	if type(name) ~= "string" or type(hero) ~= "table" or type(hero.Weapons) ~= "table" then return false end
+	if hero.Weapons[name] then return true end
+	local sets = WeaponSets and WeaponSets.HeroWeaponSets or {}
+	for w in pairs(hero.Weapons) do
+		for _, linked in ipairs(sets[w] or {}) do
+			if linked == name then return true end
+		end
+	end
+	return false
+end
+
+local function ScalarArgs(args, skip)
+	local o
+	for k, v in pairs(args) do
+		local tv = type(v)
+		if type(k) == "string" and not skip[k] and (tv == "number" or tv == "string" or tv == "boolean") then
+			o = o or {}
+			o[k] = v
+		end
+	end
+	return o
+end
+
+local FIRE_SKIP = { Weapon = true, Id = true, DestinationId = true }
+local ANIM_SKIP = { Name = true, DestinationId = true, Id = true }
+
+local function Install()
+	if state.installed then return end
+	state.installed = true
+	-- host: which units SpawnUnit made (the others are the map's pre-placed units)
+	Wrap("SpawnUnit", function(base, args, ...)
+		local id = base(args, ...)
+		if id and IsHost() and type(args) == "table" then
+			state.spawned[id] = { act = args.DoActivatePresentation and true or false,
+				byEnemy = state.settingUp == nil and ActiveEnemies ~= nil and ActiveEnemies[args.DestinationId] ~= nil }
+		end
+		return id
+	end)
+	Wrap("FlipHorizontal", function(base, args, ...)
+		if IsHost() and state.settingUp and type(args) == "table" and args.Id == state.settingUp.ObjectId then
+			state.flips[args.Id] = true
+		end
+		return base(args, ...)
+	end)
+	-- host: fires and animations of enemies
+	Wrap("FireWeaponFromUnit", function(base, args, ...)
+		if type(args) == "table" and args.Id and IsHost() then
+			local n = state.ids:Net(args.Id)
+			local e = n and state.enemies[n]
+			if e and not e.IsDead and GuestCount() > 0 then
+				local x, y = Loc(args.Id)
+				local d = { n = n, w = args.Weapon, x = x, y = y, a = Ang(args.Id), t = Now(), o = ScalarArgs(args, FIRE_SKIP) }
+				local dest = args.DestinationId
+				if dest == nil then
+					-- nothing
+				elseif dest == args.Id then
+					d.ts = 1
+				else
+					local hero = CoopPlayers.GetHeroByUnit(dest)
+					local coop = hero and CoopPlayers.GetPlayerByHero(hero)
+					if coop then
+						d.tp = Online.NetIdOfCoop(coop)
+					elseif state.ids:Net(dest) then
+						d.tn = state.ids:Net(dest)
+					else
+						d.tid = dest
+						d.tx, d.ty = Loc(dest)
+					end
+				end
+				if Send("EnemyFire", d, true) then
+					Count("fireSent")
+					if C("fireSent", true) <= 25 then
+						log("host: EnemyFire %d %s %s -> %s", n, tostring(e.Name), tostring(args.Weapon),
+							d.tp and ("player " .. d.tp) or d.tn and ("enemy " .. d.tn) or d.ts and "self"
+							or d.tid and ("object " .. tostring(d.tid)) or "none")
+					end
+				end
+			end
+		end
+		return base(args, ...)
+	end)
+	for _, name in ipairs({ "SetAnimation", "CreateAnimation" }) do
+		local kind = name == "SetAnimation" and "s" or "c"
+		Wrap(name, function(base, args, ...)
+			if type(args) == "table" and args.DestinationId and IsHost() and args.Name then
+				local n = state.ids:Net(args.DestinationId)
+				local e = n and state.enemies[n]
+				if e and GuestCount() > 0 then
+					if Send("EnemyAnim", { n = n, k = kind, nm = args.Name, t = Now(), o = ScalarArgs(args, ANIM_SKIP) }, true) then
+						Count("animSent")
+					end
+				end
+			end
+			return base(args, ...)
+		end)
+	end
+	-- host: the game's kill of an enemy
+	Wrap("KillEnemy", function(base, victim, triggerArgs, ...)
+		if type(victim) == "table" and victim.HadesOnlineNet and Session().role == "host" then
+			local ok, err = pcall(HostDeath, victim.HadesOnlineNet, victim, false, triggerArgs)
+			if not ok then log("host: EnemyDeath failed: %s", tostring(err)) end
+		end
+		return base(victim, triggerArgs, ...)
+	end)
+	-- every PC: puppets' hits count nowhere; guest: own hits on mirrors become EnemyHit
+	Wrap("Damage", function(base, victim, triggerArgs, ...)
+		if type(triggerArgs) ~= "table" or type(victim) ~= "table" then return base(victim, triggerArgs, ...) end
+		if triggerArgs.HadesOnlineHit then return base(victim, triggerArgs, ...) end
+		local attacker = triggerArgs.AttackerTable
+		local online = CoopPlayers.OnlinePuppets and not Session().offlineTest
+		if online and attacker ~= nil and CoopPlayers.IsOtherPlayerHero(attacker) and not CoopPlayers.IsPlayerHero(victim) then
+			Count("puppetHit")
+			state.ledger:Count(Online.NetIdOfCoop(CoopPlayers.GetPlayerByHero(attacker) or 2), "puppet",
+				triggerArgs.DamageAmount)
+			if C("puppetHit", true) <= 10 then
+				log("%s: a puppet's hit on %s (%s, %s dmg) deals 0", Session().role == "host" and "host" or "guest",
+					tostring(victim.Name), tostring(triggerArgs.SourceWeapon), tostring(triggerArgs.DamageAmount))
+			end
+			return
+		end
+		if victim.HadesOnlineNet and attacker ~= nil and attacker == CoopPlayers.GetHero(1) then
+			-- host: its own hero's hits, logged to compare with the guests' EnemyHit amounts
+			local results = { base(victim, triggerArgs, ...) }
+			Count("hostHeroHit")
+			if C("hostHeroHit", true) <= 25 then
+				log("host: own hero hit: %s dmg %s%s on %d %s (health+armour now %s)", tostring(triggerArgs.SourceWeapon),
+					tostring(triggerArgs.DamageAmount), triggerArgs.IsCrit and " crit" or "", victim.HadesOnlineNet,
+					tostring(victim.Name), tostring((victim.Health or 0) + (victim.HealthBuffer or 0)))
+			end
+			return table.unpack(results)
+		end
+		if IsMirror(victim) then
+			local me = CoopPlayers.GetHero(1)
+			if attacker == nil or attacker ~= me or victim.IsDead or not HeroWeapon(me, triggerArgs.SourceWeapon) then
+				-- not this PC's hero's own weapon: e.g. falling rubble or a trap that the
+				-- game credits to the hero runs on the host too (counted there once)
+				Count("mirrorHitIgnored")
+				if attacker == me and C("mirrorHitIgnored", true) <= 5 then
+					log("guest: a hit on mirror %s by %s (attacker this PC's hero) is not this hero's weapon: not sent",
+						tostring(victim.HadesOnlineMirror), tostring(triggerArgs.SourceWeapon or triggerArgs.EffectName))
+				end
+				return
+			end
+			state.hitCapture = { victim = victim, amount = nil }
+			local results = { pcall(base, victim, triggerArgs, ...) }
+			local cap = state.hitCapture
+			state.hitCapture = nil
+			if not results[1] then
+				log("guest: Damage on mirror %s failed: %s", tostring(victim.HadesOnlineMirror), tostring(results[2]))
+				return
+			end
+			if cap.amount and cap.amount > 0 then
+				local d = { n = victim.HadesOnlineMirror, d = cap.amount, w = triggerArgs.SourceWeapon, pj = triggerArgs.SourceProjectile,
+					c = triggerArgs.IsCrit and 1 or nil }
+				if Send("EnemyHit", d, true) then
+					Count("hitSent")
+					Count("hitSentDmg", cap.amount)
+					state.ledger:Count(Online.LocalPlayerId(), "sent", cap.amount)
+					if C("hitSent", true) <= 25 or C("hitSent") % 50 == 0 then
+						log("guest: EnemyHit sent: %s dmg %s%s on mirror %d %s (host health %s)", tostring(d.w),
+							tostring(d.d), d.c and " crit" or "", d.n, tostring(victim.Name), tostring(victim.Health))
+					end
+				end
+			end
+			return table.unpack(results, 2)
+		end
+		return base(victim, triggerArgs, ...)
+	end)
+	Wrap("ProcessHealthBuffer", function(base, enemy, args, ...)
+		local cap = state.hitCapture
+		if cap and cap.victim == enemy then
+			cap.amount = args and args.DamageAmount
+			return true -- the mirror's health and armour are the host's: untouched here
+		end
+		if IsMirror(enemy) then return true end
+		local ap = state.applyHit
+		if ap and ap.victim == enemy then
+			ap.reached = true
+			ap.amount = args and args.DamageAmount
+		end
+		return base(enemy, args, ...)
+	end)
+	-- host: an applied EnemyHit is the guest's final amount (multipliers were applied there)
+	Wrap("CalculateDamageMultipliers", function(base, attacker, victim, ...)
+		local ap = state.applyHit
+		if ap and ap.victim == victim then return 1 end
+		return base(attacker, victim, ...)
+	end)
+	Wrap("CalculateDamageAdditions", function(base, attacker, victim, ...)
+		local ap = state.applyHit
+		if ap and ap.victim == victim then return 0 end
+		return base(attacker, victim, ...)
+	end)
+	Wrap("CalculateLifestealModifiers", function(base, attacker, victim, ...)
+		local ap = state.applyHit
+		if ap and ap.victim == victim then return end
+		return base(attacker, victim, ...)
+	end)
+	-- guest: a mirror dies only by the host's EnemyDeath
+	Wrap("Kill", function(base, victim, triggerArgs, ...)
+		if IsMirror(victim) and not state.dying[victim.ObjectId] then
+			Count("mirrorKillRefused")
+			if C("mirrorKillRefused", true) <= 5 then
+				log("guest: Kill(%s mirror %s) refused: the host decides enemy deaths", tostring(victim.Name),
+					tostring(victim.HadesOnlineMirror))
+			end
+			return
+		end
+		return base(victim, triggerArgs, ...)
+	end)
+	-- host: the room's encounter start / end
+	Wrap("StartEncounter", function(base, currentRun, currentRoom, currentEncounter, ...)
+		if IsHost() and InRunRoom() and currentRoom and currentEncounter and currentEncounter == currentRoom.Encounter then
+			Send("EncounterStart", { nm = currentEncounter.Name, ty = currentEncounter.EncounterType, t = Now() }, true)
+			log("host: EncounterStart %s (%s), serial %d", tostring(currentEncounter.Name),
+				tostring(currentEncounter.EncounterType), state.serial)
+		end
+		return base(currentRun, currentRoom, currentEncounter, ...)
+	end)
+	Wrap("EndEncounterEffects", function(base, currentRun, currentRoom, currentEncounter, ...)
+		if Session().role == "host" and currentRoom and currentEncounter and currentEncounter == currentRoom.Encounter
+			and InRunRoom() then
+			if SyncRoom.StandUpIfDown then SyncRoom.StandUpIfDown("encounter end") end
+			local live = LiveNets()
+			if IsHost() then
+				Send("EncounterEnd", { nm = currentEncounter.Name, live = live, t = Now() }, true)
+			end
+			log("host: EncounterEnd %s, serial %d, %d enemies still alive", tostring(currentEncounter.Name), state.serial, #live)
+		end
+		return base(currentRun, currentRoom, currentEncounter, ...)
+	end)
+	log("installed: host spawn/snapshot/anim/fire/death/encounter, guest mirrors (move mode %s, render delay %d ms, "
+		.. "snapshots %d Hz), hit rules", MOVE_MODE, RENDER_DELAY_MS, SNAP_HZ)
+end
+SyncEnemy.Install = Install
+
+-- Host: SyncRoom's SetupEnemyObject wrapper calls these around the base call.
+function SyncEnemy.BeginSetup(enemy) state.settingUp = type(enemy) == "table" and enemy or nil end
+function SyncEnemy.EndSetup() state.settingUp = nil end
+
+---------------------------------------------------------------- stats, tick
+
+local function StatsLog(t)
+	if t - state.lastStats < STATS_LOG_MS then return end
+	state.lastStats = t
+	local s = Session()
+	if s.role == "host" then
+		if C("spawnSent") == 0 and C("hitApplied") + C("hitRefused") + C("puppetHit") == 0 then return end
+		log("stats host: serial %d, %d live enemies with net ids; spawns sent %d, deaths sent %d (despawn %d), fires %d, anims "
+			.. "%d, snaps %d (%.1f Hz in this room, %s bytes); hits: %s", state.serial, state.ids:Count(), C("spawnSent"),
+			C("deathSent"), C("despawnSent"), C("fireSent"), C("animSent"), C("snapSent"), SNAP_HZ, state.snapBytes:Text(),
+			state.ledger:Text())
+	elseif s.role == "guest" then
+		if C("mirrorMade") == 0 and C("snapRecv") == 0 then return end
+		local orphans = 0
+		for n, m in pairs(state.mirrors) do
+			if state.lastSnapAt > 0 and not state.lastSnapNets[n] then orphans = orphans + 1 end
+		end
+		local missing = 0
+		for _ in pairs(state.missingSince) do missing = missing + 1 end
+		log("stats guest: serial %d ready %s, mirrors %d (made %d, died %d, despawn %d, orphans now %d), host enemies "
+			.. "without a mirror now %d, queue %d; fires played %d (unknown %d), anims %d; snaps recv %d; position error "
+			.. "(mirror vs interpolated stream) room %s; clock offset %s ms; hits: %s", state.serial, tostring(state.ready),
+			state.ids:Count(), C("mirrorMade"), C("mirrorDied"), C("mirrorGone"), orphans, missing, #state.queue,
+			C("firePlayed"), C("fireUnknown"), C("animPlayed"), C("snapRecv"), state.roomPosErr:Text(),
+			state.clock.offset and string.format("%.0f", state.clock.offset) or "?", state.ledger:Text())
+	end
+end
+
+-- Decision 21 downed rule: another player is up in this room (its latest HeroSnap
+-- is on this map, recent, not dead).
+local function RemoteUp(map)
+	if not SyncHero then return false end
+	local now = OnlineTimeMs()
+	for _, id in ipairs(Session():RemotePlayerIds()) do
+		local ps = SyncHero.state.players[id]
+		local snap = ps and ps.remoteSnap
+		if snap and snap.map == map and not snap.dead and now - (ps.snapAt or 0) < 10000 then return true end
+	end
+	return false
+end
+SyncEnemy.RemoteUp = RemoteUp
+
+-- Every PC: a remote player's HeroSnap says down -> its puppet lies down and the
+-- host's enemy AI skips it (EnemyAiHooks.getNearestHero reads HadesOnlineDown).
+local function PuppetsDown()
+	if not SyncHero then return end
+	for coop, puppet in CoopPlayers.AdditionalHeroesIterator() do
+		local id = Online.NetIdOfCoop(coop)
+		local ps = SyncHero.state.players[id]
+		local down = ps and ps.remoteSnap and ps.remoteSnap.dead and true or false
+		if (puppet.HadesOnlineDown or false) ~= down then
+			puppet.HadesOnlineDown = down
+			if puppet.ObjectId and CoopPlayers.PuppetsReady then
+				pcall(SetAnimation, { Name = down and "ZagreusDeadStartBlood" or "ZagreusLanding", DestinationId = puppet.ObjectId })
+			end
+			log("player %d is %s: its puppet %s%s", id, down and "DOWN" or "up again", down and "lies down" or "stands up",
+				down and (Session().role == "host" and ", the enemies stop targeting it" or "") or "")
+		end
+	end
+end
+
+function SyncEnemy.Tick()
+	if not state.installed then return end
+	pcall(PuppetsDown)
+	local t = Now()
+	local s = Session()
+	if s.role == "host" then
+		local ok, err = pcall(HostTick, t)
+		if not ok then log("host tick: %s", tostring(err)) end
+	elseif Following() then
+		local ok, err = pcall(GuestTick, t)
+		if not ok then log("guest tick: %s", tostring(err)) end
+	end
+	StatsLog(t)
+end
+
+---------------------------------------------------------------- init
+
+function SyncEnemy.Init(syncRoom, syncHero)
+	SyncRoom = syncRoom
+	SyncHero = syncHero
+	SyncRoom.Hooks = SyncRoom.Hooks or {}
+	SyncRoom.Hooks.Install = Install
+	SyncRoom.Hooks.OnHostLoadMap = SyncEnemy.OnHostLoadMap
+	SyncRoom.Hooks.HostSerial = SyncEnemy.HostSerial
+	SyncRoom.Hooks.OnGuestFollow = SyncEnemy.OnGuestFollow
+	SyncRoom.Hooks.OnGuestMapLoaded = SyncEnemy.OnGuestMapLoaded
+	SyncRoom.Hooks.OnHostEnemySetup = SyncEnemy.OnHostEnemySetup
+	SyncRoom.Hooks.BeginSetup = SyncEnemy.BeginSetup
+	SyncRoom.Hooks.EndSetup = SyncEnemy.EndSetup
+	SyncRoom.RemoteUp = RemoteUp
+	SyncRoom.Hooks.OnSameMapRequest = SyncEnemy.OnSameMapRequest
+	Online.Handlers.EnemyRoom = OnEnemyRoom
+	Online.Handlers.EnemySpawn = function(d, s) GuestEvent("spawn", d, s) end
+	Online.Handlers.EnemyFire = function(d, s) GuestEvent("fire", d, s) end
+	Online.Handlers.EnemyAnim = function(d, s) GuestEvent("anim", d, s) end
+	Online.Handlers.EnemyDeath = function(d, s) GuestEvent("death", d, s) end
+	Online.Handlers.EnemySnap = OnSnap
+	Online.Handlers.EnemyHit = OnEnemyHit
+	Online.Handlers.EnemySyncReq = OnSyncReq
+	Online.Handlers.EncounterStart = OnEncounterStart
+	Online.Handlers.EncounterEnd = OnEncounterEnd
+	if SyncRoom.state.installed then Install() end
+	Online.Ticker.Add("enemy", SyncEnemy.Tick)
+	log("initialised (role %s; snapshots %d Hz, render delay %d ms, move mode %s, teleport above %d)",
+		tostring(Session().role), SNAP_HZ, RENDER_DELAY_MS, MOVE_MODE, TELEPORT_DISTANCE)
+end
+
+return SyncEnemy

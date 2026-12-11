@@ -133,7 +133,7 @@ target_link_libraries(HadesOnline PRIVATE ho_core ho_coop ho_detours)
 
 # Native self-test (no game needed); binds the shim to a real Lua 5.2.
 add_executable(net_selftest tests/net_selftest.cpp tests/LuaApiReal.cpp tests/InputTest.cpp tests/SessionTest.cpp tests/SaveTest.cpp tests/SteamTest.cpp
-    tests/RoomTest.cpp)
+    tests/RoomTest.cpp tests/EnemyTest.cpp)
 target_link_libraries(net_selftest PRIVATE ho_core ho_lua52)
 target_compile_definitions(net_selftest PRIVATE
     HO_SELFTEST_LUA="${CMAKE_CURRENT_SOURCE_DIR}/../mod/HadesOnline/SelfTest.lua"

@@ -66,6 +66,9 @@ local function Load()
 		-- M2 stage 1 (decision 21): follow the host's map.
 		local SyncRoom = ModRequire "scripts/net/SyncRoom.lua"
 		SyncRoom.Init()
+		-- M2 stage 2 (decisions 21, 22): enemy mirroring.
+		local SyncEnemy = ModRequire "scripts/net/SyncEnemy.lua"
+		SyncEnemy.Init(SyncRoom, SyncHero)
 		-- Dev switches autopilot.flag / devdown.flag (one-PC tests only).
 		local DevAutopilot = ModRequire "scripts/net/DevAutopilot.lua"
 		DevAutopilot.Init()

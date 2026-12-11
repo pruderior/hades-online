@@ -25,7 +25,7 @@
 --     (CoopPlayers.InteractionAllowed), PuppetScope + invariant check around
 --     every creation / re-equip.
 --
--- Enemies/rooms are NOT synchronised in M1.
+-- Rooms: SyncRoom.lua (M2 stage 1); enemies: SyncEnemy.lua (M2 stage 2).
 --
 
 local Online = ModRequire "Online.lua"
@@ -429,7 +429,8 @@ local function InjectBlockReason(session, ps)
 	local snap = ps.remoteSnap
 	if not snap then return "no HeroSnap from the player yet" end
 	if ps.snapAt and OnlineTimeMs() - ps.snapAt > SNAP_STALL_MS then
-		return string.format("no HeroSnap for %d ms (stalled)", OnlineTimeMs() - ps.snapAt)
+		-- a fixed text: UpdateInject logs every change of the reason (with the ms in it: every frame)
+		return string.format("no HeroSnap for more than %d ms (stalled)", SNAP_STALL_MS)
 	end
 	if snap.map == nil or snap.map ~= state.map then
 		return string.format("player on map %s, this PC on %s", tostring(snap.map), tostring(state.map))
@@ -521,6 +522,15 @@ local function SetupPuppet(netId, hero)
 			ps.slotError = true
 			log("player %d: virtual pad slot %s refused: %s", netId, tostring(slot), tostring(err))
 		end
+	end
+	-- M2 stage 2 (decision 21): a puppet's health is its owner's; enemies' hits and
+	-- effects never land on it here (engine invulnerability, once per unit; the
+	-- coop fork's player (in)vulnerability calls leave puppets alone online).
+	if ps.invulUnit ~= hero.ObjectId then
+		ps.invulUnit = hero.ObjectId
+		local ok, err = pcall(SetInvulnerable, { Id = hero.ObjectId })
+		log("player %d: puppet unit %s made invulnerable on this PC (%s)", netId, tostring(hero.ObjectId),
+			ok and "ok" or tostring(err))
 	end
 	local bar = HealthBars.Ensure(netId, hero.ObjectId, Online.PlayerName(netId))
 	if bar and ps.remoteSnap then

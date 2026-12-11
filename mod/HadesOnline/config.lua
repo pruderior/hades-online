@@ -124,5 +124,10 @@ return {
 		CorrectionFactor = 0.3,    -- fraction of the error removed per snapshot
 		TeleportDistance = 300,    -- above this the puppet jumps to the snapshot
 		LoadoutCheckMs = 1000,
+		-- 0.6.0 (M2): the host's enemies on the guests' screens.
+		EnemySnapHz = 15,            -- enemy position/health snapshots per second (host)
+		EnemyRenderDelayMs = 100,    -- guests show enemies this far behind the host
+		EnemyMoveMode = "move",      -- "move" (walk animation) or "teleport"
+		EnemyTeleportDistance = 250, -- above this a guest's enemy jumps to its place
 	},
 }

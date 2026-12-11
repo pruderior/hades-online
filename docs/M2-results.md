@@ -1,0 +1,282 @@
+# M2 results
+
+## 0.6.0 stage 2: enemy mirroring (0.6.0-dev, protocol 7; 2026-12-11, 08:13-09:49, this PC)
+
+Two game instances on this PC (instance 1 = host on save slot 2, instance 2 = guest, IP
+127.0.0.1, no Steam). Logs, screenshots and the self-test log are in
+`docs/evidence/m2-stage2/` (`<session>-host-HadesOnline.log`, `<session>-guest-HadesOnline.2.log`).
+Facts about the game found on the way: `docs/M2-notes.md` section 10.
+
+### Summary
+
+* Works: every host enemy of a run room gets a mirror on the guest (encounter spawns,
+  pre-placed map units, enemies spawned by enemies, units made by projectiles, minibosses with
+  armour, the first boss); mirrors walk, play the host's animations and fire the host's weapons
+  at the guest's own hero; they die with the host's enemies; at every room end 0 mirrors and 0
+  host enemies were left over. A guest's own hits (real mouse input) reach the host as
+  `EnemyHit` and are the only damage the host's enemies take from that guest; sent =
+  applied + unknown in every room; the same weapon hit deals the same number on both PCs.
+  Puppets' hits deal 0 on both PCs. Mirror attacks hurt the guest's hero on the guest; the host
+  sees it through HeroSnap. Downed rule: guest down -> stands at the encounter end; host down
+  with the guest up -> encounter goes on, the guest finishes it, the host stands; everybody down
+  -> the shipped death flow, both in the House; a second run follows. Late join in the middle of
+  a combat room gets the live enemies; a guest leaving mid-combat does not disturb the host. The
+  room-start seed is the same on both PCs in every followed room.
+* Does not work / not done: the guest's own cast ammo lodged in a mirror (not tested: no cast
+  key found for the real-input test); status effects, knockback and boon effects of the guest on
+  enemies are not transferred (by design for M2); puppets' weapons still knock the host's enemies
+  back; after the host's Give Up the guest stays in the room alone with no message; the guest's
+  boss intro presentation fails (caught) because the boss table is the host's.
+* Bugs found by the tests and fixed in this stage (each seen in a log, fixed, then not seen
+  again): traps / blast cubes mirrored; a guest Lua update stopped by a script crash (mirrored
+  MineToss -> BloodMine without a table); rubble damage reported twice; reported hits that took
+  an enemy to 0 health without killing it; engine-made units taken for map units; per-room
+  counters falling back to the totals; a late joiner's Lua update stopped by a follow 0.5 s after
+  its save loaded; a log flood of the stall reason (stage 1 code).
+
+### Sessions
+
+| session | dev switches (host `autopilot.flag` / guest `devdown.2.flag`) | what drove the fight | used for |
+|---|---|---|---|
+| A | `mode=fight god=1 weapon=SwordWeapon timeout=150` / `nodown=1 god=1` | host: autopilot fires the host hero's sword (`FireWeaponFromUnit` on the hero, engine projectiles, `OnHit` -> `Damage`) every 0.3 s at the nearest required enemy; guest idle | A |
+| B0, B | `mode=idle god=1 kill=1 timeout=200` / `nodown=1 approach=1 weapon=SwordWeapon` | guest: **real mouse input** (hd.ps1 into instance 2: 100 x left button 80 ms down / 220 ms up per burst, cursor right of centre); dev: the guest's hero is teleported 110 units left of the nearest mirror every 0.8 s; host idle and invulnerable, `Kill()` after 200 s | B, C, F |
+| D | `mode=fight god=0 hostdown=3 alldown=5 runs=2` / `nodown=1 fight=1 dieonhostdown=1 dieroom=5` | both heroes by the autopilot's weapon fire; host not invulnerable | A (more rooms), D, E (2 runs), boss |
+| E0, E | `mode=idle god=1 kill=1 timeout=120` / `room=2 delay=8 approach=1` | host idle, `Kill()` after 120 s; guest stands next to mirrors without attacking | C, D (guest), E |
+| G | `mode=idle god=1 timeout=60` / `nodown=1 approach=1 god=1` | real keys into instance 2 (Q, right button) for the cast test | (cast not found) |
+
+The first session A attempt (08:16-08:30) found the trap and per-room counter defects and is
+not in the evidence; the second (08:31) found the BloodMine script crash; A is the third.
+
+### Item by item
+
+1. **Net ids and spawn.** `SyncEnemy.OnHostEnemySetup` after the stage-1 scaling (SyncRoom's
+   `SetupEnemyObject` wrapper): net id, `EnemySpawn` with name, position, angle, health / max,
+   `HealthBuffer`, the weapon `SelectWeapon` chose, elite attributes, `FlipHorizontal` seen
+   during the setup, speed, scale, activation presentation, and the map ObjectId for a unit
+   that `SpawnUnit` did not return and whose id is below 1000000. Guest: `SpawnUnit` (or this
+   map's own unit, `Activate`d) + `SetupEnemyObject(e, run, { IgnoreAI = true,
+   SkipSpawnVoiceLines = true })` on a copy of `EnemyData` with 48 spawn / death / AI script
+   fields removed, `RequiredKill = false`, `CanBeAggroed = false`, the host's rolls applied after;
+   `GameState.EnemySpawns` put back. Late / re-entering guests: `EnemySyncReq` after the
+   followed map loads (and `EnemyRoom` when the guest loaded the save on the host's map).
+   `host: EnemySpawn 44 HeavyRangedSplitterMiniboss (unit 1000001) at 7243,8663 health 1275/1275 armour 1325 ...`,
+   `guest: mirror 173 Harpy3 = unit 510595 (this map's pre-placed unit) [sync] at 6330,3969 health 8400/8400`.
+2. **EnemySnap.** 15.0 Hz, one unreliable message, 6 numbers per enemy; 31-114 bytes on
+   average per room, p95 up to 148 (A_Combat10, ~12 enemies at once), 297 bytes for 20 enemies
+   (self-test). Guest: host clock offset from the messages (min filter), 100 ms render delay,
+   linear interpolation, engine locomotion toward the interpolated point (table A/B/D column
+   "pos. error").
+3. **EnemyAnim.** `SetAnimation` / `CreateAnimation` with an enemy as destination; played at
+   the guest's render time. sent = played in every room (tables).
+4. **EnemyFire.** `FireWeaponFromUnit` with an enemy `Id`: weapon, where the enemy stands and
+   faces, the target as player / net id / itself / map object or point, the scalar arguments.
+   `guest: EnemyFire 173 Harpy3 HarpyLassoLunge at puppet of player 1`,
+   `guest: EnemyFire 2 Swarmer SwarmerMelee at this PC's hero`. sent = played in every room.
+5. **Damage.** Guest: `Damage` runs as shipped up to `ProcessHealthBuffer`, which records the
+   amount and leaves the mirror's health / armour alone; `EnemyHit {n, d, w, pj, c}` only for the
+   hero's own weapons. Host: `Damage` in the puppet's hero context with the multiplier functions
+   neutral, `SourceProjectile` / `AttackerWeaponData` set, `Kill` fallback. Puppets: `Damage`
+   with a puppet attacker and a non-player victim returns at once on every PC; puppet units are
+   `SetInvulnerable` on every PC (`player 2: puppet unit 39999 made invulnerable on this PC (ok)`),
+   the fork's player (in)vulnerability calls no longer touch puppets; `OnHit` on a puppet victim
+   was already dropped by the fork (`P2GodMode`).
+6. **EnemyDeath.** `KillEnemy` on the host (and `g=1` for enemies that left without a kill);
+   guest: death animation, `KillPresentation`, `Destroy` after `DestroyDelay`; no loot, money,
+   records. Cast ammo lodged in a mirror is dropped by `CheckAmmoDrop` in the code - **not
+   verified** (see "Not verified").
+7. **Encounter start / end.** `EncounterStart` from the host's `StartEncounter` for the room's
+   encounter, `EncounterEnd` from its `EndEncounterEffects` (with the list of live net ids);
+   guest: `StartEncounterEffects` / `EndEncounterEffects` for its own hero (`guest:
+   EndEncounterEffects for this PC's hero: done`), downed hero stands up, exits stay closed.
+8. **Downed rule.** Table D.
+9. **Seed.** RoomState `seed` = the host's `NextSeeds[1]` at its LoadMap; the guest's
+   `RandomInit` used the same seed in every followed room (session D: 5 of 5 compared,
+   e.g. -547256415, -713127156, 973070686). Pots and traps are set up on the guest (its own).
+10. **Out of scope.** Shop (A_Shop01: no enemies; the autopilot's door wait fixed), NPC room
+    A_Story01 (dialogue waits for the host's click; done by hand with hd.ps1 clicks on instance
+    1), Chaos rooms RoomSecret01/02 (no enemies, followed), Infernal trove RoomChallenge01
+    (11 enemies, all mirrored), miniboss A_MiniBoss04 (armour, engine-made fragments), first boss
+    A_Boss03 Tisiphone: intro dialogue clicked through on the host; boss and its support unit
+    mirrored (pre-placed map unit 510595), 46 fires mirrored, the host's hero died there by the
+    boss's real damage -> down (guest up) -> guest downed itself (dev) -> run over, both in the
+    House. On the guest the boss intro presentation raised a caught error
+    (`RoomPresentation.lua:5316: attempt to index local 'boss'`); the boss fight itself ran.
+11. **Measurements.** `[enemy]` lines: `ROOM host ...` / `ROOM guest ...` per room, `stats host`
+    / `stats guest` every 5 s, the first 25-40 spawns / fires / hits / deaths per room, every
+    refusal, `EncounterEnd` with the left-over comparison.
+12. **Self-test.** `[11]` in net_selftest (EnemyLogic.lua: id table, snapshot codec and size,
+    interpolation + host clock under jitter and loss, hit ledger, compile) and the protocol test
+    (stage-1 0.6.0-dev / protocol 6 refused both ways with the version-mismatch text):
+    `RESULT: PASS (50574 checks, 0 failed)` (`docs/evidence/m2-stage2/net_selftest.log`).
+
+### Test A: host fights, guest idle (session A; B and D below add rooms)
+
+Host: autopilot weapon fire (not keyboard input). Guest: idle, invulnerable (dev).
+"spawns" = EnemySpawn sent / mirrors made; "deaths" = EnemyDeath sent / mirrors removed (despawn
+in brackets); "fires", "anims" = sent / played; snapshots = sent / received, mean bytes;
+"pos. error" = mirror vs. interpolated stream on every guest frame (mean / p95 / max, units);
+"left" = host enemies alive / mirrors left at the room end.
+
+| room | spawns (pre, by enemies, sync) | deaths | fires | anims | snaps, bytes | pos. error | left |
+|---|---|---|---|---|---|---|---|
+| RoomOpening | 2/2 (0,0,0) | 2/2 | 0/0 | 2/2 | 392/392, 31.5 | 29.8 / 53.9 / 65.5 | 0/0 |
+| A_Combat14 | 3/3 (0,0,2) | 3/3 | 64/64 | 193/193 | 2166/2165, 53.7 | 20.5 / 57.6 / 65.4 | 0/0 |
+| A_Combat13 | 6/6 (0,0,2) | 6/6 | 5/5 | 42/42 | 430/430, 46.5 | 28.7 / 57.4 / 67.1 | 0/0 |
+| A_Combat04 | 7/7 (0,0,3) | 7/7 | 17/17 | 10/10 | 841/840, 57.7 | 13.7 / 55.0 / 67.8 | 0/0 |
+| RoomSecret01 (Chaos) | 0/0 | 0/0 | 0/0 | 0/0 | 163/163, 31.0 | - | 0/0 |
+| A_Combat12 | 10/10 (0,0,0) | 10/10 | 5/5 | 12/12 | 357/357, 59.1 | 16.3 / 57.3 / 65.5 | 0/0 |
+
+Session D (both heroes fight; enemies spawned by enemies, engine-made units, armour, boss):
+
+| room | spawns (pre, by enemies, engine-made, sync) | deaths | fires | anims | snaps, bytes | pos. error | left |
+|---|---|---|---|---|---|---|---|
+| RoomOpening | 2/2 (0,1,0,0) | 2/2 | 0/0 | 6/6 | 383/383, 31.8 | 8.6 / 27.9 / 27.9 | 0/0 |
+| A_Combat14 | 4/4 (0,0,0,2) | 4/4 | 0/0 | 4/4 | 212/212, 38.3 | 7.5 / 43.9 / 63.3 | 0/0 |
+| A_Combat15 | 8/8 (0,0,0,2) | 8/8 | 3/3 | 14/14 | 296/296, 44.4 | 15.1 / 56.3 / 78.2 | 0/0 |
+| RoomSimple01 | 7/7 | 7/7 | 24/24 | 65/65 | 1379/1378, 53.2 | 16.2 / 59.0 / 66.8 | 0/0 |
+| A_Combat07 | 6/6 (0,0,0,3) | 6/6 | 0/0 | 13/13 | 285/285, 44.0 | 23.1 / 56.8 / 65.2 | 0/0 |
+| A_MiniBoss04 | 4/4 (0,0,3,1) | 4/4 | 45/45 | 43/43 | 288/288, 45.9 | 23.4 / 63.3 / 69.2 | 0/0 |
+| A_Combat10 | 82/82 (0,35,0,0) | 82/82 | 28/28 | 300/300 | 939/939, 93.6 | 11.1 / 44.6 / 156.2 | 0/0 |
+| RoomChallenge01 | 11/11 | 11/11 | 41/41 | 51/51 | 1452/1451, 70.6 | 10.3 / 32.0 / 121.9 | 0/0 |
+| A_Combat20 | 15/15 (0,0,0,8) | 15/15 | 8/8 | 38/38 | 1461/1461, 49.2 | 31.8 / 43.3 / 93.9 | 0/0 |
+| A_Combat18 | 33/33 (0,0,0,12) | 33/33 | 8/8 | 45/45 | 1432/1431, 59.8 | 19.4 / 16.8* / 74.8 | 0/0 |
+| A_Boss03 (Tisiphone) | 2/2 (1,0,0,1) | 2/2 | 46/46 | 181/181 | 1607/1606, 49.3 | 12.0 / 56.1 / 407.9 | run over |
+| run 2: A_Combat19 | 6/6 | 6/6 | 0/0 | 0/0 | 1416/1415, 51.4 | 27.8 / 51.9 / 65.2 | 0/0 |
+| run 2: A_Combat13 | 13/13 (0,0,6,3) | 13/13 | 7/7 | 25/25 | 240/240, 57.4 | 18.8 / 60.0 / 71.2 | 0/0 |
+| run 2: A_Combat21 | 8/8 (0,0,1,2) | 7/7 (+1 despawn / +1) | 3/3 | 13/13 | 370/370, 41.8 | 17.3 / 58.8 / 65.6 | run over |
+
+\* p95 is over the last 2048 samples of the room, the mean over all of them.
+Armour: `HeavyRangedSplitterMiniboss` health 1275 + armour 1325 (B, D), fragments armour 20;
+guest hits took the armour first (`health+armour 2600 -> 2250 -> ... 1530`). No elite
+(`EliteAttributes`) enemy appeared in these Tartarus rooms (the save's heat had none): elite
+mirroring is in the code, **not verified**.
+
+### Test B: guest fights by real input, host idle (session B)
+
+Host idle and invulnerable (dev); enemies lose health only from `EnemyHit` (host `own hero hit`
+lines: none in session B) and the 200 s `Kill()` fallback (only in A_MiniBoss04, see below).
+
+| room | hits sent (dmg) | applied | refused | unknown | puppet hits on the host (dealt 0) | other hits on mirrors (dealt 0) |
+|---|---|---|---|---|---|---|
+| RoomOpening | 5 (500) | 5 | 0 | 0 | 94 | 0 |
+| A_Combat14 | 11 (1495) | 11 | 0 | 0 | 201 | 3 |
+| A_Combat07 | 8 (1415) | 8 | 0 | 0 | 26 | 0 |
+| A_Combat16 | 9 (1725) | 9 | 0 | 0 | 44 | 1 |
+| A_Combat19 | 8 (1120) | 8 | 0 | 0 | 78 | 0 |
+| A_Combat01 | 17 (2060) | 17 | 0 | 0 | 104 | 2 |
+| A_Combat03 | 21 (2630) | 21 | 0 | 0 | 108 | 4 |
+| A_MiniBoss04 | 7 (1070) | 7 | 0 | 0 | 1350 | 0 |
+
+In A_MiniBoss04 (before the engine-made-unit fix) the guest stood next to wrong units; the
+host's `Kill()` fallback ended the room after 200 s. Session D (autopilot weapon fire on both)
+adds 236 hits sent = 228 applied + 8 unknown (hits that arrived after the enemy reached 0
+health), 0 refused. Session B0 (before the `DisplayDamageText` fix): 8 hits applied to 0 health,
+enemies did not die, 382 later hits "unknown" - the defect described in M2-notes 10.3.
+
+Damage per hit, same weapon (Stygian Blade, same save), host's own hits (session D,
+`own hero hit`) vs. the guest's reported hits (B, D): SwordWeapon 60 (host 89x, guest 89x) and
+105 (host 38x, guest 91x); SwordWeapon2 80 (host 3x, guest 24x). The guest also sent
+SwordWeapon2 140 and SwordWeapon3 200 / 350 (dash-strike and third swing; the host's autopilot
+does not use them).
+
+### Test C: enemy attacks
+
+* Session E, RoomOpening: the guest's hero (standing next to mirrors, no attacks, not
+  invulnerable) went from 100/100 to 27/100 by mirror attacks; in A_Combat14 it had 6 when the
+  dev downing hit it. Session B screenshot `B0-roomopening-guest-fights-instance2.jpg`: guest
+  131/150 while the host's hero is at 150/150. The host's bar for the guest follows HeroSnap
+  (`D-guest-down-seen-on-host-instance1.jpg`: "Player 2 (down)").
+* Puppets: no damage line for a puppet victim on either PC (the fork drops `OnHit` for puppets;
+  the new `Damage` wrapper never saw one); puppet units are engine-invulnerable on both PCs.
+  Whether enemy effects (slow, knockback) reach a puppet unit was not measured.
+
+### Test D: downed rule
+
+| case | evidence |
+|---|---|
+| guest down -> stands at the encounter end | E, A_Combat14: `devdown: health 6 -> 0, KillHero` (dev call) 09:38:43 -> `the local hero went DOWN`; host: `player 2 is DOWN: its puppet lies down, the enemies stop targeting it`; 09:40:40 `EncounterEnd` -> `stands up with 50/100 health (encounter end)` |
+| host down with the guest up -> encounter goes on, host stands | D, A_Combat15 (dev `hostdown=3`): `host: the local hero went DOWN` 09:10:00, guest kept fighting, 09:10:04 `stands up with 75/150 health (encounter end)`; same in A_Combat07 09:12:08 -> 09:12:09 |
+| host down by real enemy damage | D, A_Boss03: Tisiphone took the host's hero to 0 (last Death Defiance used) -> `went DOWN` 09:22:58 (guest up) |
+| all down -> run over for everybody | D, A_Boss03: guest `dieonhostdown` (dev) 3 s later -> host `every player is down: the shipped death flow` 09:23:01 -> both followed to DeathArea (`follow done: map DeathArea ... (run over)`); again in run 2, A_Combat21 09:27:53 |
+
+### Test E: regression
+
+| case | result |
+|---|---|
+| map follow over 2 runs | D: run 1 (14 rooms, death) -> DeathArea -> RoomPreRun -> run 2 (`new run: new hero`) -> 5 rooms -> death -> DeathArea; every map followed |
+| late join in a combat room | E: guest started while the host's RoomOpening encounter ran; `EnemySyncReq ... 1 live enemies sent`, mirror made `[sync]`. E0 (before the fix): the guest followed 0.5 s after its save loaded and the courtyard's `UpdateWeaponKits` thread crashed its Lua update; fixed (no follow in the first 2 s of a map) |
+| re-join on the host's map | E: the guest loaded the host's save on A_Combat21 (host there, enemies alive): `EnemyRoom` -> 5 buffered + 3 live enemies made `[sync]` with their current health (30/120, 120/120, 90/120) |
+| guest leaves mid-combat | E, A_Combat21: instance 2 closed 6 s after the wave spawned (`x1.50 for 2 players` on those 3); host: `player 2 left ... its puppet removed`, room went on, `Kill()` at the timeout, exits opened; no further scaling lines (1 player) |
+| host Give Up | E: pause menu -> Give Up -> OK on the host: host at the main menu, session still hosting; guest: its 3 mirrors removed as despawns, it stays in the room alone, the host shown as stalled, no text on screen (`E-host-gave-up-*.jpg`) |
+
+### Test F: screenshots
+
+`F-A_Combat14-enemies-instance{1-host,2-guest}.jpg`, `F-A_Combat14-after-instance*.jpg`,
+`A-roomopening-spawn-instance*.jpg`, `D-house-after-alldown-instance*.jpg`,
+`D-A_Boss03-tisiphone-instance1-host.jpg`, `B0-roomopening-guest-fights-instance2.jpg`,
+`D-guest-down-seen-on-host-instance1.jpg`. The pairs are taken one after the other (focus
+switch, about 2 s apart), so enemies in a pair are at different moments.
+
+### Deviations from the design
+
+* Pots and **traps** (`DamageType == "Neutral"`: spike traps, blast cubes) are each PC's own,
+  like pots; not mirrored and not scaled.
+* Pre-placed = not returned by `SpawnUnit` **and** ObjectId < 1000000 (engine-made units are
+  spawned as new mirrors).
+* Mirror movement uses the engine's `Move` toward a waypoint (walk animation) with pulls /
+  teleports, not a teleport per frame; anims, fires and deaths are played at the same render
+  delay as the positions.
+* The guest reports the amount at `ProcessHealthBuffer` (after multipliers, before armour);
+  the mirror's health is never changed locally (not "computed then put back").
+* Only hits with one of the hero's own weapons are reported (rubble etc. run on both PCs).
+* New messages beyond the design: `EnemySyncReq` (guest -> host, after each followed map) and
+  `EnemyRoom` (host -> a guest that is on the host's map without a follow).
+* `OnlineSend` returns the encoded size as a second value; new `OnlineEncodedSize`.
+* Host stands up at `EndEncounterEffects` of the room's encounter (also its `EncounterEnd`).
+
+### Known defects
+
+* Host Give Up: the guest stays in the room with no host and no message (follows again only
+  when the host loads a map in a session).
+* Puppets' weapons still knock enemies back / interrupt them on the host (engine), although
+  their damage is 0.
+* Guest boss intro: caught error `RoomPresentation.lua:5316` (boss table) - no bar/intro text.
+* Snapshot positions of flying / teleporting bosses: up to 408 units off for a moment
+  (A_Boss03, teleport above 250 then).
+* NPC / boss dialogue on the host needs the host's input (shipped); the guest waits.
+* The guest's devdown test used a dev `KillHero` call; a guest going down by real damage alone
+  was not reached (it had 6 health left).
+* A guest instance created `HadesOnline\Guest.v.sav.bak` during the session (removed at the end;
+  it is not in the backup).
+
+### Not verified
+
+* Guest's cast ammo lodged in a mirror coming back (item 6): Q fired the bow's special
+  (BowSplitShot, 3 hits sent / applied), right button fired nothing; no cast happened.
+* Elite (`EliteAttributes`) mirrors; `RandomFlipHorizontal` / speed / scale rolls (sent when
+  rolled; not checked on screen).
+* Pots / props matching between the PCs beyond the equal seeds (no per-object comparison).
+* Enemy status effects / knockback on puppets; 3-4 players; two PCs over a real network.
+* Real keyboard / mouse input on the host's side (the host always fought by autopilot weapon
+  fire or stood idle).
+
+### Files changed
+
+`mod/HadesOnline/init.lua`, `config.lua`, `scripts/net/{SyncEnemy.lua (new), EnemyLogic.lua (new),
+SyncRoom.lua, SyncHero.lua, Session.lua, DevAutopilot.lua}`, `scripts/coop/HeroContextWrapper.lua`,
+`scripts/coop/hooks/{EnemyAiHooks.lua, VulnerabilityHooks.lua}`,
+`native/src/lua/LuaBindings.cpp`, `native/tests/{EnemyTest.cpp (new), SessionTest.cpp,
+TestUtil.h, net_selftest.cpp}`, `native/CMakeLists.txt`, `docs/M2-notes.md`, `docs/M2-results.md`,
+`docs/evidence/m2-stage2/*`.
+
+### End state
+
+All Hades processes closed; `tools\deploy.ps1` without switches ("dev switches: none"), 0
+`*.flag` in `Content\Mods\HadesOnline`, deployed `config.lua` equal to the repo's;
+`net_selftest.exe` `RESULT: PASS (50574 checks, 0 failed)`. Saves: slot 2, `HadesOnline\Guest.*`
+and `activeProfile` restored from `C:\Users\89718\workspace\m2s2-backup-20261211` and equal to
+the hashes taken before the tests; `Profile1.sav`
+228274ee360401312845673b15d42f6ee39fa36d589fac4a7a222122fa3ea7d1, `Profile1_Temp.sav`
+68d6f2bcb95cdaf2e9c3130a237a480642c74d4a10ae7c808f235b54869d9aac, `Profile1.v.sav` unchanged
+(2023-05-28 20:09:33), `activeProfile` `53 47 42 31 08 00 00 00 50 72 6F 66 69 6C 65 31`, no
+slot 3/4 files.

@@ -25,6 +25,19 @@ function HeroContextWrapper.WrapTriggerHero(name, argField)
         local hook = function(triggerArgs)
             local hero = triggerArgs[argField]
 
+            -- HadesOnline (M2 stage 2): on a guest, a unit made by a mirrored enemy
+            -- weapon (e.g. MineToss -> BloodMine) is removed at once (the host's copy is
+            -- mirrored); a weapon the engine still fires for it arrives without an owner
+            -- table, and the shipped handlers index OwnerTable -> "Script Crash" stopped
+            -- the guest's whole Lua update (seen in A_Combat24). Online, skip those.
+            if hero == nil and argField == "OwnerTable" and CoopPlayers.OnlinePuppets then
+                if OnlineLog then
+                    OnlineLog(string.format("[coop] %s for unit %s without a Lua table: handler skipped", name,
+                        tostring(triggerArgs.OwnerId or triggerArgs.triggeredById)))
+                end
+                return
+            end
+
             if CoopPlayers.IsPlayerHero(hero) then
                 HeroContext.RunWithHeroContext(hero, fun, triggerArgs)
             else

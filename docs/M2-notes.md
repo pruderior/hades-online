@@ -198,3 +198,103 @@ compared to the map load. The run grows slowly because rooms in `RoomHistory` ar
   (5) any `SpawnObstacle{Attach}` on a unit that may be gone crashes the engine (see 7);
   (6) `RandomSetNextInitSeed` / `GetGlobalRng` - send the host's seed with RoomState so room
   starts that use RNG (breakables, props, reward stores) agree.
+
+## 10. 0.6.0 stage 2 (enemy mirroring): facts found
+
+Written during M2 stage 2 (0.6.0-dev, protocol 7, 2026-12-11), two game instances on this PC,
+127.0.0.1. Script references as above. Evidence in `docs/evidence/m2-stage2`; results in
+`docs/M2-results.md`.
+
+### 10.1 What is an "enemy"
+
+* `SetupEnemyObject` is also called for things that are not fighters:
+  `SetupPreActivatedEnemies` (RoomManager.lua 2226) walks every `EnemyData` name, so pots
+  (`Breakable*`), spike traps (`SpikeTrap`), blast cubes (`BlastCubeFused`, MaxHealth 9999) and
+  the other traps go through it. All traps inherit `BaseTrap` -> `IsNeutral`
+  (`DamageType = "Neutral"`, EnemyData.lua 4 / 26229). Stage 2 treats `Breakable*` and
+  `DamageType == "Neutral"` as each PC's own things (set up on the guest too, never
+  mirrored, no health scaling). The first test mirrored them: a spike trap has no MaxHealth
+  and the autopilot fought a blast cube for 150 s.
+* ObjectIds: units of the map file are below 1000000 (seen: 410215, 487052, ...); every unit
+  made at run time is numbered from 1000000 on (`SpawnUnit`, and units that a projectile spawns
+  in the engine, e.g. the Splitter miniboss's `SpawnSplitterFragment` ->
+  `HeavyRangedSplitterFragment`). Those ids are per PC: the guest's 1000004 is a different unit.
+  A unit that `SpawnUnit` did not return is "pre-placed" (same id on both PCs) only below
+  1000000; the first version took the engine-made fragments for map units and mirrored them on
+  whatever guest unit had that number.
+* Enemies spawned by enemies (spawners `LightSpawner` -> `Swarmer`, A_Combat10's 35 of 82)
+  all come through `SpawnUnit` + `SetupEnemyObject` and are mirrored like encounter spawns.
+
+### 10.2 Guest side of a mirrored weapon
+
+* A mirrored fire runs the whole weapon on the guest, including projectiles that spawn units
+  (MineToss -> BloodMine, SpawnSplitterFragment). The script then calls `SetupEnemyObject`
+  for the local copy; the stage-1 gate destroys it (the host's copy arrives as a mirror). The
+  engine may still fire a weapon for the destroyed unit in the same frame: `OnWeaponFired`
+  with `OwnerTable == nil`, and Combat.lua 2262 (`triggerArgs.OwnerTable.ObjectId`) raised a
+  "Script Crash" that stopped the guest's whole Lua update (no `[lua]` lines after it, the
+  game kept drawing). The fork's trigger wrapper now skips OwnerTable triggers without a table
+  online (`HeroContextWrapper.WrapTriggerHero`, logged).
+* Damage that the game credits to the hero without being the hero's weapon: falling rubble
+  (`RubbleFall`, A_Combat24) has `AttackerTable == CurrentRun.Hero`. It runs on both PCs, so the
+  guest must not report it: only hits whose `SourceWeapon` is one of the hero's weapons (or a
+  linked weapon of `WeaponSets.HeroWeaponSets`) become `EnemyHit`.
+* `Damage` -> `DamageEnemy` -> `ProcessHealthBuffer(enemy, args)` sees the final amount
+  (multipliers and additions applied, before armour). Armour caps a hit: the part above the
+  remaining `HealthBuffer` is lost (Combat.lua 1084-1093). The guest therefore reports the
+  amount at `ProcessHealthBuffer` and returns "protected" there, so the mirror's health and
+  armour never change locally while numbers, hit flashes, super gain of its own hero, the health
+  bar and the damage text all run as shipped.
+
+### 10.3 Host side of a reported hit
+
+* `DisplayDamageText` (CombatPresentation.lua 1152-1218) indexes a table by
+  `triggerArgs.SourceProjectile` or the genus of `triggerArgs.AttackerWeaponData`. A `Damage`
+  call without both fails there ("table index is nil") - inside `thread()`, which runs at once
+  in the same coroutine - so the coroutine died between `victim.Health = 0` and `Kill`: the
+  enemy stayed alive with 0 health and every later hit was "no such live enemy". The host now
+  passes `SourceProjectile` (sent by the guest), `AttackerWeaponData` of the puppet and
+  `AttackerName`, and calls `Kill` itself if a reported hit left the enemy at 0 health
+  without a kill (counted; 0 times after the fix).
+* `CalculateDamageMultipliers` / `CalculateDamageAdditions` / `CalculateLifestealModifiers`
+  return 1 / 0 / nothing for the enemy of an applied hit (the guest computed them); armour,
+  `HitShields`, invulnerability flags, `AIEndHealthThreshold` and kill credit run as shipped, in
+  the puppet's hero context (so the host hero's own boons do not trigger).
+* Puppets swing all the time on the host (input replay): 94-1385 puppet hits per room, all
+  dealt 0 by the `Damage` wrapper (both PCs). Their weapons still hit props and pots (dealt 0)
+  and still knock enemies back on the host (engine; not stopped).
+
+### 10.4 Room start, seeds
+
+* `RandomInit` (Random.lua 54) seeds the global RNG from `NextSeeds[1]` at
+  `OnPreThingCreation`; `RandomSynchronize` calls it again during the room. The host's
+  `NextSeeds[1]` at its `LoadMap` is the seed of the next room start; sent as RoomState `seed`
+  and put into the guest's `NextSeeds[1]` before its `LoadMap`, the guest's `RandomInit` used the
+  same seed in every followed room (logged on both PCs, e.g. -547256415, -713127156,
+  973070686, 1923169708 in session D).
+* A guest that loads the host's save on the host's map does not follow (no RoomState): it now
+  gets `EnemyRoom {r}` and asks for the enemies itself.
+
+### 10.5 Movement
+
+* Enemy units have a `MoveGraphic` (45 of them in Units/Enemies.sjson) that the engine plays
+  when it moves them itself; a `Teleport` per frame would not (assumed from the data, not
+  compared on screen; `Sync.EnemyMoveMode = "teleport"` exists for that comparison). Mirrors walk toward an
+  `InvisibleTarget` placed at the interpolated position (re-issued every 150 ms), stop and face
+  as on the host when within 12, are pulled 30% closer when more than 60 behind (dashes,
+  lunges) and teleported above 250.
+* Measured position error (mirror vs. the interpolated stream, every guest frame): mean 9-30,
+  p95 17-63, max 28-156 units per room in ordinary rooms, 408 in the Tisiphone fight and 720 once
+  in A_Combat01 (moments of a jump; the 30-unit dead band and the 60-unit pull are by
+  design).
+
+### 10.6 Encounters and downed rule
+
+* The host's `EndEncounterEffects` for the room's encounter is the encounter end on the host
+  (stand-up point and `EncounterEnd`); the shipped `StartEncounter` sets `Completed` just before
+  it. The guest gets `EncounterStart` / `EncounterEnd` and runs `StartEncounterEffects` /
+  `EndEncounterEffects` for its own hero (the fork's wrappers); `EndEncounterEffects` reads
+  `currentEncounter.ClearTime` with a fast-clear trait, so the guest sets it.
+* NPC rooms wait for dialogue input on the host (A_Story01: Megaera + Sisyphus,
+  `NarrativeLineNextInput`); the guest waits too (no enemies); nothing hangs once the host's
+  player clicks through.
