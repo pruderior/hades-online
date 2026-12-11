@@ -1,0 +1,5 @@
+pc: pc1
+local time: 2026-12-11T03:54:19.7861020-08:00
+note: 0.4.0 two-PC test: host pc1, guest pc2 (PC2). Save transfer ok, roster 2 players, input lost 0 / stale 0, guest quit read as left. Defects: health bar reads (down) in the House; bow taps under-fire on the puppet (0/10 zero-length clicks, 7/10 with 120 ms holds; other direction 10/10); pause menu on the host stalls its sends for 10 s; Online page text wraps over itself.
+HadesOnline.log: original 10056429 bytes
+Hades.log: original 70112 bytes, 627 lines; uploaded 51114 bytes, 436 lines (repeats collapsed)
