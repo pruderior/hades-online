@@ -5,10 +5,11 @@
 --
 -- Host: picks a save slot as usual. The moment the game is told to load that
 -- slot, HadesOnline.dll reads the slot's save file and sends it (SaveOffer +
--- SaveChunk messages, native save/SaveTransfer.h) - armed here when the session
--- is Connected. A guest that joins while the host already plays gets the newest
+-- SaveChunk messages, native save/SaveTransfer.h) to every connected guest -
+-- armed here when the session is Connected. A guest that joins while the host
+-- already plays (any of up to 3, decision 12) gets its own copy of the newest
 -- save of the host's slot (the state of the last room entry / House visit) when
--- it asks (SaveRequest).
+-- it asks (SaveRequest); the other guests are not sent anything.
 --
 -- Guest: no save-slot screen. On Connected it asks for the host's save, shows
 -- "waiting" / "receiving N%" / "loading" on the Online page, checks length and
@@ -34,7 +35,7 @@ end
 
 -- Survives Lua state rebuilds (cleared when the session ends).
 --   guest: phase ("waiting" | "receiving" | "loading" | "loaded" | "failed"), tries, loadedId, error
---   host:  requested (a guest asked and has not been sent a save since), sentAtRequest
+--   host:  requests = { [transport peer] = { playerId, reason, sentAtRequest, retryAt } }
 local s = OnlineUnstash(STASH) or {}
 
 local function Save()
@@ -184,37 +185,40 @@ end
 
 ---------------------------------------------------------------- host
 
-local function HostSendCurrent(session, reason)
-	local info, err = OnlineSaveSendCurrent(SLOT, reason)
+local function HostSendCurrent(session, peer, reason)
+	local r = s.requests and s.requests[peer]
+	local info, err = OnlineSaveSendCurrent(SLOT, reason, peer)
 	if info then
-		s.requested = nil
+		if s.requests then s.requests[peer] = nil end
 		Save()
-		log("host: sent the current save %s (%d bytes) to the guest (%s)", info.source, info.size, reason)
+		log("host: sent the current save %s (%d bytes) to player %s (peer %s) only (%s)", info.source, info.size,
+			tostring(r and r.playerId), tostring(peer), reason)
 		return true
 	end
 	log("host: cannot send the current save yet: %s", tostring(err))
 	return false
 end
 
-local function HostRequest(d, session)
-	if session.role ~= "host" or d.p ~= 2 then return end
-	s.requested = true
-	s.sentAtRequest = OnlineSaveHostInfo().sent
-	s.retryAt = nil
+local function HostRequest(d, session, peer)
+	if session.role ~= "host" or type(d.p) ~= "number" or d.p < 2 or not peer then return end
+	s.requests = s.requests or {}
+	s.requests[peer] = { playerId = d.p, reason = tostring(d.reason), picksAtRequest = OnlineSaveHostInfo().picks }
 	Save()
 	if SaveShare.inRun then
-		HostSendCurrent(session, "guest asked: " .. tostring(d.reason))
+		HostSendCurrent(session, peer, "player " .. tostring(d.p) .. " asked: " .. tostring(d.reason))
 	else
-		log("host: the guest asked for the save (%s): it is sent when you pick a save slot", tostring(d.reason))
+		log("host: player %s asked for the save (%s): it is sent when you pick a save slot", tostring(d.p),
+			tostring(d.reason))
 	end
 end
 
 local function HostResult(d, session)
 	if session.role ~= "host" then return end
 	if d.ok then
-		log("host: the guest verified save transfer %s (SHA-256 %s) and loads it", tostring(d.id), tostring(d.sha256))
+		log("host: player %s verified save transfer %s (SHA-256 %s) and loads it", tostring(d.p), tostring(d.id),
+			tostring(d.sha256))
 	else
-		log("host: the guest could not use save transfer %s: %s", tostring(d.id), tostring(d.error))
+		log("host: player %s could not use save transfer %s: %s", tostring(d.p), tostring(d.id), tostring(d.error))
 	end
 end
 
@@ -250,19 +254,24 @@ function SaveShare.OnSessionState(session, old, new)
 end
 
 -- Ticker (all Lua states): the host in a run retries a requested save every
--- 2 s (e.g. a new game whose first save does not exist yet).
+-- 2 s (e.g. a new game whose first save does not exist yet), per guest.
 function SaveShare.Tick(session)
-	if session.role ~= "host" or not s.requested or not session:IsConnected() then return end
-	if OnlineSaveHostInfo().sent > (s.sentAtRequest or 0) then
-		s.requested = nil -- a pick-time send happened since the request
-		Save()
-		return
-	end
-	if not SaveShare.inRun then return end
+	if session.role ~= "host" or not s.requests or next(s.requests) == nil or not session:IsConnected() then return end
+	local picks = OnlineSaveHostInfo().picks
 	local t = OnlineTimeMs()
-	if s.retryAt and t < s.retryAt then return end
-	s.retryAt = t + 2000
-	HostSendCurrent(session, "guest asked, retry")
+	for peer, r in pairs(s.requests) do
+		local p = session.peers[peer]
+		if not p or p.state ~= "Connected" then
+			s.requests[peer] = nil -- that guest is gone
+			Save()
+		elseif picks > (r.picksAtRequest or 0) then
+			s.requests[peer] = nil -- a pick-time send (to every guest) happened since the request
+			Save()
+		elseif SaveShare.inRun and (not r.retryAt or t >= r.retryAt) then
+			r.retryAt = t + 2000
+			HostSendCurrent(session, peer, "player " .. tostring(r.playerId) .. " asked, retry")
+		end
+	end
 end
 
 return SaveShare

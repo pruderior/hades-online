@@ -1,4 +1,4 @@
-﻿// Hades Online - MIT License, Copyright (c) Hades Online contributors
+// Hades Online - MIT License, Copyright (c) Hades Online contributors
 //
 // Entry points called by HadesModCore (upstream HadesModLoader, MIT).
 // Note: HadesModCore loads mods from its own DllMain, so HadesModInit runs
@@ -31,6 +31,7 @@
 #pragma warning(pop)
 #include "Log.h"
 #include "app/EngineFocus.h"
+#include "app/ExitHook.h"
 #include "dev/SlotGuard.h"
 #include "input/EngineInput.h"
 #include "input/InputModule.h"
@@ -193,7 +194,9 @@ void FirstLuaStateInit() {
     // 2. ported CoopMod engine symbols
     missing.clear();
     if (HookTable::Instance().Init(&Resolve, missing)) {
-        ho::Logf("[coop] all %d engine symbols resolved", 15);
+        ho::Logf("[coop] all %d engine symbols resolved; players vector resize %s (%s)", 15,
+                 HookTable::Instance().PlayerVector_Resize ? "found" : "MISSING",
+                 HookTable::Instance().PlayerVector_Resize ? "up to 4 players" : "at most 2 players");
     } else {
         std::string list;
         for (const auto &m : missing)
@@ -245,6 +248,8 @@ void FirstLuaStateInit() {
     // DESIGN.md 6.1 decision 11 rule 3: keep running in the background while an
     // online session exists (Lua switches it with OnlineBackgroundRun).
     ho::app::engine::Install(&Resolve);
+    // 0.4.0: a normal quit sends Bye (the others read "player left", not "lost").
+    ho::app::InstallExitHook();
 }
 
 } // namespace

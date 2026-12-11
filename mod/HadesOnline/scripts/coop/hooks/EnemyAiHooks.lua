@@ -33,17 +33,14 @@ function EnemyAiHooks.getNearestHero(unitId)
     local nearest
     local distance = 99999
 
-    for playerId = 1, CoopPlayers.GetPlayersCount() do
-        local hero = CoopPlayers.GetHero(playerId)
-        if hero.IsDead then
-            goto continue
+    for _, hero in CoopPlayers.PlayersIterator() do
+        if not hero.IsDead and hero.ObjectId then
+            local thisDistance = GetDistance { Id = hero.ObjectId, DestinationId = unitId }
+            if thisDistance <= distance then
+                nearest = hero
+                distance = thisDistance
+            end
         end
-        local thisDistance = GetDistance { Id = hero.ObjectId, DestinationId = unitId }
-        if thisDistance <= distance then
-            nearest = hero
-            distance = thisDistance
-        end
-        ::continue::
     end
 
     return nearest or HeroContext.GetDefaultHero()
@@ -136,8 +133,11 @@ function EnemyAiHooks.SelectTheseusGodHook(enemy)
     local LootTypeHistoryProxy = HeroContextProxyStore.Get("LootTypeHistory")
     if LootTypeHistoryProxy then
         allUsedGods = {}
-        for playerId = 1, CoopPlayers.GetPlayersCount() do
-            TableUtils.copyTo(allUsedGods, LootTypeHistoryProxy:GetPlayerData(playerId))
+        for playerId = 1, CoopPlayers.MAX_PLAYERS do
+            local data = LootTypeHistoryProxy:GetPlayerData(playerId)
+            if data then
+                TableUtils.copyTo(allUsedGods, data)
+            end
         end
     else
         allUsedGods = CurrentRun.LootTypeHistory

@@ -42,6 +42,10 @@ end
 ---@param shemaName ControlSchema
 function CoopControl.SetPlayerControlSchema(playerId, shemaName)
     local shema = CoopControl.Schemas[shemaName][playerId]
+    -- HadesOnline: players 3 and 4 may not have a schema (0.3.x menu data)
+    if not shema then
+        return
+    end
 
     if playerId == 1 then
         local withMouse = shema.Device == "Keyboard"
@@ -67,8 +71,10 @@ function CoopControl.SwitchControlForMenu(playerId)
     end
 
     CoopSetPlayerGamepad(1, controllerId)
-    for playerId = 2, #CoopControl.Schemas.Current do
-        CoopSetPlayerGamepad(playerId, -1)
+    for playerId = 2, 4 do -- HadesOnline: up to 4 players, schema may have gaps
+        if CoopControl.Schemas.Current[playerId] then
+            CoopSetPlayerGamepad(playerId, -1)
+        end
     end
 end
 

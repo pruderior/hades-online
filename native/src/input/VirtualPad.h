@@ -95,6 +95,10 @@ enum FrameFlags : uint8_t {
 // ignores the right stick (M1 in-run finding) and nothing else needs it.
 struct Frame {
     uint32_t seq = 0;
+    // DESIGN.md 6.1 decision 16: the sender's clock when the frame was captured
+    // (milliseconds, QueryPerformanceCounter based, wraps after 49 days). The
+    // receiver plays frames by this time, not one frame per engine frame.
+    uint32_t timeMs = 0;
     float moveX = 0, moveY = 0; // canonical, y up
     float facing = 0;           // engine angle in radians, 0 = right, pi/2 = up on screen, [0, 2pi)
     float trigL = 0, trigR = 0; // 0..1
@@ -134,23 +138,25 @@ void InjectIntoSlot(GamePadStateLayout &state, int slot, const Frame &frame, con
 
 // ---------------------------------------------------------------- wire format
 //
-// Fixed size, 64 bytes, little endian:
+// Fixed size, 76 bytes, little endian:
 //   [0] kRawInputTag (0xC1; never a valid first byte of a msgpack value)
-//   [1] kWireVersion (2 since decision 7; version 1 carried a right-stick/mouse
-//       aim vector instead of the facing and is rejected)
-//   [2] playerId (network player id of the sender: host 1, guest 2)
+//   [1] kWireVersion (3 since decision 16: frames carry the sender's time; 2
+//       (decision 7) had no time, 1 an aim vector instead of the facing; both
+//       are rejected)
+//   [2] playerId (network player id of the sender, 1..4; the host relays a
+//       guest's packets to the other guests unchanged)
 //   [3] count (1..3) of valid frames that follow, newest first
-//   [4 + 20*k] frame k:  u32 seq, i16 moveX, i16 moveY, u16 facing (2pi/65536
-//                        units, wraps), u8 trigL, u8 trigR, u32 buttons, u8 flags,
-//                        3 bytes reserved (0)
+//   [4 + 24*k] frame k:  u32 seq, u32 timeMs, i16 moveX, i16 moveY, u16 facing
+//                        (2pi/65536 units, wraps), u8 trigL, u8 trigR, u32 buttons,
+//                        u8 flags, 3 bytes reserved (0)
 // Unused frame slots are zero. Every frame is sent 3 times (once as the newest,
 // then as the two redundant copies of the next packets), so up to two
 // consecutive lost packets lose no frame.
 constexpr uint8_t kWireTag = 0xC1;
-constexpr uint8_t kWireVersion = 2;
+constexpr uint8_t kWireVersion = 3;
 constexpr int kRedundancy = 3;
-constexpr size_t kWireFrameSize = 20;
-constexpr size_t kWirePacketSize = 4 + kWireFrameSize * kRedundancy; // 64
+constexpr size_t kWireFrameSize = 24;
+constexpr size_t kWirePacketSize = 4 + kWireFrameSize * kRedundancy; // 76
 
 struct Packet {
     uint8_t playerId = 0;

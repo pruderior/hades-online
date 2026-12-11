@@ -29,7 +29,8 @@ function HeroContextProxy.New(owner, keyInOwner)
 
     local separatedData = handler.separatedData
 
-    for playerId = 1, CoopPlayers.GetPlayersCount() do
+    -- HadesOnline: always every possible player (decision 12: puppets come and go)
+    for playerId = 1, CoopPlayers.MAX_PLAYERS do
         local playerKey = keyInOwner .. "CoopPlayer" .. playerId
         local data = owner[playerKey]  or {}
         separatedData[playerId] = data
@@ -102,8 +103,10 @@ end
 
 function HeroContextProxy:Reset()
     local separatedData = self.separatedData
-    for playerId = 1, CoopPlayers.GetPlayersCount() do
-        TableUtils.clean(separatedData[playerId])
+    for playerId = 1, CoopPlayers.MAX_PLAYERS do
+        if separatedData[playerId] then
+            TableUtils.clean(separatedData[playerId])
+        end
     end
 
     TableUtils.clean(self.target)

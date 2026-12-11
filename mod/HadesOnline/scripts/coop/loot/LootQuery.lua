@@ -15,8 +15,11 @@ end
 
 ---@return number | nil
 function LootQuery.UseNextHeroForLoot()
-    local playersCount = CoopPlayers.GetPlayersCount()
-    if playersCount <= 1 then
+    -- HadesOnline: indices 1..MAX_PLAYERS, missing heroes skipped (decision 12)
+    local playersCount = CoopPlayers.MAX_PLAYERS
+    local count = 0
+    for _ in CoopPlayers.PlayersIterator() do count = count + 1 end
+    if count <= 1 then
         return
     end
 
@@ -32,7 +35,7 @@ function LootQuery.UseNextHeroForLoot()
         end
 
         local hero = CoopPlayers.GetHero(playerIndex)
-        if not hero.IsDead then
+        if hero and not hero.IsDead then
             CurrentRun.CoopLootCounter = playerIndex
             return playerIndex
         end

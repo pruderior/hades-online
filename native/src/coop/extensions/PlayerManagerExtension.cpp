@@ -7,7 +7,8 @@
 #include "../interface/PlayerManager.h"
 
 bool PlayerManagerExtension::AssignGamepad(size_t playerIndex, uint8_t gamepadIndex) {
-    if (GetPlayersCount() < playerIndex + 1)
+    // HadesOnline: players may have gaps (decision 12): check the index, not the count
+    if (!HasPlayer(playerIndex))
         return false;
 
     auto *player = SGG::PlayerManager::Instance()->GetPlayer(playerIndex);
@@ -26,7 +27,7 @@ bool PlayerManagerExtension::AssignGamepad(size_t playerIndex, uint8_t gamepadIn
 }
 
 uint8_t PlayerManagerExtension::GetGamepad(size_t playerIndex) {
-    if (GetPlayersCount() < playerIndex + 1)
+    if (!HasPlayer(playerIndex))
         return -1;
 
     auto *player = SGG::PlayerManager::Instance()->GetPlayer(playerIndex);
@@ -82,7 +83,14 @@ SGG::Player *PlayerManagerExtension::CreatePlayer(size_t index) {
     if (instance->m_palyers[index] != nullptr)
         return nullptr;
 
-    uint8_t controller = 1;
+    // HadesOnline: every player needs its own input handler. Upstream gave every
+    // added player controller 1; AssignController takes the index away from any
+    // other player that has it (sets it to None), so a second puppet would have
+    // left the first one without input. Take an index no player uses.
+    const int free = FreeControllerIndex();
+    if (free < 0)
+        return nullptr;
+    uint8_t controller = static_cast<uint8_t>(free);
 
     auto player = instance->AddPlayer(index);
 
@@ -91,11 +99,44 @@ SGG::Player *PlayerManagerExtension::CreatePlayer(size_t index) {
     return player;
 }
 
+// HadesOnline
+bool PlayerManagerExtension::EnsurePlayerCapacity(size_t count) {
+    auto *instance = SGG::PlayerManager::Instance();
+    if (instance->m_palyers.size() >= count)
+        return true;
+    const size_t resize = HookTable::Instance().PlayerVector_Resize;
+    if (!resize)
+        return false;
+    // eastl::vector<T*, allocator_forge>::resize(size_t): grows with the engine's
+    // allocator (_aligned_malloc), new entries are zero (null players).
+    ((void(__fastcall *)(void *, uint64_t))resize)(&instance->m_palyers, count);
+    return instance->m_palyers.size() >= count;
+}
+
+size_t PlayerManagerExtension::PlayerCapacity() const noexcept {
+    return SGG::PlayerManager::Instance()->m_palyers.size();
+}
+
+int PlayerManagerExtension::FreeControllerIndex() const noexcept {
+    auto *instance = SGG::PlayerManager::Instance();
+    bool used[5] = {};
+    for (auto *player : instance->m_palyers)
+        if (player && player->GetControllerIndex() < 5)
+            used[player->GetControllerIndex()] = true;
+    for (int i = 1; i < 4; ++i) // 0 is normally this PC's own player; 4 = None
+        if (!used[i])
+            return i;
+    return used[0] ? -1 : 0;
+}
+
 SGG::Player *PlayerManagerExtension::GetPlayer(size_t index) {
-    return SGG::PlayerManager::Instance()->m_palyers[index];
+    // HadesOnline: bounds-checked (the vector has 2 entries until it is grown)
+    auto *instance = SGG::PlayerManager::Instance();
+    return index < instance->m_palyers.size() ? instance->m_palyers[index] : nullptr;
 }
 SGG::InputHandler *PlayerManagerExtension::GetInput(size_t index) {
-    return SGG::PlayerManager::Instance()->m_inputMethods[index];
+    auto *instance = SGG::PlayerManager::Instance();
+    return index < instance->m_inputMethods.size() ? instance->m_inputMethods[index] : nullptr;
 };
 
 size_t PlayerManagerExtension::GetPlayersCount() const noexcept {

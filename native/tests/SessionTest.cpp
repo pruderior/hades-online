@@ -10,11 +10,18 @@
 
 #include <lua.hpp>
 
+#include <filesystem>
+#include <fstream>
+#include <map>
 #include <string>
+#include <vector>
 
 #include "Log.h"
 #include "TestUtil.h"
+#include "input/VirtualPad.h"
 #include "lua/LuaBindings.h"
+#include "net/Slots.h"
+#include "save/SaveShare.h"
 
 using ho::test::Check;
 
@@ -122,20 +129,21 @@ const char *kMismatch = R"LUA(
         local g = Session.new{ slot = 3, tag = "guest", stashKey = false, info = silentInfo(case) }
         h:Host(27022, "127.0.0.1")
         g:Join("127.0.0.1", 27022)
-        pump({ h, g }, 4000, function() return h.state == "Error" and g.state == "Error" end)
-        if h.state ~= "Error" or g.state ~= "Error" then
+        pump({ h, g }, 4000, function() return h.lastRefusal ~= nil and g.state == "Error" end)
+        -- 0.4.0 (decision 12): a refused peer never ends the host's session; the host keeps waiting
+        if h.state ~= "Hosting" or g.state ~= "Error" or not h.lastRefusal then
             return false, "mismatch not detected: host " .. h.state .. " guest " .. g.state
         end
         results[#results + 1] = g.error
         local gt, ht = g:StatusText(), h:StatusText()
         if not gt:find("version mismatch", 1, true) or not gt:find("refused us", 1, true)
-            or not ht:find("version mismatch", 1, true) or not ht:find("Press Host", 1, true) then
+            or not ht:find("version mismatch", 1, true) or not ht:find("waiting", 1, true) then
             return false, "status texts: guest '" .. gt .. "' host '" .. ht .. "'"
         end
         texts[#texts + 1] = gt
         h:Leave() g:Leave()
     end
-    return true, "rejected 5 mismatches (incl. protocol 1 = pre-facing build, protocol 2 = 0.2.x without the host save); guest errors: " .. table.concat(results, " | ")
+    return true, "rejected 5 mismatches (incl. protocol 1 = pre-facing build, protocol 2 = 0.2.x without the host save); the host keeps hosting; guest errors: " .. table.concat(results, " | ")
         .. "; guest page text e.g. '" .. texts[1] .. "'"
 )LUA";
 
@@ -187,30 +195,32 @@ const char *kConnectTimeout = R"LUA(
     return true, string.format("no host -> Error after %d ms (%s); page text '%s'", dt, err, text)
 )LUA";
 
-// 0.3.0 (decision 9): 0.2.1 and 0.3.0 reject each other (protocol 2 vs 3 and the
-// mod version), whichever side runs the older build. 0.3.1: protocol 3 is
-// unchanged, so 0.3.0 is refused by the mod-version check (both ways).
+// 0.4.0 (decision 12): protocol 4. 0.3.x (protocol 3) and 0.2.1 (protocol 2)
+// are refused with the version-mismatch text, whichever side runs the older
+// build; the same protocol with another mod version too.
 const char *kModVersion = R"LUA(
-    if OnlineModVersion() ~= "0.3.1" then return false, "OnlineModVersion() = " .. tostring(OnlineModVersion()) end
-    if Session.PROTOCOL_VERSION ~= 3 then return false, "protocol " .. tostring(Session.PROTOCOL_VERSION) end
+    if OnlineModVersion() ~= "0.4.0" then return false, "OnlineModVersion() = " .. tostring(OnlineModVersion()) end
+    if Session.PROTOCOL_VERSION ~= 4 then return false, "protocol " .. tostring(Session.PROTOCOL_VERSION) end
     local out = {}
     for _, case in ipairs({ { who = "guest", mod = "0.2.1", protocol = 2, expect = "protocol mismatch" },
                             { who = "host", mod = "0.2.1", protocol = 2, expect = "protocol mismatch" },
-                            { who = "guest", mod = "0.3.0", protocol = 3, expect = "mod version mismatch" },
-                            { who = "host", mod = "0.3.0", protocol = 3, expect = "mod version mismatch" } }) do
+                            { who = "guest", mod = "0.3.1", protocol = 3, expect = "protocol mismatch" },
+                            { who = "host", mod = "0.3.1", protocol = 3, expect = "protocol mismatch" },
+                            { who = "guest", mod = "0.4.1", protocol = 4, expect = "mod version mismatch" } }) do
         local old = silentInfo{ mod = case.mod, protocol = case.protocol }
         local h = Session.new{ slot = 2, tag = "host", stashKey = false, info = case.who == "host" and old or nil }
         local g = Session.new{ slot = 3, tag = "guest", stashKey = false, info = case.who == "guest" and old or nil }
         h:Host(27024, "127.0.0.1")
         g:Join("127.0.0.1", 27024)
-        pump({ h, g }, 4000, function() return h.state == "Error" and g.state == "Error" end)
-        local ok = h.state == "Error" and g.state == "Error" and tostring(h.error):find(case.expect, 1, true)
+        pump({ h, g }, 4000, function() return h.lastRefusal ~= nil and g.state == "Error" end)
+        local ok = h.state == "Hosting" and g.state == "Error" and tostring(h.lastRefusal):find(case.expect, 1, true)
             and tostring(g.error):find(case.expect, 1, true) and g:StatusText():find("version mismatch", 1, true)
-        out[#out + 1] = string.format("%s %s: host '%s' guest '%s'", case.who, case.mod, tostring(h.error), tostring(g.error))
+        out[#out + 1] = string.format("%s %s: host refused '%s' guest '%s'", case.who, case.mod, tostring(h.lastRefusal),
+            tostring(g.error))
         h:Leave() g:Leave()
         if not ok then return false, table.concat(out, "; ") end
     end
-    return true, "0.3.1 <-> 0.3.0 / 0.2.1 rejected both ways with the version-mismatch text: " .. table.concat(out, "; ")
+    return true, "0.4.0 <-> 0.3.1 / 0.2.1 / 0.4.1 refused both ways with the version-mismatch text: " .. table.concat(out, "; ")
 )LUA";
 
 // Decision 8: peer silent > PeerStallMs = soft "stalled" flag (still Connected,
@@ -439,7 +449,7 @@ const char *kModRequire = R"LUA(
 )LUA";
 
 const char *kLoadoutMenu = R"LUA(
-    OnlineStash("HadesOnline.RemoteLoadout", nil)
+    OnlineStash("HadesOnline.RemoteLoadouts", nil)
     Online = ModRequire "Online.lua"
     local Session = ModRequire "Session.lua"
     if type(Online.Handlers.Loadout) ~= "function" then return false, "no Loadout handler in the menu Lua state" end
@@ -452,8 +462,8 @@ const char *kLoadoutMenu = R"LUA(
     host:Send("Loadout", { weapon = "BowWeapon", aspect = 2, keepsake = "MaxHealthKeepsakeTrait", assist = "FuryAssistTrait" }, true)
     pump({ host, Online.Session }, 2000, function() return Online.RemoteLoadout() ~= nil end)
     local lo = Online.RemoteLoadout()
-    local st = OnlineUnstash("HadesOnline.RemoteLoadout")
-    if not lo or lo.weapon ~= "BowWeapon" or not st or st.aspect ~= 2 then return false, "loadout not stored/stashed" end
+    local st = OnlineUnstash("HadesOnline.RemoteLoadouts")
+    if not lo or lo.weapon ~= "BowWeapon" or not st or not st[1] or st[1].aspect ~= 2 then return false, "loadout not stored/stashed" end
     return true, "Loadout received while on the main menu (no SyncHero): stored and stashed, key " .. Online.LoadoutKey(lo)
 )LUA";
 
@@ -479,32 +489,251 @@ const char *kLoadoutCleared = R"LUA(
     local Online = RunOnline
     pump({ Online.Session }, 3000, function() return Online.Session.state == "Lost" end)
     if Online.Session.state ~= "Lost" then return false, "not Lost: " .. Online.Session.state end
-    if Online.RemoteLoadout() ~= nil or OnlineUnstash("HadesOnline.RemoteLoadout") ~= nil then
+    if Online.RemoteLoadout() ~= nil or OnlineUnstash("HadesOnline.RemoteLoadouts") ~= nil then
         return false, "loadout not cleared on Lost"
     end
     -- again via Leave: a loadout received, then Leave
     Online.Handlers.Loadout({ p = Online.RemotePlayerId(), weapon = "SpearWeapon", aspect = 1 })
-    if not Online.RemoteLoadout() or not OnlineUnstash("HadesOnline.RemoteLoadout") then return false, "handler did not store" end
+    if not Online.RemoteLoadout() or not OnlineUnstash("HadesOnline.RemoteLoadouts") then return false, "handler did not store" end
     Online.Session:Leave("test")
-    if Online.RemoteLoadout() ~= nil or OnlineUnstash("HadesOnline.RemoteLoadout") ~= nil then
+    if Online.RemoteLoadout() ~= nil or OnlineUnstash("HadesOnline.RemoteLoadouts") ~= nil then
         return false, "loadout not cleared on Leave"
     end
     -- a stale stash without a session is dropped when the next Lua state starts
-    OnlineStash("HadesOnline.RemoteLoadout", { weapon = "FistWeapon" })
+    OnlineStash("HadesOnline.RemoteLoadouts", { [1] = { weapon = "FistWeapon" } })
     return true, "cleared on Lost and on Leave"
 )LUA";
 
 const char *kLoadoutStale = R"LUA(
     local Online = ModRequire "Online.lua"
-    if Online.RemoteLoadout() ~= nil or OnlineUnstash("HadesOnline.RemoteLoadout") ~= nil then
+    if Online.RemoteLoadout() ~= nil or OnlineUnstash("HadesOnline.RemoteLoadouts") ~= nil then
         return false, "stale stash survived into a Lua state without a session"
     end
     return true, "stale stash (no session) cleared when a new Lua state loads Online.lua"
 )LUA";
 
-} // namespace
+
+// ---------------------------------------------------------------- 0.4.0: four players (decision 12)
+
+// Host (slot 2) + 3 guests (slots 3, 4, 5), all with names; a 5th (slot 6).
+const char *kFourConnect = R"LUA(
+    local T = { HeartbeatIntervalMs = 200 }
+    events = {}
+    function track(tag)
+        return function(s, players, added, removed, why)
+            events[#events + 1] = string.format("%s +{%s} -{%s} %s", tag, table.concat(added, ","), table.concat(removed, ","), tostring(why))
+        end
+    end
+    H = Session.new{ slot = 2, tag = "host", name = "Hana", stashKey = false, timeouts = T, onPlayersChanged = track("H") }
+    got = { [1] = {}, [2] = {}, [3] = {}, [5] = {} }
+    hostGot = {}
+    H.onMessage = function(s, t, d, peer) hostGot[#hostGot + 1] = { t = t, p = d.p, seq = d.seq } end
+    local names = { "Ann", "Bob", "Player" }
+    G = {}
+    for i = 1, 3 do
+        local gi = i
+        G[i] = Session.new{ slot = 2 + i, tag = "guest" .. i, name = names[i], stashKey = false, timeouts = T,
+            onPlayersChanged = track("G" .. i),
+            onMessage = function(s, t, d) table.insert(got[gi], { t = t, p = d.p, seq = d.seq }) end }
+    end
+    all = { H, G[1], G[2], G[3] }
+    assert(H:Host(27040, "127.0.0.1"))
+    for i = 1, 3 do
+        assert(G[i]:Join("127.0.0.1", 27040))
+        if not pump(all, 4000, function() return G[i]:IsConnected() end) then
+            return false, "guest " .. i .. " not connected: " .. G[i].state .. " " .. tostring(G[i].error)
+        end
+    end
+    pump(all, 1000, function() return G[1]:PlayerCount() == 4 and G[2]:PlayerCount() == 4 and G[3]:PlayerCount() == 4 end)
+    local ids = G[1].localPlayerId .. "," .. G[2].localPlayerId .. "," .. G[3].localPlayerId
+    if ids ~= "2,3,4" then return false, "player ids " .. ids end
+    for i = 1, 3 do
+        if G[i]:PlayerCount() ~= 4 then return false, "guest " .. i .. " roster has " .. G[i]:PlayerCount() .. " players" end
+        if G[i].players[1].name ~= "Hana" or not G[i].players[1].host or G[i].players[2].name ~= "Ann" then
+            return false, "roster names on guest " .. i
+        end
+    end
+    local list = G[2]:PlayersText()
+    if not list:find("Hana (host)", 1, true) or not list:find("Bob (you)", 1, true) or not list:find("Player 4", 1, true) then
+        return false, "player list: " .. list
+    end
+    if H.state ~= "Connected" or H:PlayerCount() ~= 4 then return false, "host " .. H.state .. " " .. H:PlayerCount() end
+    return true, "host + 3 guests: ids 2,3,4; every roster has 4 players; guest 2's page: " .. list:gsub("\n", " | ")
+)LUA";
+
+// Hero messages from guest 1 (player 2) reach guests 2 and 3 through the host,
+// with player 2's id and its own sequence numbers; the host gets them once.
+const char *kFourRelay = R"LUA(
+    for _, k in ipairs({ 1, 2, 3 }) do got[k] = {} end
+    hostGot = {}
+    G[1]:Send("HeroSnap", { seq = 7, map = "RoomPreRun", hp = 30, mhp = 50 }, false)
+    G[1]:Send("Loadout", { seq = 8, weapon = "SpearWeapon", aspect = 2 }, true)
+    G[1]:Send("HeroEvent", { seq = 9, kind = "test" }, true)
+    local function has(list, t, p, seq)
+        for _, m in ipairs(list) do if m.t == t and m.p == p and m.seq == seq then return true end end
+        return false
+    end
+    local function all3(list) return has(list, "HeroSnap", 2, 7) and has(list, "Loadout", 2, 8) and has(list, "HeroEvent", 2, 9) end
+    pump(all, 3000, function() return all3(got[2]) and all3(got[3]) and all3(hostGot) end)
+    if not (all3(got[2]) and all3(got[3])) then return false, "relay to the other guests incomplete" end
+    if not all3(hostGot) then return false, "host did not get them" end
+    if #got[1] > 0 then
+        for _, m in ipairs(got[1]) do if m.p == 2 then return false, "the sender got its own message back" end end
+    end
+    -- spoofing: guest 1 claims to be player 3 (and player 1)
+    local r0 = OnlineRelayStats(2)
+    OnlineSend("HeroSnap", false, { p = 3, seq = 99 }, 3)
+    OnlineSend("Loadout", true, { p = 1, seq = 98, weapon = "BowWeapon" }, 3)
+    G[1]:Send("HeroSnap", { seq = 10 }, false) -- an honest one after them
+    pump(all, 2000, function() return has(got[2], "HeroSnap", 2, 10) and has(got[3], "HeroSnap", 2, 10) end)
+    local r1 = OnlineRelayStats(2)
+    for _, k in ipairs({ 2, 3 }) do
+        for _, m in ipairs(got[k]) do
+            if m.seq == 99 or m.seq == 98 then return false, "a spoofed message reached guest " .. k end
+        end
+    end
+    for _, m in ipairs(hostGot) do if m.seq == 99 or m.seq == 98 then return false, "a spoofed message reached the host" end end
+    if r1.spoofDropped - r0.spoofDropped ~= 2 then return false, "spoof drops " .. (r1.spoofDropped - r0.spoofDropped) end
+    return true, string.format("HeroSnap/Loadout/HeroEvent of player 2 reached players 3 and 4 with p=2 and seq 7/8/9 "
+        .. "(relayed %d messages so far), the host once; spoofed p=3 and p=1 dropped at the host (%d), never delivered",
+        r1.relayedMsgs, r1.spoofDropped - r0.spoofDropped)
+)LUA";
+
+// A 5th player is refused; player 3 leaves (Bye), the others stay; a new player
+// joins mid-session, gets the free id 3 and its own copy of the save.
+const char *kFourFullLeaveJoin = R"LUA(
+    X = Session.new{ slot = 6, tag = "fifth", name = "Xia", stashKey = false,
+        onMessage = function(s, t, d) table.insert(got[5], { t = t, p = d.p, seq = d.seq })
+            if t == "SaveOffer" or t == "SaveChunk" then OnlineSaveReceive(6, t, d) end end }
+    X:Join("127.0.0.1", 27040)
+    pump({ H, G[1], G[2], G[3], X }, 4000, function() return X.state == "Error" end)
+    local fullText = X:StatusText()
+    if X.state ~= "Error" or not fullText:find("session is full", 1, true) then return false, "5th: " .. X.state .. " '" .. fullText .. "'" end
+    if H.state ~= "Connected" or H:PlayerCount() ~= 4 or not tostring(H.lastRefusal):find("session full", 1, true) then
+        return false, "host after the 5th: " .. H.state .. " " .. tostring(H.lastRefusal)
+    end
+    for _, k in ipairs({ 1, 2, 3 }) do got[k] = {} end
+    events = {}
+    G[2]:Leave("test leave")
+    pump(all, 3000, function() return H.players[3] == nil and G[1].players[3] == nil and G[3].players[3] == nil end)
+    if H.players[3] or G[1].players[3] or G[3].players[3] then return false, "player 3 still in a roster" end
+    if not (H:IsConnected() and G[1]:IsConnected() and G[3]:IsConnected()) then return false, "another player was disturbed" end
+    local why = table.concat(events, " / ")
+    if not why:find("G1 +{} -{3} left (test leave)", 1, true) then return false, "guest 1 saw: " .. why end
+    -- X joins mid-session: lowest free id = 3
+    X:Join("127.0.0.1", 27040)
+    pump({ H, G[1], G[3], X }, 4000, function() return X:IsConnected() and G[1].players[3] ~= nil and G[3].players[3] ~= nil end)
+    if not X:IsConnected() or X.localPlayerId ~= 3 then return false, "rejoin: " .. X.state .. " id " .. tostring(X.localPlayerId) end
+    if G[1].players[3].name ~= "Xia" then return false, "roster name of the new player 3" end
+    -- the save goes to the newcomer only
+    local peerOfX
+    for peer, p in pairs(H.peers) do if p.playerId == 3 then peerOfX = peer end end
+    for _, k in ipairs({ 1, 3 }) do got[k] = {} end
+    local info, err = OnlineSaveSendFile(2, "Profile3.sav", "late join (test)", true, peerOfX)
+    if not info then return false, "send: " .. tostring(err) end
+    pump({ H, G[1], G[3], X }, 3000, function() return OnlineSaveStatus(6).state == "complete" end)
+    local st = OnlineSaveStatus(6)
+    local others = 0
+    for _, k in ipairs({ 1, 3 }) do
+        for _, m in ipairs(got[k]) do if m.t == "SaveOffer" or m.t == "SaveChunk" then others = others + 1 end end
+    end
+    if st.state ~= "complete" or st.sha256 ~= info.sha256 then return false, "newcomer's copy: " .. tostring(st.state) end
+    if others ~= 0 then return false, others .. " save messages reached the players already in the session" end
+    return true, string.format("5th player refused ('%s'); player 3 left -> removed from every roster, the others stayed "
+        .. "Connected; Xia joined mid-session as player 3 and alone received the save (%d bytes, %d messages, SHA-256 %s verified)",
+        fullText, st.size, info.messages, st.sha256:sub(1, 12))
+)LUA";
+
+// A normal quit says Bye (native, as the exit hook): "left"; a connection that
+// just goes away: "lost". The host quitting: guests read "The host left".
+const char *kFourByeLost = R"LUA(
+    events = {}
+    OnlineSayBye(5, "the game was closed")        -- player 4 quits its game
+    pump({ H, G[1], X }, 3000, function() return H.players[4] == nil end)
+    OnlineDisconnect(3)                           -- player 2: transport gone without a Bye
+    pump({ H, X }, 4000, function() return H.players[2] == nil end)
+    local why = table.concat(events, " / ")
+    local leftOk = why:find("H +{} -{4} left (the game was closed)", 1, true)
+    local lostOk = why:find("H +{} -{2} lost", 1, true)
+    if not (leftOk and lostOk) then return false, "host saw: " .. why end
+    if not X:IsConnected() then return false, "player 3 was disturbed" end
+    -- the host quits: its guest reads "the host left", not a lost connection
+    OnlineSayBye(2, "the game was closed")
+    pump({ X }, 3000, function() return X.state == "Lost" end)
+    local text = X:StatusText()
+    local ok = X.state == "Lost" and text:find("The host left the session", 1, true) ~= nil
+    X:Leave() H:Leave() G[1]:Leave() G[2]:Leave() G[3]:Leave()
+    if not ok then return false, "guest after the host quit: " .. X.state .. " '" .. text .. "'" end
+    return true, "player 4 quit -> host: '" .. why:match("H [^/]*%-{4}[^/]*") .. "'; player 2's connection dropped -> '"
+        .. why:match("H [^/]*%-{2}[^/]*") .. "'; host quit -> guest: '" .. text .. "'"
+)LUA";} // namespace
 
 namespace ho::test {
+
+// [5c] 0.4.0: host + 3 guests in one process (decision 12).
+void TestFourPlayers(const std::string &sessionLuaPath) {
+    ho::Logf("[5c] four players: host + 3 guests, roster, relay, spoofing, 5th refused, leave/join, save to a late "
+             "joiner, Bye vs Lost");
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("ho_four_" + std::to_string(GetCurrentProcessId()));
+    fs::create_directories(dir);
+    {
+        std::vector<char> bytes(70000);
+        for (size_t i = 0; i < bytes.size(); ++i)
+            bytes[i] = static_cast<char>((i * 2654435761u) >> 13);
+        std::ofstream(dir / "Profile3.sav", std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    }
+    ho::save::SetSaveDir(dir);
+    lua_State *L = NewStateWithSession(sessionLuaPath);
+    if (!L)
+        return;
+    RunChunk(L, "helpers", (std::string(kHelpers) + " return true, 'loaded'").c_str());
+    if (RunChunk(L, "host + 3 guests", kFourConnect)) {
+        RunChunk(L, "relay of hero messages, spoofing", kFourRelay);
+        // Raw input packets (native, never in Lua): player 2's frames reach players
+        // 3 and 4 byte for byte; a packet claiming player 4 sent by player 2 does not.
+        std::map<int, std::vector<std::vector<uint8_t>>> raw;
+        ho::net::SetRawSink([&](int slot, uint32_t, const uint8_t *data, size_t size) {
+            raw[slot].emplace_back(data, data + size);
+        });
+        ho::input::Frame fr;
+        fr.seq = 4242;
+        fr.timeMs = 123456;
+        fr.moveX = 0.5f;
+        fr.buttons = ho::input::ButtonBit(52);
+        const auto good = ho::input::EncodePacket(2, &fr, 1);
+        fr.seq = 4243;
+        const auto spoof = ho::input::EncodePacket(4, &fr, 1);
+        const auto before = ho::net::GetRelayStats(2);
+        ho::net::SlotTransport(3).Send(ho::net::kAllPeers, ho::net::kChannelUnreliable, false, good);
+        ho::net::SlotTransport(3).Send(ho::net::kAllPeers, ho::net::kChannelUnreliable, false, spoof);
+        const ULONGLONG deadline = GetTickCount64() + 2000;
+        while (GetTickCount64() < deadline && (raw[4].empty() || raw[5].empty() || raw[2].empty())) {
+            ho::net::PumpAllSlots();
+            Sleep(2);
+        }
+        Sleep(50);
+        ho::net::PumpAllSlots();
+        const auto after = ho::net::GetRelayStats(2);
+        const bool same = raw[4].size() == 1 && raw[5].size() == 1 && raw[2].size() == 1 && raw[4][0] == good &&
+                          raw[5][0] == good && raw[2][0] == good && raw[3].empty();
+        Check(same, "player 2's input packet reached the host and players 3 and 4 unchanged (seq, time, id), not player 2");
+        Check(after.spoofDropped == before.spoofDropped + 1 && after.relayedRaw == before.relayedRaw + 2,
+              "an input packet with another player's id is dropped at the host, not relayed");
+        ho::Logf("  %s: raw input relay: host got %zu, player 3 got %zu, player 4 got %zu (byte-identical: %s), sender got "
+                 "%zu; spoofed packet dropped (%llu), relayed %llu",
+                 same ? "ok" : "FAIL", raw[2].size(), raw[4].size(), raw[5].size(), same ? "yes" : "no", raw[3].size(),
+                 static_cast<unsigned long long>(after.spoofDropped - before.spoofDropped),
+                 static_cast<unsigned long long>(after.relayedRaw - before.relayedRaw));
+        ho::net::SetRawSink(nullptr);
+        RunChunk(L, "5th refused, leave, join mid-session, save to the joiner", kFourFullLeaveJoin);
+        RunChunk(L, "Bye (normal quit) vs Lost", kFourByeLost);
+    }
+    lua_close(L);
+    ho::lua::Shutdown();
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
 
 void TestSession(const std::string &sessionLuaPath) {
     ho::Logf("[5] session handshake (%s)", sessionLuaPath.c_str());
@@ -524,7 +753,7 @@ void TestSession(const std::string &sessionLuaPath) {
     }
     RunChunk(A, "offline restore", kOfflineRestore);
     RunChunk(A, "version mismatch", kMismatch);
-    RunChunk(A, "0.3.1 vs 0.3.0 and 0.2.1", kModVersion);
+    RunChunk(A, "0.4.0 vs 0.3.1, 0.2.1 and 0.4.1", kModVersion);
     RunChunk(A, "handshake timeout", kHandshakeTimeout);
     RunChunk(A, "connect timeout", kConnectTimeout);
     RunChunk(A, "peer stall (soft) and timeout (PeerTimeoutMs non-zero)", kStall);
@@ -534,6 +763,8 @@ void TestSession(const std::string &sessionLuaPath) {
     RunChunk(A, "late Hello (host loop paused)", kLateHello);
     RunChunk(A, "Host while hosting / connected = no-op (0.3.1)", kHostNoop);
     lua_close(A);
+
+    TestFourPlayers(sessionLuaPath);
 
     // Online.lua in three Lua states (main menu, run, a later one), sharing the
     // native stash and the slot-1 transport exactly like the game's states.

@@ -70,10 +70,12 @@ struct SendInfo {
 // Gameplay options: the engine's current ones (the host has that slot's options
 // loaded), or with optionsFromFile those written in the slot's ProfileN.sjson
 // (dev loopback host: the process runs another profile).
+// peer: the transport peer to send to (0 = every connected peer: the host's
+// pick-time send). A guest that joins later is sent its own copy (decision 12).
 bool SendSaveFile(int slot, const std::string &fileName, const std::string &reason, SendInfo &info,
-                  std::string &error, bool optionsFromFile = false);
+                  std::string &error, bool optionsFromFile = false, uint32_t peer = 0);
 // The newest of <active>.sav / <active>_Temp.sav of the engine's active profile.
-bool SendCurrentSave(int slot, const std::string &reason, SendInfo &info, std::string &error);
+bool SendCurrentSave(int slot, const std::string &reason, SendInfo &info, std::string &error, uint32_t peer = 0);
 
 // Pick-time send: while armed and transport `slot` is connected, the slot the
 // host chooses on the save-slot screen is sent the moment the engine is told to

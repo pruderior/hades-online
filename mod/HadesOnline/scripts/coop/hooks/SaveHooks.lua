@@ -29,7 +29,15 @@ function SaveHooks.SaveWrapper(baseFun)
             instance:MovePlayerDataToProxy(1)
         end
 
+        -- HadesOnline (DESIGN.md 6.1 decision 15): online, no puppet is written
+        -- into a save: CurrentRun.Hero2..4 and the per-player data of players
+        -- 2..4 (e.g. LootTypeHistoryCoopPlayer3) are taken out for the save and
+        -- put back afterwards.
+        local stripped = SaveHooks.StripPuppets()
+
         local success = pcall(baseFun)
+
+        SaveHooks.RestorePuppets(stripped)
         if not success then
             DebugPrint{ Text = "COOP: The game wasn't saved" }
         end
@@ -45,6 +53,38 @@ function SaveHooks.SaveWrapper(baseFun)
         assert(success, "Save progress finished with an error")
     else
         baseFun()
+    end
+end
+
+---@private
+function SaveHooks.StripPuppets()
+    if not CoopPlayers.OnlinePuppets or not CurrentRun then
+        return nil
+    end
+    local stripped, names = {}, {}
+    for key, value in pairs(CurrentRun) do
+        if type(key) == "string" and (key:match("^Hero[2-4]$") or key:match("CoopPlayer[2-4]$")) then
+            stripped[key] = value
+        end
+    end
+    for key in pairs(stripped) do
+        rawset(CurrentRun, key, nil)
+        names[#names + 1] = key
+    end
+    if OnlineLog and #names > 0 then
+        table.sort(names)
+        OnlineLog("[coop] save: puppet data not saved (" .. table.concat(names, ",") .. "; decision 15)")
+    end
+    return stripped
+end
+
+---@private
+function SaveHooks.RestorePuppets(stripped)
+    if not stripped or not CurrentRun then
+        return
+    end
+    for key, value in pairs(stripped) do
+        rawset(CurrentRun, key, value)
     end
 end
 

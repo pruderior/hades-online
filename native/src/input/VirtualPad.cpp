@@ -156,14 +156,15 @@ std::vector<uint8_t> EncodePacket(uint8_t playerId, const Frame *frames, int cou
         const Frame &f = frames[k];
         uint8_t *p = out.data() + 4 + kWireFrameSize * k;
         Put32(p + 0, f.seq);
-        Put16(p + 4, static_cast<uint16_t>(QuantizeAxis(f.moveX)));
-        Put16(p + 6, static_cast<uint16_t>(QuantizeAxis(f.moveY)));
-        Put16(p + 8, QuantizeAngle(f.facing));
-        p[10] = QuantizeTrigger(f.trigL);
-        p[11] = QuantizeTrigger(f.trigR);
-        Put32(p + 12, f.buttons);
-        p[16] = f.flags;
-        // p[17..19]: reserved, zero
+        Put32(p + 4, f.timeMs);
+        Put16(p + 8, static_cast<uint16_t>(QuantizeAxis(f.moveX)));
+        Put16(p + 10, static_cast<uint16_t>(QuantizeAxis(f.moveY)));
+        Put16(p + 12, QuantizeAngle(f.facing));
+        p[14] = QuantizeTrigger(f.trigL);
+        p[15] = QuantizeTrigger(f.trigR);
+        Put32(p + 16, f.buttons);
+        p[20] = f.flags;
+        // p[21..23]: reserved, zero
     }
     return out;
 }
@@ -189,13 +190,14 @@ bool DecodePacket(const uint8_t *data, size_t size, Packet &out, std::string *er
         const uint8_t *p = data + 4 + kWireFrameSize * k;
         Frame &f = out.frames[k];
         f.seq = Get32(p + 0);
-        f.moveX = DequantizeAxis(static_cast<int16_t>(Get16(p + 4)));
-        f.moveY = DequantizeAxis(static_cast<int16_t>(Get16(p + 6)));
-        f.facing = DequantizeAngle(Get16(p + 8));
-        f.trigL = p[10] / 255.0f;
-        f.trigR = p[11] / 255.0f;
-        f.buttons = Get32(p + 12);
-        f.flags = p[16];
+        f.timeMs = Get32(p + 4);
+        f.moveX = DequantizeAxis(static_cast<int16_t>(Get16(p + 8)));
+        f.moveY = DequantizeAxis(static_cast<int16_t>(Get16(p + 10)));
+        f.facing = DequantizeAngle(Get16(p + 12));
+        f.trigL = p[14] / 255.0f;
+        f.trigR = p[15] / 255.0f;
+        f.buttons = Get32(p + 16);
+        f.flags = p[20];
     }
     // frames must be strictly decreasing (newest first)
     for (int k = 1; k < count; ++k)

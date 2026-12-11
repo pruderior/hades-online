@@ -3,8 +3,8 @@
 // Lua functions of the save transfer (save/SaveShare.h). Same rules as
 // lua/LuaBindings.cpp: game thread only, engine-Lua shim, never raise.
 //
-//   OnlineSaveSendFile(slot, "Profile2.sav" [, reason [, optionsFromFile]]) -> info | false, err   host / dev loopback host
-//   OnlineSaveSendCurrent(slot)              -> info | false, err   host in a run (late join)
+//   OnlineSaveSendFile(slot, "Profile2.sav" [, reason [, optionsFromFile [, peer]]]) -> info | false, err   host / dev loopback host
+//   OnlineSaveSendCurrent(slot [, reason [, peer]]) -> info | false, err   host in a run (late join; peer = that guest only)
 //   OnlineSaveHostArm(on [, slot])                                   pick-time send on/off
 //   OnlineSaveHostInfo()                     -> { armed, picks, sent, lastSource, lastId, lastSize, lastSha256, lastError }
 //   OnlineSaveReceive(slot, msgType, data)   -> status                guest: SaveOffer / SaveChunk
@@ -116,8 +116,9 @@ int L_SendFile(lua_State *L) {
         return PushFail(L, "invalid slot");
     SendInfo info;
     std::string error;
+    const uint32_t peer = lua_type(L, 5) == LUA_TNUMBER ? static_cast<uint32_t>(lua_tonumber(L, 5)) : net::kAllPeers;
     if (!SendSaveFile(slot, StringAt(L, 2), lua_type(L, 3) == LUA_TSTRING ? StringAt(L, 3) : "requested", info, error,
-                      lua_toboolean(L, 4) != 0))
+                      lua_toboolean(L, 4) != 0, peer))
         return PushFail(L, error);
     return PushInfo(L, info);
 }
@@ -128,7 +129,8 @@ int L_SendCurrent(lua_State *L) {
         return PushFail(L, "invalid slot");
     SendInfo info;
     std::string error;
-    if (!SendCurrentSave(slot, lua_type(L, 2) == LUA_TSTRING ? StringAt(L, 2) : "requested", info, error))
+    const uint32_t peer = lua_type(L, 3) == LUA_TNUMBER ? static_cast<uint32_t>(lua_tonumber(L, 3)) : net::kAllPeers;
+    if (!SendCurrentSave(slot, lua_type(L, 2) == LUA_TSTRING ? StringAt(L, 2) : "requested", info, error, peer))
         return PushFail(L, error);
     return PushInfo(L, info);
 }

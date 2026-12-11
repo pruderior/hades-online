@@ -879,3 +879,201 @@ Dev: `deploy.ps1 -Diag [noguard]` (`diag.flag`), `-PuppetPos "<s>:door:<id> <s>:
 
 Protocol 3 unchanged (no message added or changed); mod 0.3.1 (`meta.sjson`,
 `native/CMakeLists.txt`).
+
+## 0.4.0 (DESIGN 6.1 decisions 12, 14, 15, 16; 2026-12-11, 03:24-03:43, this PC)
+
+Up to 4 players, remote health bars, input played by the sender's time, Bye on exit.
+Save slot 2 only, x64, 6 game sessions, dev slot guard on in each; `Profile1.sav` /
+`Profile1_Temp.sav` equal to the 18:18 backup after every session; slot 2's files were
+copied aside before and the changed ones (`activeProfile`, `Profile2.sjson.bak`,
+`HadesOnline\Guest.*`) restored at the end; `activeProfile` = `SGB1`, 8, `Profile1`.
+Evidence: `evidence/m1-040/*.jpg` and `*.log.txt` (log excerpts; `[guard] CreateFileW`
+lines and most `[use]` lines removed).
+
+### What changed
+
+* **Protocol 4** (`Session.lua`), mod 0.4.0 (`meta.sjson`, `native/CMakeLists.txt`); 0.3.x
+  (protocol 3) and 0.2.x are refused with the version-mismatch text.
+* **Session for N players** (`Session.lua`): the host keeps one record per transport peer
+  (`peers`: handshake, player id, name, liveness, RTT, Bye) and a roster (`players`). Welcome
+  assigns the lowest free id 2..4 and carries the roster; `Roster {p=1, players, gone}` goes to
+  every guest on every change. A refused peer (version, `session full (4 players)`) never
+  changes the host's state (0.3.x went to Error); the host's page shows the refusal. The host
+  is Connected while >= 1 guest is, Lost when the last one is gone (keeps listening). Hello
+  carries the player's name (`config.lua Player.Name`, `Online.LocalPlayerName()` is the one
+  function that decides it). Stash/Restore keep peers and roster across Lua states.
+* **Relay** (`net/Slots.cpp`, `net/MsgPeek.cpp`): on a hosting slot Lua names each peer's
+  player id (`OnlineRelayPeer`). Every pump (each engine frame from the input hook, also while
+  minimised) checks each message of an identified peer: a raw input packet's byte 2 and a Lua
+  message's top-level `p` must be the sender's id, otherwise it is dropped and counted
+  (`spoofDropped`). Raw input and hero messages (`Loadout`, `Hero*`) are forwarded byte-identical
+  (same id, seq, timestamps) on the same channel to every other identified peer. A guest slot
+  drops anything that claims its own id. `ITransport::DisconnectPeer` (ENet
+  `enet_peer_disconnect_later`) for refused peers. Save transfers to one peer only
+  (`OnlineSaveSendFile/SendCurrent(..., peer)`): a late joiner gets its own copy.
+* **Input by time (decision 16)**: wire version 3 (`input/VirtualPad.*`): frames carry
+  `u32 timeMs` of the sender (QueryPerformanceCounter ms, `input/Clock.h`), 76-byte packets.
+  `JitterBuffer` rewritten: offset = windowed minimum of arrival - send time (2-4 s), a frame is
+  due at `timeMs + offset + delay` (delay = `JitterDepth` x 17 ms = 34 ms, or `JitterMs`); each
+  engine frame takes all due frames and merges them (newest sticks/facing/held buttons, union of
+  press edges; a press that needs a fresh edge while the last injected frame still shows the
+  button is deferred one frame); no frame due = repeat the newest real state; frames due more
+  than 0.5 s ago are skipped without their presses (decision 8). Stats: played, merged, held
+  (repeats), lost, stale, presses, taps injected, deferred.
+* **Per remote player natively** (`input/InputModule.*`): up to 3 remotes, each with its own
+  pad slot, jitter buffer, inject switch and stats; packets routed by player id; per-puppet
+  facing and fire-angle correction (`EngineInput.cpp UnitForPadSlot`: the engine player whose
+  input handler reads that slot). Background clearing skips every virtual slot.
+* **Engine players 3 and 4** (`coop/`): `sgg::PlayerManager::Instance()` sizes its players
+  vector to 2 (`resize(2)`, input handlers `resize(5)`; disassembly). `CoopCreatePlayerAt(i)`
+  grows it with the engine's own `eastl::vector<T*,allocator_forge>::resize` (PDB symbol,
+  optional; without it at most 2 players) and gives every added player its own input handler
+  (upstream gave every added player controller 1, and `AssignController` takes an index away
+  from the player that had it: a second puppet would have stolen the first one's input).
+  `AssignGamepad/GetGamepad/GetPlayer` are index-checked (gaps are possible).
+* **Pad slots**: Menu.lua Proceed picks one slot per puppet (coop players 2/3/4):
+  `Input.VirtualSlot` (3), then 2, 1, 0, never the local player's pad slot, slots with a
+  connected pad last. The engine has 4 pad slots; the local player uses at most one, so 3
+  puppets always fit. Limit: a further physical pad on a puppet's slot is overwritten every
+  frame (it does nothing while that puppet exists); nothing else is affected.
+* **Lua, coop fork**: fixed coop index per player (`Online.CoopIndexOf`: other players keep
+  their index when someone joins/leaves), every `for 2, GetPlayersCount()` / `GetHero(2)` /
+  `#CoopHeroes` place turned into gap-safe iteration over 1..4 (CoopPlayers, CoopControl,
+  HeroContextProxy, ControlHooks, EnemyAiHooks, ResourceLoadingHooks, LootQuery, RunHooks,
+  UIHooks, DamageHooks, GamemodeInit). `CoopPlayers.InitPuppets/RemovePuppet`; SyncHero adds or
+  removes exactly one puppet when the roster changes (on maps where the fork made puppets).
+* **SyncHero per player**: loadout, HeroSnap (adds `dead`; `mhp` was already sent), correction,
+  re-equip rate limit, injection gating (no HeroSnap for 3 s = stalled, other map), stats, fire
+  counts per puppet.
+* **Decision 15**: online, a dying local hero is handled locally (`KillHeroHook`), the context
+  never goes to a puppet (also `RestoreUnlockRoomExits`); `SaveHooks` takes `CurrentRun.Hero2..4`
+  and `*CoopPlayer2..4` out for the save and puts them back; `CoopInit` drops puppet data of a
+  save (`[coop] CoopInit: puppet data in the save dropped (Hero2)`, seen on the dev slot 2 save
+  written by 0.3.x) and makes fresh puppets.
+* **Health bars (decision 14)**: `scripts/net/HealthBars.lua` (EnemyHealthBar + Fill + a name
+  text box attached to the puppet unit, green, orange at <= 30 %, grey + "(down)" when dead).
+  The fork's second-player HUD calls go through `CoopPlayers.LocalOnlyUi` (no-op online).
+* **Bye on exit**: `app/ExitHook.cpp` detours `ntdll!RtlExitUserProcess`: Bye with our id on
+  the session slot, graceful close; the others read `left (the game was closed)`.
+* **Enemy health multiplier**: the fork does not scale enemy health anywhere (searched
+  `scripts/coop`); nothing to change, no enemy sync started.
+* **Dev**: `deploy.ps1 -Loopback host|guest -LoopbackPeers 1..3 -LoopbackHz/-Weapons/-Patterns/
+  -Taps/-TapButtons/-Events` (`DevLoopback.lua`, `input/FakePeer.cpp`: one thread per fake player
+  sending input at its own rate with exact timestamps); `-PuppetPos` moves every puppet;
+  `[perf]` line every 5 s (engine frame time avg / p95 / max).
+
+### Offline
+
+`net_selftest`: RESULT: PASS (50473 checks, 0 failed), was 50439. New/changed: [4a] wire v3
+(76 bytes, times exact, v1/v2 rejected); [4j]/[4b] redundancy by time; [4c] reorder 0..60 ms,
+sender restart, 5 s / 50 s bursts (newest plays, stale presses not replayed), 330 ms hiccup;
+**[4l] 60/90/144 Hz sender x 60/90/144 Hz receiver, 30 s each, 3..20 ms random delay**: one-frame
+X taps every 137 ms (201/208/217 sent), A held 200 ms of 700 (43), B double taps 60 ms apart
+(56): injected press edges equal the sent ones for every button in all 9 combinations, lost 0
+(e.g. 144 -> 60 Hz: 4321 frames played, 2520 merged, X 217/217); deferral and held-button
+cases; [4m] three remotes at 60/144/90 Hz on slots 3/2/1, taps per player 67/67, 54/54, 45/45,
+unknown player dropped, a removed player's slot stays empty; [4k] 3000 packets during a pause;
+[5] mismatch: the host keeps hosting, 0.3.1/0.2.1/0.4.1 refused both ways; **[5c] host + 3
+guests**: ids 2,3,4, every roster has 4 named players; HeroSnap/Loadout/HeroEvent of player 2
+reach players 3 and 4 with p=2 and their seq, the host once; spoofed p=3 / p=1 dropped at the
+host; a raw input packet of player 2 reaches the host and players 3, 4 byte-identical, a spoofed
+one is dropped; the 5th player gets `the session is full (4 players)`; player 3 leaves -> gone
+from every roster, the others stay Connected; a new player joins mid-session as id 3 and alone
+receives the save (70000 bytes verified); Bye vs Lost: `H +{} -{4} left (the game was closed)`,
+`H +{} -{2} lost (connection closed)`, guest after the host quit: `The host left the session
+(the game was closed)`.
+
+### In game (one PC, fake players)
+
+Host with 3 fake players (A 60 Hz spear circle, B 144 Hz sword figure-eight with one-frame
+attack taps every 900 ms, C 90 Hz shield line), `host-3-fakes.log.txt`:
+```
+03:24:56.920 [session] player 2 'Fake A' joined (peer 1, mod 0.4.0, DirectX (x64)); 2 player(s) in the session
+03:24:58.320 [session] player 4 'Fake C' joined (peer 3, ...); 4 player(s) in the session
+03:26:47.772 [save] host: sent Profile2.sav (628033 bytes, SHA-256 a44ac1c5...) ... on slot 1 to every peer (host picked a slot)
+03:26:48.043 [coop] engine player 2 created (engine players vector: 2 entries)
+03:26:48.043 [coop] engine player 3 created (engine players vector: 3 entries)
+03:26:48.043 [coop] engine player 4 created (engine players vector: 4 entries)
+03:26:48.043 [coop] CoopInit: puppet data in the save dropped (Hero2): puppets are never read from a save online (decision 15)
+03:26:48.044 [sync] puppet of player 2 (coop player 2) created with loadout SpearWeapon|1|nil|nil
+03:26:48.045 [sync] puppet of player 3 (coop player 3) created with loadout SwordWeapon|1|nil|nil
+03:26:48.045 [sync] puppet of player 4 (coop player 4) created with loadout ShieldWeapon|1|nil|nil
+03:26:48.704 [loopback] fake A (player 2): received and verified Profile2.sav: 628033 bytes ...   (B, C the same)
+03:26:49.765 [input] remote player 2: virtual pad slot 3 / player 3: slot 2 / player 4: slot 1
+03:26:49.765 [bars] player 2: health bar 'Fake A' on unit 39999 (obstacles 2000142/2000143/2000144)
+```
+`host-3-puppets-courtyard.jpg` (03:27:12): three puppets, each with its own weapon, name and
+green bar, each on its own path; the local HUD (100/100, bottom left) unchanged; nothing in the
+bottom-right corner. Health from the fake stream: `03:27:13.605 [bars] player 2: health 15/50`
+(orange bar, `host-health-A-15of50.jpg`), `03:27:28.606 [bars] player 4: health 0/50 DEAD (bar
+greyed)` ("Fake C (DOWN)", grey, `host-dead-C-greyed.jpg`). (The screenshot file times are 15 s
+after the log lines: the log reaches the disk with a delay; each image shows the state named.)
+Leave / join (`host-B-left.jpg`, `host-B-joined-again.jpg`):
+```
+03:27:43.564 [session] player 3 'Fake B' left (loopback test leave); 3 player(s) in the session
+03:27:43.564 [input] remote player 3 removed (slot 2; packets 7744, frames played 7745 merged 4118 lost 0, taps injected 59)
+03:27:43.564 [sync] player 3 left: its puppet (coop player 3, unit 39998) removed; 2 puppet(s) remain
+03:27:43.588 [session fake A] roster: 3 player(s); joined {}, gone {3}
+03:27:58.573 [session] player 3 'Fake B' joined (peer 4, ...); 4 player(s) in the session
+03:27:58.573 [sync] player 3 (Fake B) joined: creating its puppet (coop player 3)
+03:27:58.591 [save] host: sent the current save Profile2.sav (628033 bytes) to player 3 (peer 4) only (player 3 asked: connected)
+03:27:58.611 [loopback] fake B (player 3): received and verified Profile2.sav ...
+```
+A and C kept moving (their `[sync]   player 2/4` input counters and HeroSnap counts kept
+growing between 03:27:43 and 03:27:58). All three leaving at once and joining again
+(03:29:08 / 03:29:38) gave ids by Hello order (B 2, C 3, A 4), as designed.
+
+Taps, 144 Hz sender, this game minimised 03:28:14-03:29:03 (3002 simulation steps = 60.6/s):
+```
+03:28:13.589 [loopback] fake B player 3: 144 Hz input frames 2163 ... one-frame taps sent 17
+03:28:13.708 [sync]   player 3 Fake B: ... played 2175 merged 1160 held 344 lost 0 stale 0, presses 17 taps injected 17 (deferred 0), puppet fired 17
+03:28:48.576 [loopback] fake B player 3: 144 Hz input frames 7201 ... one-frame taps sent 56
+03:28:48.708 [sync]   player 3 Fake B: ... played 7215 merged 4074 held 358 lost 0 stale 0, presses 56 taps injected 56 (deferred 0), puppet fired 56
+```
+(+39 sent, +39 injected, +39 fired while minimised; foreground at 90 Hz before: equal too.)
+Guest side, B's taps relayed through the fake host, this game minimised 03:32:43-03:33:24:
+sent 34 -> 73, presses/injected 32 -> 71, puppet fired 32 -> 71 (`guest-3-fakes.log.txt`).
+
+Decision 11 with 3 puppets: no `[sync] ERROR` line in any session; every creation and unit
+setup logs `invariant ok`. The puppets walked over the courtyard's bedroom door and the racks by
+themselves: 675 `[use] ignored` lines in the first session, e.g.
+`03:26:50.187 [use] ignored: OnUsed DeathAreaSwitchRoom by unit 39999 (online puppet), not this
+PC's hero 40000`, also by 39998 and 39997; no Save(), no map change. With fake A and C pressing
+Use (R1) every 1.5 s and `-PuppetPos` putting every puppet on the spear rack, the bow rack and
+the bedroom door (`host-racks-use-taps.log.txt`):
+`03:41:27.499 [use] ignored: OnUsed WeaponKit01 SpearWeapon by unit 39999 (online puppet)`,
+`03:41:30.330 ... by unit 39997`, `03:41:47.215 [use] ignored: OnUsed WeaponKit01 BowWeapon by
+unit 39999`; no PickupWeaponKit / EquipPlayerWeapon, the only loadout sent stayed
+`BowWeapon|3|ShopDurationTrait|ThanatosAssistTrait`.
+
+Guest with a fake host A and fake guests B, C (`guest-3-fakes.log.txt`,
+`guest-3-puppets-courtyard.jpg`): `[guard] guest protection ON`, `MarkAsLastLoaded
+('HadesOnline\Guest') skipped`, the copy loaded; B and C joined the fake host after this game
+was already in the courtyard and appeared through the roster (`[session] roster: 4 player(s);
+joined {4}`), their input reached this game through A's native relay (`player 3 slot 2 ...
+lost 0`). The first guest attempt (`guest-3-fakes-first-attempt.log.txt`) found a dev bug: the
+staggered joins of the fake guests were kept in a Lua table and lost when the game loaded the
+save; now stashed.
+
+Normal 2-player loopback: guest (`guest-2player.log.txt`, `guest-2player-loopback.jpg`):
+`03:34:00.051 Handshake -> Connected`, `guest protection ON`, minimised 03:34:16-03:34:46 (1809
+steps), taps 20 -> 62 sent/injected/fired; host (`host-2player.log.txt`,
+`host-2player-loopback.jpg`): `03:35:26.690 [save] host: sent Profile2.sav ... to every peer`,
+`03:35:27.628 player 2 verified save transfer`, puppet on slot 3, injected.
+
+Bye on exit: every session closed with WM_CLOSE logged `[net] process exit: Bye sent on the
+session, connection closed` (03:30:59.995, 03:31:54.312, 03:33:35.352, 03:42:22.481). The
+receiving side of that Bye is a self-test item only (the fake players die with the process).
+
+Performance (`[perf]`, 5 s windows, courtyard, foreground): 3 puppets 03:29:38-03:30:28 and
+0 puppets 03:29:13-03:29:33 (all three left): both `450 engine frames, frame time avg 11.11 ms
+(90.0 fps), p95 16.67 ms, max 16.68 ms` - the game runs at its 90 fps frame cap either way, so
+the cost of 3 puppets is below what this measure can show. Minimised: 60.6 steps/s with 3
+puppets. One-off spikes (max 200 ms) only at the map load.
+
+Not verifiable on one PC / with fake players: a real second, third and fourth game (real
+heroes, real HeroSnap positions; the fakes send no position, their puppets move by input only),
+NAT/Internet latency and loss for 3 guests through one host's upstream, two real PCs at 60 vs
+144 Hz (simulated in [4l] and with the 144 Hz fake), a guest whose own physical pad is on slot
+1..3, the receiving side of the exit Bye across processes, Vulkan (x64Vk not started this time),
+4 engine players in a run with enemies (only the courtyard was used).

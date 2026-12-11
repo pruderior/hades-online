@@ -1,40 +1,89 @@
 // Hades Online - MIT License, Copyright (c) Hades Online contributors
 #include "input/JitterBuffer.h"
 
+#include <algorithm>
+#include <bit>
+#include <vector>
+
 namespace ho::input {
 
 namespace {
-constexpr uint32_t kResyncDistance = 600; // ~10 s at 60 fps
-constexpr int kDrainTicks = 20;           // ~1/3 s above target before one frame is dropped
-constexpr int kBurstFrames = 30;          // more than maxDepth + this queued = a burst after a pause (~0.5 s)
+constexpr double kOffsetWindowMs = 2000;     // the offset is the minimum over the last 2-4 s
+constexpr uint32_t kRestartDistance = 10000; // a seq this far behind: the sender restarted
+constexpr uint32_t kJumpDistance = 1000000;  // a seq this far ahead: nonsense / restart
+constexpr size_t kMaxBuffered = 4096;        // frames kept (about 28 s at 144 Hz)
+int Bits(uint32_t v) { return std::popcount(v); }
 } // namespace
 
-JitterBuffer::JitterBuffer(int targetDepth, int maxDepth, int gapWaitTicks)
-    : m_target(targetDepth < 1 ? 1 : targetDepth), m_max(maxDepth < targetDepth ? targetDepth : maxDepth),
-      m_gapWait(gapWaitTicks < 0 ? 0 : gapWaitTicks) {}
+JitterBuffer::JitterBuffer(double delayMs, double staleMs)
+    : m_delay(delayMs < 0 ? 0 : delayMs), m_stale(staleMs < 50 ? 50 : staleMs) {
+    m_stats.delayMs = m_delay;
+}
 
 void JitterBuffer::Reset() {
     m_frames.clear();
     m_seen.clear();
+    m_haveTime = false;
+    m_newestRaw = 0;
+    m_newest = 0;
+    m_haveOffset = false;
+    m_offset = 0;
+    m_winMin[0] = m_winMin[1] = 0;
+    m_winStart = 0;
     m_started = false;
-    m_next = 0;
-    m_waited = 0;
-    m_aboveTarget = 0;
-    m_carryButtons = 0;
-    m_last = Frame{};
+    m_lastSeq = 0;
+    m_lastReal = Frame{};
+    m_lastInjected = 0;
+    m_pending = 0;
     m_stats.depth = 0;
 }
 
-void JitterBuffer::Push(const Frame &f) {
+double JitterBuffer::SenderTime(uint32_t timeMs) const {
+    return m_newest + static_cast<double>(static_cast<int32_t>(timeMs - m_newestRaw));
+}
+
+void JitterBuffer::Sample(double arrivalMs, uint32_t timeMs) {
+    if (!m_haveTime) {
+        m_haveTime = true;
+        m_newestRaw = timeMs;
+        m_newest = static_cast<double>(timeMs);
+    } else {
+        const int32_t delta = static_cast<int32_t>(timeMs - m_newestRaw);
+        if (delta > 0) {
+            m_newest += delta;
+            m_newestRaw = timeMs;
+        }
+    }
+    const double s = arrivalMs - SenderTime(timeMs);
+    if (!m_haveOffset) {
+        m_haveOffset = true;
+        m_winMin[0] = m_winMin[1] = s;
+        m_winStart = arrivalMs;
+    } else if (arrivalMs - m_winStart > kOffsetWindowMs) {
+        m_winMin[1] = m_winMin[0];
+        m_winMin[0] = s;
+        m_winStart = arrivalMs;
+    } else if (s < m_winMin[0]) {
+        m_winMin[0] = s;
+    }
+    m_offset = std::min(m_winMin[0], m_winMin[1]);
+    m_stats.offsetMs = m_offset;
+}
+
+void JitterBuffer::Push(const Frame &f, double arrivalMs) {
     if (m_started) {
-        const bool farBehind = f.seq + kResyncDistance < m_next;
-        const bool farAhead = f.seq > m_next + kResyncDistance;
-        if (farBehind || farAhead) { // sender restarted or we fell hopelessly behind
+        const bool restarted = f.seq + kRestartDistance < m_lastSeq;
+        const bool jumped = f.seq > m_lastSeq + kJumpDistance;
+        if (restarted || jumped) {
             ++m_stats.resets;
-            const Frame keep = m_last;
+            const Frame keep = m_lastReal;
+            const uint32_t injected = m_lastInjected;
             Reset();
-            m_last = keep;
-        } else if (f.seq < m_next) {
+            m_lastReal = keep; // until the restarted sender's frames are due, repeat the last state
+            m_lastInjected = injected;
+            m_started = true;
+            m_lastSeq = f.seq ? f.seq - 1 : 0;
+        } else if (f.seq <= m_lastSeq) {
             if (m_seen.count(f.seq))
                 ++m_stats.duplicates; // redundant copy of a frame we already played
             else
@@ -47,112 +96,92 @@ void JitterBuffer::Push(const Frame &f) {
         return;
     }
     m_seen.insert(f.seq);
-    while (m_seen.size() > 256)
+    while (m_seen.size() > 512)
         m_seen.erase(m_seen.begin());
     m_frames.emplace(f.seq, f);
+    while (m_frames.size() > kMaxBuffered)
+        m_frames.erase(m_frames.begin()); // nobody pops (should not happen): keep memory bounded
     ++m_stats.pushed;
     if (f.seq > m_stats.lastReceivedSeq || m_stats.pushed == 1)
         m_stats.lastReceivedSeq = f.seq;
+    Sample(arrivalMs, f.timeMs);
     m_stats.depth = m_frames.size();
 }
 
-bool JitterBuffer::Pop(Frame &out) {
-    if (!m_started) {
-        if (static_cast<int>(m_frames.size()) < m_target) {
+bool JitterBuffer::Pop(double nowMs, Frame &out) {
+    std::vector<const Frame *> due;
+    for (const auto &[seq, f] : m_frames) {
+        if (DueMs(f) > nowMs)
+            break; // frames are played in sequence order; later ones are not due either
+        due.push_back(&f);
+    }
+    if (due.empty()) {
+        if (!m_started) {
             m_stats.depth = m_frames.size();
             return false;
         }
-        m_started = true;
-        m_next = m_frames.begin()->first;
-        m_waited = 0;
-    }
-
-    // Latency control. Every underrun (hold) leaves one extra frame queued
-    // afterwards, so without this the delay would only ever grow:
-    //   * hard limit: more than m_max frames -> drop the oldest at once;
-    //   * soft limit: more than target+1 frames for kDrainTicks ticks -> drop one.
-    // Dropped frames keep their taps (buttons OR-ed into the next played frame).
-    auto dropOldest = [this] {
-        auto it = m_frames.begin();
-        m_carryButtons |= it->second.buttons;
-        if (it->first > m_next)
-            m_stats.lost += it->first - m_next; // a gap we skip over was never received
-        if (it->first >= m_next)
-            m_next = it->first + 1;
-        m_frames.erase(it);
-        ++m_stats.skipped;
-    };
-    // A burst (decision 8): our main loop was paused (window in the background)
-    // while the peer kept sending, and every queued packet arrived at once.
-    // Jump straight to the newest frames: keep only targetDepth of them, and do
-    // NOT carry the buttons of the stale frames (seconds of old taps would fire
-    // together in one frame).
-    const int excess = static_cast<int>(m_frames.size()) - m_max;
-    if (excess > kBurstFrames) {
-        const size_t keep = static_cast<size_t>(m_target);
-        size_t dropped = 0;
-        while (m_frames.size() > keep) {
-            m_frames.erase(m_frames.begin());
-            ++dropped;
-        }
-        const uint32_t first = m_frames.begin()->first;
-        if (first > m_next)
-            m_next = first;
-        m_carryButtons = 0;
-        m_aboveTarget = 0;
-        m_waited = 0;
-        m_stats.skipped += dropped;
-        m_stats.burstDropped += dropped;
-        ++m_stats.bursts;
-    }
-    while (static_cast<int>(m_frames.size()) > m_max)
-        dropOldest();
-    if (static_cast<int>(m_frames.size()) > m_target + 1) {
-        if (++m_aboveTarget >= kDrainTicks) {
-            dropOldest();
-            m_aboveTarget = 0;
-        }
-    } else {
-        m_aboveTarget = 0;
-    }
-
-    auto it = m_frames.find(m_next);
-    if (it == m_frames.end() && !m_frames.empty() && m_frames.begin()->first > m_next) {
-        // A gap: wait a little for a late/reordered frame, then declare it lost.
-        if (m_waited >= m_gapWait) {
-            const uint32_t first = m_frames.begin()->first;
-            m_stats.lost += first - m_next;
-            m_next = first;
-            it = m_frames.begin();
-        } else {
-            ++m_waited;
-        }
-    }
-
-    if (it != m_frames.end()) {
-        out = it->second;
-        out.buttons |= m_carryButtons;
-        m_carryButtons = 0;
-        m_frames.erase(it);
-        m_last = out;
-        m_stats.lastPlayedSeq = out.seq;
-        ++m_stats.played;
-        ++m_next;
-        m_waited = 0;
-    } else {
-        // Hold: underrun or waiting for a gap. Movement and buttons repeat the
-        // last played frame, but the facing is the newest one received
-        // (decision 7: the owner's facing is authoritative, never stale).
-        if (!m_frames.empty()) {
-            const Frame &newest = m_frames.rbegin()->second;
-            if (newest.flags & kFlagFacing) {
-                m_last.facing = newest.facing;
-                m_last.flags |= kFlagFacing;
-            }
-        }
-        out = m_last;
+        // Nothing due: repeat the newest real state (held buttons stay held, a
+        // merged tap is released now). Deferred presses go out now.
+        out = m_lastReal;
+        out.buttons = m_lastReal.buttons | m_pending;
+        m_pending = 0;
+        m_stats.taps += Bits(out.buttons & ~m_lastInjected);
+        m_lastInjected = out.buttons;
         ++m_stats.held;
+        m_stats.depth = m_frames.size();
+        return true;
     }
+
+    // Stale prefix: due more than m_stale ms ago (our loop was paused).
+    size_t stale = 0;
+    while (stale < due.size() && DueMs(*due[stale]) < nowMs - m_stale)
+        ++stale;
+    const bool allStale = stale == due.size();
+    uint32_t prev = m_lastReal.buttons;
+    if (stale > 0) {
+        ++m_stats.bursts;
+        // The skipped frames' state is the baseline: their presses are not
+        // replayed, and a button they held is not a new press either.
+        prev = due[stale - 1]->buttons;
+        m_stats.stale += allStale ? stale - 1 : stale;
+    }
+    // Lost sequence numbers (never arrived).
+    for (const Frame *f : due) {
+        if (m_started && f->seq > m_lastSeq + 1)
+            m_stats.lost += f->seq - m_lastSeq - 1;
+        m_lastSeq = f->seq;
+        m_started = true;
+    }
+    // Press edges of the fresh frames.
+    uint32_t edges = 0;
+    size_t fresh = 0;
+    for (size_t i = stale; i < due.size(); ++i) {
+        const uint32_t e = due[i]->buttons & ~prev;
+        m_stats.pressEdges += Bits(e);
+        edges |= e;
+        prev = due[i]->buttons;
+        ++fresh;
+    }
+    const size_t consumed = allStale ? 1 : fresh;
+    m_stats.played += consumed;
+    if (consumed > 1)
+        m_stats.merged += consumed - 1;
+
+    const Frame newest = *due.back();
+    out = newest;
+    const uint32_t want = newest.buttons | edges | m_pending;
+    // A press the engine would not see as a new edge (the button is still down
+    // in the frame injected last): release it now, press it next frame.
+    const uint32_t conflict = (edges | m_pending) & m_lastInjected;
+    out.buttons = want & ~conflict;
+    m_pending = conflict;
+    m_stats.deferred += Bits(conflict);
+    m_stats.taps += Bits(out.buttons & ~m_lastInjected);
+    m_lastInjected = out.buttons;
+    m_lastReal = newest;
+    m_stats.lastPlayedSeq = newest.seq;
+    // `due` is a prefix of m_frames (sequence order)
+    m_frames.erase(m_frames.begin(), std::next(m_frames.begin(), static_cast<std::ptrdiff_t>(due.size())));
     m_stats.depth = m_frames.size();
     return true;
 }

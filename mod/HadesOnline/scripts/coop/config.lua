@@ -38,6 +38,25 @@ local Config = {
         Thickness = 2,
         Threshold = 0.6,
     };
+    -- HadesOnline (decision 12): players 3 and 4
+    Player3HasOutline = true,
+    Player3Outline = {
+        R = 220,
+        G = 130,
+        B = 0,
+        Opacity = 0.6,
+        Thickness = 2,
+        Threshold = 0.6,
+    };
+    Player4HasOutline = true,
+    Player4Outline = {
+        R = 170,
+        G = 0,
+        B = 200,
+        Opacity = 0.6,
+        Thickness = 2,
+        Threshold = 0.6,
+    };
     TextAbovePlayersEnabled = false;
     TextAbovePlayersParams = {
         -- CreateTextBox params
@@ -56,8 +75,8 @@ local Config = {
     Debug = {
         OneHit = false,
         P1GodMode = false,
-        -- HadesOnline: player 2 is the remote player's puppet. Its health belongs
-        -- to the other PC (DESIGN.md section 2), so it takes no damage here.
+        -- HadesOnline: players 2..4 are the remote players' puppets. Their health
+        -- belongs to their own PCs (DESIGN.md section 2), so they take no damage here.
         P2GodMode = true,
     }
 }

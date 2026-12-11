@@ -56,10 +56,21 @@ local function Proceed()
 	s.proceeded = true
 	local session = Online.Session
 	local guest = session.role == "guest"
-	local slot = Online.Config.Input.VirtualSlot or 3
-	local control = { LocalControl(), { Device = "Gamepad", ControllerId = slot } }
-	OnlineLog(string.format("[menu] session ready (%s, role %s): local hero uses %s, puppet uses virtual gamepad slot %d; %s",
-		session.offlineTest and "offline test" or "connected", tostring(session.role), control[1].Device, slot,
+	-- Decision 12: one virtual pad slot per puppet (coop players 2..4), never the
+	-- local player's pad slot.
+	local localControl = LocalControl()
+	local localPad = localControl.Device == "Gamepad" and tonumber(localControl.ControllerId) or -1
+	local slots, busy = Online.ComputePuppetSlots(localPad)
+	Online.SetPuppetSlots(slots)
+	local control = { localControl }
+	for coop = 2, 4 do
+		control[coop] = { Device = "Gamepad", ControllerId = slots[coop] }
+	end
+	OnlineLog(string.format("[menu] session ready (%s, role %s): local hero uses %s%s; puppets use virtual gamepad "
+		.. "slots %s/%s/%s (coop players 2/3/4)%s; %s",
+		session.offlineTest and "offline test" or "connected", tostring(session.role), localControl.Device,
+		localPad >= 0 and (" (pad slot " .. localPad .. ")") or "", tostring(slots[2]), tostring(slots[3]),
+		tostring(slots[4]), #busy > 0 and (", connected pads seen on slot(s) " .. table.concat(busy, ",")) or "",
 		guest and "guest: no save-slot screen, the host's save is used" or "opening profiles"))
 	SetTempRuntimeData("Gamemode", GAMEMODE_NAME)
 	SetTempRuntimeData("TN_Coop:control", control) -- read by coop/CoopControl.lua
@@ -136,11 +147,17 @@ function Menu.Tick()
 	if not Menu.screen then
 		return
 	end
+	local text
 	if session.role == "guest" and Menu.screen.proceeded and session:IsConnected() then
-		SetStatus(Online.SaveShare.GuestStatusText())
+		text = Online.SaveShare.GuestStatusText()
 	else
-		SetStatus(session:StatusText())
+		text = session:StatusText()
 	end
+	-- Decision 12: who is in the session (name, host / you, state).
+	if session:PlayerCount() > 0 and not session.offlineTest then
+		text = text .. "\nPlayers:\n" .. session:PlayersText()
+	end
+	SetStatus(text)
 end
 
 -- Guest: the host's save was handed to the game (SaveShare.lua). The game loads

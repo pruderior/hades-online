@@ -6,7 +6,8 @@ ENGLISH
 Requirements
   * Hades from Steam, game version V1.38290 (shown at the top right of the main
     menu) on BOTH PCs. Steam must be running.
-  * Windows 10/11. Both players install this same package (same version).
+  * Windows 10/11. Every player installs this same package (same version).
+  * Up to 4 players (since 0.4.0): one host and up to 3 guests.
 
 Install
   1. Close Hades.
@@ -33,18 +34,23 @@ Only the host's save is used
 Before playing: back up your saves
   Copy the whole folder  Documents\Saved Games\Hades  somewhere safe (on some PCs
   "Documents" is inside OneDrive). HOST: pick a save slot you do not mind
-  experimenting with (an empty slot, or a copy of your save): the mod stores the
-  other player's hero in that slot's save.
+  experimenting with (an empty slot, or a copy of your save). Since 0.4.0 the
+  other players' heroes are never written into the save.
 
 Play
-  * HOST (waits for the other player): start Hades, main menu -> "Select
+  * YOUR NAME (optional, every player): in
+      <Hades>\Content\Mods\HadesOnline\config.lua
+    set Player.Name, e.g.  Name = "Anna",  (at most 20 characters). The others
+    see it above your hero and in their player list. Without it you are shown as
+    "Player 1", "Player 2", ...
+  * HOST (waits for the other players): start Hades, main menu -> "Select
     gamemode" -> "Online" -> "Host (UDP port 27016)". The page shows
     "Hosting on UDP port 27016: waiting for peer...". If Windows Firewall asks,
     allow Hades on PRIVATE networks (UDP 27016); otherwise the guest gets "no
     answer". Tell the guest your IP address (run "ipconfig", IPv4 address of
     the network both PCs share; over the internet: your public IP, with UDP 27016
     forwarded to your PC).
-  * GUEST: BEFORE starting the game, open with Notepad
+  * EVERY GUEST (up to 3): BEFORE starting the game, open with Notepad
       <Hades>\Content\Mods\HadesOnline\config.lua
     set Join.Address to the host's IP, keep the quotes, e.g.
       Address = "192.168.1.23",
@@ -56,6 +62,15 @@ Play
     "Loading the host's save...", and the guest's game loads that save by itself.
     If the guest joins while the host already plays, the guest gets the host's
     latest save (the last chamber or House visit).
+  * The Online page lists the players in the session: number, name, "host" /
+    "you", and whether they respond. More guests can join (or leave) while the
+    others play; only that player's hero appears (or disappears) for everyone.
+    A 5th player is refused: "the session is full (4 players)".
+  * Above every OTHER player's hero you see its name and a thin health bar
+    (orange when low, grey when that player is down). Your own health is shown
+    as usual, bottom left.
+  * When a player closes the game, the others see "left"; "lost" means the
+    connection broke (crash, network).
   * While you are connected, your game KEEPS RUNNING when its window is in the
     background or minimised (since 0.3.1): your hero just stands still and the
     other player keeps seeing it; keys and the gamepad do nothing for the game
@@ -76,14 +91,18 @@ Play
       "version mismatch"         -> different Hades Online or Hades versions.
       "the host refused us"      -> the host rejected the connection (reason
                                     shown).
+      "the session is full"      -> 4 players are already in; join again when
+                                    one has left.
       "the host's save arrived damaged" -> the guest asks again by itself; after
                                     3 tries: Back, then Join again.
     Press Back and try again; the host presses Host again after an error.
 
 What this version (M1) does and does NOT do
-  * Each player sees the other player's hero (green outline) in the courtyard
-    and the first chamber: movement, dash, attack, special and cast are copied
-    with their aim direction; weapon/aspect/keepsake are copied.
+  * Each player sees the other players' heroes (coloured outlines, name and
+    health bar above them) in the courtyard and the first chamber: movement,
+    dash, attack, special and cast are copied with their aim direction, also
+    when the PCs run at different frame rates (60/144 Hz) or a game is
+    minimised; weapon/aspect/keepsake are copied.
   * NOT synchronised yet: enemies, rooms, rewards, boons, shops, damage. Both
     sides may see different enemies; the other hero cannot be hurt and does not
     pick up items on your PC. A full escape together is
@@ -102,7 +121,8 @@ Logs (please send these back after a test)
 要求
   * 两台电脑都使用 Steam 版 Hades，游戏版本 V1.38290（主菜单右上角显示）。
     Steam 必须在运行。
-  * Windows 10/11。两位玩家安装同一个包（同一版本）。
+  * Windows 10/11。所有玩家安装同一个包（同一版本）。
+  * 最多 4 人（0.4.0 起）：一个主机加最多 3 个客机。
 
 安装
   1. 关闭 Hades。
@@ -126,16 +146,20 @@ Logs (please send these back after a test)
 
 开始之前：备份存档
   把整个「文档\Saved Games\Hades」文件夹复制到安全的位置（有些电脑的「文档」在
-  OneDrive 里）。主机：选择一个可以随便试验的存档位（空存档位或存档副本）：
-  模组会把对方的角色写进这个存档位。
+  OneDrive 里）。主机：选择一个可以随便试验的存档位（空存档位或存档副本）。
+  0.4.0 起其他玩家的角色不会再写进存档。
 
 游戏
+  * 你的名字（可选，每个玩家）：在
+      <Hades>\Content\Mods\HadesOnline\config.lua
+    里设置 Player.Name，例如  Name = "Anna",（最多 20 个字符）。其他人会在你的
+    英雄头顶和玩家列表里看到它。不设置时显示为 "Player 1"、"Player 2" 等。
   * 主机（等待的一方）：启动游戏，主菜单 ->「Select gamemode」->「Online」->
    「Host (UDP port 27016)」。页面显示 "Hosting on UDP port 27016: waiting for
     peer..."。如果 Windows 防火墙询问，请允许 Hades 访问「专用网络」（UDP 27016），
     否则客机会显示 "no answer"。把你的 IP 地址告诉客机（运行 ipconfig，取两台电脑
     所在网络的 IPv4 地址；通过互联网连接时用公网 IP，并把 UDP 27016 转发到本机）。
-  * 客机：启动游戏之前，用记事本打开
+  * 每个客机（最多 3 个）：启动游戏之前，用记事本打开
       <Hades>\Content\Mods\HadesOnline\config.lua
     把 Join.Address 改成主机的 IP，保留引号，例如
       Address = "192.168.1.23",
@@ -146,6 +170,12 @@ Logs (please send these back after a test)
     "Receiving the host's save: N%"（接收中）、"Loading the host's save..."（载入中），
     然后客机自动载入这个存档。如果主机已经在游戏中客机才加入，客机会收到主机最新的
     存档（最近一次进入房间或回到冥府时的状态）。
+  * Online 页面列出会话中的玩家：编号、名字、"host"（主机）/ "you"（你）以及是否
+    有响应。其他人游戏中途也可以加入或离开；所有人那里只会出现（或消失）这一个
+    玩家的角色。第 5 个人会被拒绝："the session is full (4 players)"。
+  * 每个其他玩家的英雄头顶会显示名字和一条细血条（血量低时变橙色，该玩家倒下时
+    变灰）。你自己的血量照常显示在左下角。
+  * 有玩家关闭游戏时，其他人看到 "left"（离开）；"lost" 表示连接断了（崩溃、网络）。
   * 联机期间，游戏窗口切到后台或最小化后游戏仍然继续运行（0.3.1 起）：你的角色
     原地站着，对方照样能看到它；别的窗口在前台时，键盘和手柄对游戏不起作用。
     后台时声音照常暂停。没有联机时，游戏在后台照旧暂停。
@@ -161,13 +191,15 @@ Logs (please send these back after a test)
                                     防火墙阻止。
       "version mismatch"         -> 两边的 Hades Online 或 Hades 版本不同。
       "the host refused us"      -> 主机拒绝了连接（会显示原因）。
+      "the session is full"      -> 已经有 4 个玩家；等有人离开后再 Join。
       "the host's save arrived damaged" -> 客机会自动重新请求；3 次失败后按返回
                                     再重新 Join。
     按返回后重试；出错后主机需要重新按 Host。
 
 本版本（M1）能做什么、不能做什么
-  * 双方在庭院和第一个房间里能看到对方的角色（绿色描边）：移动、冲刺、攻击、
-    特殊攻击、投弹连同瞄准方向都会同步；武器/形态/信物也会同步。
+  * 每个玩家在庭院和第一个房间里能看到其他玩家的角色（彩色描边，头顶有名字和
+    血条）：移动、冲刺、攻击、特殊攻击、投弹连同瞄准方向都会同步，两台电脑帧率
+    不同（60/144 Hz）或游戏最小化时也一样；武器/形态/信物也会同步。
   * 尚未同步：敌人、房间、奖励、祝福、商店、伤害。两边看到的敌人可能不同；
     对方角色在你的电脑上不会受伤，也不会拾取物品。目前还不能一起完成整场逃脱。
 

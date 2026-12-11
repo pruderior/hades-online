@@ -56,6 +56,7 @@ struct Outgoing {
     uint8_t channel;
     bool reliable;
     std::vector<uint8_t> bytes;
+    bool disconnect = false; // DisconnectPeer: enet_peer_disconnect_later(peer)
 };
 
 class EnetTransport final : public ITransport {
@@ -111,6 +112,16 @@ class EnetTransport final : public ITransport {
             return false;
         std::lock_guard lock(m_queueMutex);
         m_outgoing.push_back(Outgoing{peer, channel, reliable, std::move(bytes)});
+        return true;
+    }
+
+    bool DisconnectPeer(uint32_t peer) override {
+        if (m_state != TransportState::Connected || peer == kAllPeers)
+            return false;
+        std::lock_guard lock(m_queueMutex);
+        Outgoing o{peer, 0, true, {}};
+        o.disconnect = true;
+        m_outgoing.push_back(std::move(o));
         return true;
     }
 
@@ -269,6 +280,12 @@ class EnetTransport final : public ITransport {
     }
 
     void SendNow(const Outgoing &o) {
+        if (o.disconnect) {
+            auto it = m_peers.find(o.peer);
+            if (it != m_peers.end())
+                enet_peer_disconnect_later(it->second, 0);
+            return;
+        }
         ENetPacket *packet = enet_packet_create(o.bytes.data(), o.bytes.size(),
                                                 o.reliable ? ENET_PACKET_FLAG_RELIABLE : 0);
         if (!packet)

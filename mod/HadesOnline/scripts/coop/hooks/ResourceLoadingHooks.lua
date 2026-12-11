@@ -29,8 +29,8 @@ function ResourceLoadingHooks.InitHooks()
             return
         end
 
-        for playerId = 1, CoopPlayers.GetPlayersCount() do
-            for lootName, i in pairs(lootHistory:GetPlayerData(playerId)) do
+        for playerId = 1, CoopPlayers.MAX_PLAYERS do
+            for lootName, i in pairs(lootHistory:GetPlayerData(playerId) or {}) do
                 if not GameData.MissingPackages[lootName] then
                     LoadPackages{ Name = lootName }
                 end

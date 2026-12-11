@@ -45,4 +45,9 @@ struct HookTable {
     size_t GameDataManager_GetUnitData;
 
     uintptr_t getGamePadNameForIndex;
+
+    // HadesOnline (decision 12, optional: without it at most 2 players):
+    // eastl::vector<T*, eastl::allocator_forge>::resize, the function
+    // PlayerManager::Instance() itself uses to size the players vector.
+    size_t PlayerVector_Resize = 0;
 };

@@ -17,6 +17,15 @@
 --   shown on the Online page and logged in
 --   Documents\Saved Games\Hades\HadesOnline.log.
 -- There is no address entry field in the menu yet (M1).
+-- UP TO 4 PLAYERS (0.4.0): the host and up to 3 guests. Every guest sets
+--   Join.Address to the host's address; nothing else changes. The Online page
+--   lists the players (name, host / you, state). A 5th player is refused
+--   ("the session is full"). A player can join or leave while the others play.
+-- YOUR NAME: set Player.Name below; the others see it above your hero and in
+--   their player list.
+-- OTHER PLAYERS' HEALTH: a thin health bar with the player's name above each
+--   other hero (grey when that player is down). Your own health is shown as
+--   usual (bottom left).
 -- ONE SAVE: only the host has a save. After connecting, the host picks a save
 --   slot; the guest has no save-slot screen: its game receives a copy of the
 --   host's save and loads it by itself. The guest's own saves are never used
@@ -36,11 +45,25 @@
 --   连接失败（无应答、版本不一致、被拒绝）会显示在 Online 页面上，并写入
 --   文档\Saved Games\Hades\HadesOnline.log。
 -- M1 菜单里还没有地址输入框。
+-- 最多 4 人（0.4.0）：主机 + 最多 3 个客机。每个客机都把 Join.Address 填成主机的地址，
+--   其余不变。Online 页面列出所有玩家（名字、主机 / 你、状态）。第 5 个人会被拒绝
+--   （"the session is full"）。其他人游戏中途也可以加入或离开。
+-- 你的名字：在下面的 Player.Name 里设置；其他人会在你的英雄头顶和玩家列表里看到它。
+-- 其他玩家的血量：每个其他英雄头顶有一条细血条和玩家名字（该玩家倒下时变灰）。
+--   你自己的血量照常显示（左下角）。
 -- 只有一个存档：只有主机有存档。连接后由主机选择存档位；客机没有存档选择界面，
 --   客机的游戏会收到主机存档的副本并自动载入。客机自己的存档不会被使用或修改，
 --   客机也不保留任何进度（副本放在 文档\Saved Games\Hades\HadesOnline\，下次被替换）。
 --
 return {
+	-- Your name, shown to the other players above your hero (at most 20
+	-- characters). "Player" (the default) is shown as "Player 2", "Player 3", ...
+	-- 你的名字，显示在你的英雄头顶（最多 20 个字符）。默认 "Player" 会显示为
+	-- "Player 2"、"Player 3" 等。
+	Player = {
+		Name = "Player",
+	},
+
 	-- The host listens here (UDP). BindAddress "" = all network interfaces.
 	Host = {
 		Port = 27016,
@@ -54,17 +77,19 @@ return {
 		Port = 27016,
 	},
 
-	-- Remote input (native). VirtualSlot is the controller slot (0..3) the
-	-- remote player's frames are written to; it must not be a slot used by a real
-	-- gamepad on this PC. Axis values were calibrated in game (M1); do not change
-	-- them unless docs/M1-test-plan.md part C says so.
+	-- Remote input (native). Every other player's hero is driven through its own
+	-- controller slot (0..3); VirtualSlot is the first one used (then 2, 1, 0),
+	-- never the slot of your own gamepad. Axis values were calibrated in game
+	-- (M1); do not change them unless docs/M1-test-plan.md part C says so.
 	Input = {
 		VirtualSlot = 3,
 		AxisScale = 1.0,     -- engine value of a fully deflected stick
 		AxisYSign = 1,       -- 1 or -1: engine Y = canonical Y (up) * AxisYSign
 		TriggerAxisL = 4,    -- GamepadButtonId carrying the left trigger value
 		TriggerAxisR = 5,
-		JitterDepth = 2,     -- frames buffered before playback (1..8)
+		-- Other players' input is played by their own clock (0.4.0) with this
+		-- delay: JitterDepth frames of 60 Hz (2 = 34 ms), or JitterMs if set.
+		JitterDepth = 2,
 		-- Facing sent to the other PC: "goal" (where the engine turns this hero
 		-- to; matches attack directions) or "current" (diagnostics only).
 		FacingSource = "goal",

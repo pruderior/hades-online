@@ -93,6 +93,28 @@ static int CoopCreatePlayer(lua_State *L) {
     return 1;
 }
 
+// HadesOnline (decision 12): number | false, err CoopCreatePlayerAt(number playerIndex)
+// Creates engine player `playerIndex` (1-based, 2..4) with its own input handler.
+static int CoopCreatePlayerAt(lua_State *L) {
+    COOP_REQUIRE_ENGINE(L);
+    COOP_REQUIRE_NUMBER(L, 1);
+    const size_t playerIndex = static_cast<size_t>(lua_tonumber(L, 1)) - 1;
+    const char *why = "";
+    const size_t created = CoopContext::GetInstance()->CreatePlayerAt(playerIndex, &why);
+    if (created == INVALID_PLAYER_INDEX)
+        return CoopFail(L, why);
+    lua_pushnumber(L, static_cast<lua_Number>(created + 1));
+    return 1;
+}
+
+// HadesOnline: number CoopPlayerCapacity() - size of the engine's players vector
+// (2 as shipped; up to 4 after CoopCreatePlayerAt grew it).
+static int CoopPlayerCapacity(lua_State *L) {
+    COOP_REQUIRE_ENGINE(L);
+    lua_pushnumber(L, static_cast<lua_Number>(CoopContext::GetInstance()->GetPlayerManager().PlayerCapacity()));
+    return 1;
+}
+
 // bool CoopRemovePlayer(number playerIndex)
 static int CoopRemovePlayer(lua_State *L) {
     COOP_REQUIRE_ENGINE(L);
@@ -174,6 +196,8 @@ void LuaFunctionDefs::Load(lua_State* L) {
     REGISTER(CoopGetPlayersCount);
     REGISTER(CoopCreatePlayer);
     REGISTER(CoopRemovePlayer);
+    REGISTER(CoopCreatePlayerAt);
+    REGISTER(CoopPlayerCapacity);
     REGISTER(CoopHasPlayer);
 
     REGISTER(CoopCreatePlayerUnit);

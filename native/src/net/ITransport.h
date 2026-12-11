@@ -66,6 +66,10 @@ class ITransport {
     virtual size_t Poll(std::vector<NetEvent> &out) = 0;
     // Disconnect everything and stop the network thread. Idempotent.
     virtual void Close() = 0;
+    // Host: gracefully disconnect one peer after its queued packets were sent
+    // (a refused 5th player, a rejected version). The peer's Disconnected event
+    // follows as usual. false if the transport is not connected.
+    virtual bool DisconnectPeer(uint32_t peer) { (void)peer; return false; }
 
     virtual TransportState GetState() const = 0;
     virtual std::string GetLastError() const = 0;

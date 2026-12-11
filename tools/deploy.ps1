@@ -9,9 +9,13 @@
 #              [-SlotGuard] [-Goto RoomPreRun]   (goto: in the Online gamemode, switch from the House to that map once)
 #              [-SaveTest [-SaveTestDelayS 8] [-SaveTestCount 1]]   (savetest: in the Online gamemode, N s after a House map
 #                            loaded, re-enter it through the door function = the game's own save + load; count times)
-#              [-Loopback guest|host [-LoopbackSource Profile2.sav]]   (loopback: this game plays a session against an
-#                            in-process peer on 127.0.0.1; guest = receive, verify, store and load the peer host's copy of
-#                            LoopbackSource (read only); host = the peer guest verifies the save this game sends at slot pick)
+#              [-Loopback guest|host [-LoopbackSource Profile2.sav] [-LoopbackPeers 1..3] [-LoopbackHz 60,144,90]
+#                            [-LoopbackWeapons SpearWeapon,SwordWeapon,ShieldWeapon] [-LoopbackPatterns circle,eight,line]
+#                            [-LoopbackTaps 0,900,0] [-LoopbackTapButtons 52,52,52 (52 attack, 55 Use)] [-LoopbackEvents "leave:B@40;join:B@55;hp:A@25=20;dead:C@45;alive:C@70"]]
+#                            (loopback: this game plays a session against up to 3 in-process fake players on 127.0.0.1;
+#                            guest = fake player A is the host: receive, verify, store and load its copy of LoopbackSource
+#                            (read only), B/C are further guests; host = the fake guests verify the save this game sends;
+#                            every fake player sends its own loadout, HeroSnaps and input at its own frame rate)
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\deploy.ps1 -Uninstall [-GameDir <dir>]
 #
 # The same script is shipped as install.ps1 inside the zip made by
@@ -67,6 +71,20 @@ param(
     [string]$Loopback = '',
     [ValidatePattern('^Profile[1-4](_Temp)?\.sav$')]
     [string]$LoopbackSource = 'Profile2.sav',
+    [ValidateRange(1, 3)]
+    [int]$LoopbackPeers = 1,
+    [ValidatePattern('^\d+(,\d+){0,2}$')]
+    [string]$LoopbackHz = '60,144,90',
+    [ValidatePattern('^\w+(,\w+){0,2}$')]
+    [string]$LoopbackWeapons = 'SpearWeapon,SwordWeapon,ShieldWeapon',
+    [ValidatePattern('^\w+(,\w+){0,2}$')]
+    [string]$LoopbackPatterns = 'circle,eight,line',
+    [ValidatePattern('^\d+(,\d+){0,2}$')]
+    [string]$LoopbackTaps = '0,900,0',
+    [ValidatePattern('^\d+(,\d+){0,2}$')]
+    [string]$LoopbackTapButtons = '52,52,52',
+    [ValidatePattern('^([a-z]+:[A-C]@\d+(=\d+)?;?)*$')]
+    [string]$LoopbackEvents = '',
     [AllowEmptyString()][string]$Diag = $null,
     [string]$PuppetPos = '',
     [string]$SourceDir = '',
@@ -216,7 +234,7 @@ if ($SaveTest) { $flags['savetest'] = "delay_s=$SaveTestDelayS count=$SaveTestCo
 if ($Loopback) {
     if ($Loopback -eq 'guest' -and $LoopbackSource -match '^Profile1') { throw 'slot 1 is the real save: -LoopbackSource must not be Profile1*' }
     $port = if ($Loopback -eq 'guest') { 27018 } else { 27016 }
-    $flags['loopback'] = "role=$Loopback port=$port source=$LoopbackSource"
+    $flags['loopback'] = "role=$Loopback port=$port source=$LoopbackSource peers=$LoopbackPeers hz=$LoopbackHz weapons=$LoopbackWeapons patterns=$LoopbackPatterns taps=$LoopbackTaps tapbuttons=$LoopbackTapButtons" + $(if ($LoopbackEvents) { " events=$LoopbackEvents" } else { '' })
 }
 if ($PSBoundParameters.ContainsKey('Diag')) { $flags['diag'] = "diag $Diag (dev switch: weapon/door/use logging)" }
 if ($PuppetPos) {

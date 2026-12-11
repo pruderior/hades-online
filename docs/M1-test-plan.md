@@ -52,6 +52,14 @@ Log: `<Documents>\Saved Games\Hades\HadesOnline.log` (on the dev PC
    this game sends when it picks a slot); with `-MenuTest` the Online page and the
    loopback button are pressed automatically. `-SaveTest -SaveTestCount 2` makes two
    autosaves (door function) in the House/courtyard.
+   0.4.0: `-LoopbackPeers 1..3` fake players (A, B, C on transport slots 2..4; with
+   `-Loopback guest` A is the host and B, C its other guests, whose traffic reaches this
+   game through A's relay). Each sends its own loadout (`-LoopbackWeapons`), HeroSnaps
+   and native input at its own rate (`-LoopbackHz 60,144,90`, `-LoopbackPatterns
+   circle,eight,line`, one-frame attack taps every `-LoopbackTaps 0,900,0` ms), and
+   `-LoopbackEvents "hp:A@25=15;dead:C@40;leave:B@55;join:B@70;alive:C@85"` scripts
+   health, death and leaving/joining (seconds after the first courtyard load).
+   `-PuppetPos` now moves every puppet. Results: docs/M1-results.md "0.4.0".
 6. Tools for one-PC tests (dev only): `tools\dev\hd.ps1 start [-Vk] | capture
    -Out x.jpg | script -File steps.txt | close` (SendInput only while Hades is the
    foreground window; DPI-aware capture). `tools\dev\echo-kbm.txt` is the
@@ -160,8 +168,14 @@ Enable: `deploy.ps1 -Calibrate` (can be combined with `-Echo`).
 ## D. Two-PC session (exact steps; both PCs, about 30 minutes)
 
 PC 1 = host, PC 2 = guest. Both: Steam running, Hades V1.38290, no dev switches,
-the same package `dist\HadesOnline-0.3.1.zip` (`HadesOnline 0.3.1 loaded` in the log;
-0.2.x refuses it with `protocol mismatch`, 0.3.0 with `mod version mismatch`).
+the same package `dist\HadesOnline-0.4.0.zip` (`HadesOnline 0.4.0 loaded` in the log;
+0.3.x and 0.2.x refuse it with `protocol mismatch`).
+0.4.0 (DESIGN 6.1 decisions 12, 14, 16): up to 4 players (with two PCs: 2); the Online
+page lists the players; the other hero has a thin **health bar with the player's name
+above its head** (no second-player HUD in the bottom-right corner any more; your own HUD
+is unchanged); input is played by the sender's clock, so different frame rates (60 vs
+144 Hz, a minimised game) lose no taps; closing the game makes the other PC read "left",
+not "lost".
 0.3.1 (DESIGN 6.1 decision 11): the puppet never uses anything on the other PC (doors,
 racks, NPCs: `[use] ignored: ... by unit <puppet> (online puppet)`), equipping it never
 changes the local hero (`[sync] invariant ok after ...`; an `[sync] ERROR: ... changed
@@ -189,10 +203,12 @@ clock time of every step.
    mod loader is installed; stop.
 3. **PC 1: find the IP** (`ipconfig`, IPv4 of the shared network) and tell PC 2.
 4. **PC 2: edit** `<Hades>\Content\Mods\HadesOnline\config.lua` with Notepad:
-   `Address = "<PC 1 IP>",` (quotes kept), save.
+   `Address = "<PC 1 IP>",` (quotes kept), save. **Both (0.4.0):** set a name,
+   `Player = { Name = "Anna" }` on PC 1 and `"Ben"` on PC 2 (any short name; the default
+   "Player" is shown as "Player 1" / "Player 2").
 5. **PC 1: Host.** Start Hades -> Select gamemode -> Online -> Host. Pass: page
-   `Hosting on UDP port 27016: waiting for peer...`; log `[session] Idle -> Hosting`.
-   If Windows Firewall asks: allow Hades, **Private networks**.
+   `Hosting on UDP port 27016: waiting for peer... (up to 4 players)`; log `[session] Idle
+   -> Hosting`. If Windows Firewall asks: allow Hades, **Private networks**.
 6. **PC 2: Join.** Start Hades -> Select gamemode -> Online; the button must read
    `Join <PC 1 IP>:27016`. Press it. Pass within ~1 s on both:
    `[session] ... -> Handshake`, `-> Connected`. PC 1: `[menu] session ready (connected,
@@ -201,6 +217,11 @@ clock time of every step.
    no save-slot screen`, `[guard] guest protection ON`, `[save] guest: asked the host for
    its save (connected, try 1)`; the page says `Connected. Waiting for the host's save...`
    and NO save-slot screen opens.
+   0.4.0: PC 1 logs `[session] player 2 'Ben' joined (peer 1, mod 0.4.0, ...); 2
+   player(s) in the session`; PC 2's page lists `Players: 1  Anna (host) - connected` and
+   `2  Ben (you) - connected` (PC 1's page shows the same list when Online is opened again).
+   The puppet slots: `[menu] session ready ... puppets use virtual gamepad slots 3/2/1
+   (coop players 2/3/4)` (never the slot of the local player's own pad).
    Fail texts on the page / log:
    * `Error: no answer from the host at ...` (`Connecting -> Error (connect timeout)` or
      `could not connect`): PC 1 not hosting, wrong IP, or firewall. Fix, Back, Host /
@@ -234,6 +255,16 @@ clock time of every step.
    room by itself (0.3.0: the host went to the bedroom 3 s after loading); if the guest's
    hero walks out of the bedroom door, the host may log `[use] ignored: OnUsed
    DeathAreaSwitchRoom by unit <puppet> (online puppet)` - that is the fix working.
+   0.4.0, **what each PC should see above the other hero**: the other player's **name**
+   (PC 1 sees "Ben", PC 2 sees "Anna") and under it a **thin green health bar**, both
+   following that hero as it moves; nothing new in the bottom-right corner; your own
+   health bottom left as always. Log: `[coop] engine player 2 created (engine players
+   vector: 2 entries)`, `[sync] puppet of player N (coop player 2) created with loadout ...`,
+   `[input] remote player N: virtual pad slot 3`, `[bars] player N: health bar '<name>' on
+   unit 39999`, `[bars] player N: health 50/50` (the other player's real health/max).
+   A save made online never contains the puppet: `[coop] save: puppet data not saved
+   (Hero2...; decision 15)` (and a 0.3.x save with one: `[coop] CoopInit: puppet data in
+   the save dropped (Hero2)`).
 8. **Courtyard (RoomPreRun), 5 minutes.** Each player moves, dashes, attacks, uses the
    special and casts in several directions; also stand still and walk in circles.
    Look for: the other hero (green outline) follows with ~RTT/2 delay, faces the same
@@ -250,6 +281,17 @@ clock time of every step.
 10. **First chamber:** both leave the courtyard to the first chamber. Enemies are NOT
    synchronised (each sees their own). Pass: puppet takes no damage, no boon/shop menu
    opens for it (`[coop] puppet opened <fn>: skipped on this PC`), no crash.
+   **Health bar (0.4.0):** PC 2 lets its own enemies hit Ben a few times. Pass on PC 1:
+   the bar above Ben shrinks with every hit (orange at 30% or less), log `[bars] player 2:
+   health 37/50` etc. (the numbers = PC 2's own HUD). If Ben dies: PC 1 shows the bar and
+   the name **grey**, "Ben (down)" (`[bars] player 2: health 0/50 DEAD (bar greyed)`); PC 2
+   handles its death alone (`[coop] the local hero died: handled on this PC only`), the
+   context is never handed to PC 1's puppet.
+   **Taps at different frame rates (0.4.0, decision 16):** PC 2 taps attack 20 times
+   quickly (one tap = press and release). Pass on PC 1, `[sync]   player 2 ...: presses N
+   taps injected N (deferred d), puppet fired F`: N grows by 20, F by 20 (melee weapon: one
+   fire per tap); `lost 0`; with PC 2 at a higher frame rate `merged` grows (frames
+   combined, not lost). Repeat with PC 1 minimised (step 11).
 10b. **Autosave on PC 2:** walk through a House door and back (or enter a chamber).
    `HadesOnline\Guest.sav` (and in a run `Guest_Temp.sav`) on PC 2 get a new time;
    PC 2's own `Profile*` files and `activeProfile` keep their hashes from step 1.
@@ -280,9 +322,13 @@ clock time of every step.
 12. **Quit to the main menu on PC 2** (pause -> Quit -> OK): main menu, still Connected;
    Select gamemode -> Online on PC 2: `guest: already played the host's save in this
    session: loading the copy again` and the copy loads (no slot screen).
-12b. **Disconnect:** PC 2 closes the game. Pass on PC 1: `[session] Connected -> Lost
-   (peer disconnected)` and `[sync] remote input OFF`; the page/log says the guest can
-   join again. **Late join:** PC 2 starts Hades again -> Online -> Join while PC 1 is in
+12b. **Disconnect:** PC 2 closes the game normally (pause -> Quit -> Quit game, or the
+   window's close button). Pass on PC 2: `[net] process exit: Bye sent on the session,
+   connection closed`. Pass on PC 1 (0.4.0): `[session] player 2 'Ben' left (the game was
+   closed)`, `Connected -> Lost (peer left: the game was closed)`, the puppet and its bar
+   disappear (`[sync] player 2 left: its puppet ... removed`), and the page says `The last
+   player left (...). Players can join again.` (A crash or pulled cable still reads
+   `lost (connection closed)` / `peer disconnected`.) **Late join:** PC 2 starts Hades again -> Online -> Join while PC 1 is in
    the courtyard: PC 1 `[session] a guest connects again ...`, `-> Connected`, `[save]
    host: sent the current save ProfileN.sav ... (guest asked: connected)`; PC 2 loads the
    host's last save (the state of the host's last House visit / chamber entry).

@@ -18,7 +18,7 @@ local LootHooks = ModRequire "LootHooks.lua"
 ---@type ILootDelivery
 local LootDelivery = ModRequire "../loot/LootInterface.lua"
 ---@type SecondPlayerUi
-local SecondPlayerUi = ModRequire "../SecondPlayerUI.lua"
+local SecondPlayerUi = CoopPlayers.LocalOnlyUi(ModRequire "../SecondPlayerUI.lua")
 ---@type RunEx
 local RunEx = ModRequire "../RunEx.lua"
 ---@type PlayerVisibilityHelper
@@ -129,13 +129,15 @@ function RunHooks.HandleGenericRoom(StartRoomFun, run, currentRoom)
         local entranceFunction = _G[roomEntranceFunctionName]
         --entranceFunction(currentRun, currentRoom, args)
         -- TODO ADD ENTER Animation
-        for playerId = 2, CoopPlayers.GetPlayersCount() do
+        -- HadesOnline: every wanted puppet (decision 12; coop indices may have gaps)
+        for _, playerId in ipairs(CoopPlayers.DesiredPuppetIndices()) do
             local hero = CoopPlayers.GetHero(playerId)
             if not hero or (hero and not hero.IsDead) then
                 CoopCamera.ForceFocus(true)
                 CoopPlayers.InitCoopUnit(playerId)
             end
         end
+        CoopPlayers.PuppetsReady = true
         SecondPlayerUi.Refresh()
 
         CoopPlayers.UpdateMainHero()
@@ -148,9 +150,8 @@ function RunHooks.HandleGenericRoom(StartRoomFun, run, currentRoom)
         end
 
         if currentRoom.HeroEndPoint then
-            for playerId = 2, CoopPlayers.GetPlayersCount() do
-                local hero = CoopPlayers.GetHero(playerId)
-                if not hero.IsDead then
+            for playerId, hero in CoopPlayers.AdditionalHeroesIterator() do
+                if not hero.IsDead and hero.ObjectId then
                     Teleport({ Id = hero.ObjectId, DestinationId = currentRoom.HeroEndPoint })
                     if isMainPlayerDead then
                         RemoveInputBlock{ PlayerIndex = playerId, Name = "MoveHeroToRoomPosition" }
@@ -234,6 +235,20 @@ end
 ---@private
 function RunHooks.KillHeroHook(baseFun, ...)
     CurrentRun.Hero.IsDead = true
+    -- HadesOnline (DESIGN.md 6.1 decision 15): online, this PC's hero dying is
+    -- this PC's death, handled here exactly as in the vanilla game; the hero
+    -- context is never handed to a puppet (the remote players' heroes live on
+    -- their own PCs). What the others see when everybody else is still alive
+    -- (spectating, revive) is decided in M3.
+    if CoopPlayers.OnlinePuppets and CurrentRun.Hero == CoopPlayers.GetMainHero() then
+        local mainHero = CoopPlayers.GetMainHero()
+        if OnlineLog then
+            OnlineLog("[coop] the local hero died: handled on this PC only (no switch to a puppet, decision 15)")
+        end
+        HeroContext.RunWithHeroContext(mainHero, baseFun, ...)
+        CoopPlayers.OnAllPlayersDead()
+        return
+    end
     if not CoopPlayers.HasAlivePlayers() then
         -- Handle death for player 1 only
         local mainHero = CoopPlayers.GetMainHero()
@@ -300,8 +315,7 @@ end
 -- Clrears poison effects
 ---@private
 function RunHooks.CheckForAllEnemiesDeadPostHook()
-    for playerID = 2, CoopPlayers.GetPlayersCount() do
-        local hero = CoopPlayers.GetHero(playerID)
+    for playerID, hero in CoopPlayers.AdditionalHeroesIterator() do
         if hero and not hero.IsDead and hero.ObjectId then
             ClearEffect({ Id = hero.ObjectId, Name = "StyxPoison" })
             ClearEffect({ Id = hero.ObjectId, Name = "DamageOverTime" })
@@ -320,7 +334,8 @@ end
 ---@private
 function RunHooks.RestoreUnlockRoomExitsWrapHook(baseFun, run, room)
     local mainHero = CurrentRun.Hero
-    local isMainPlayerShoudlBeHidden = not RunEx.IsRunEnded() and mainHero.IsDead
+    -- HadesOnline (decision 15): online the context never goes to a puppet.
+    local isMainPlayerShoudlBeHidden = not RunEx.IsRunEnded() and mainHero.IsDead and not CoopPlayers.OnlinePuppets
     local activeHero = isMainPlayerShoudlBeHidden and CoopPlayers.GetFirstAliveHero() or mainHero
 
     CoopPlayers.SetMainHero(mainHero)
@@ -341,10 +356,17 @@ function RunHooks.RestoreUnlockRoomExitsWrapHook(baseFun, run, room)
     end
 
     local spawnPoint = CurrentRun.CurrentRoom.HeroEndPoint or CoopPlayers.GetMainHero().ObjectId
-    for playerId = 2, CoopPlayers.GetPlayersCount() do
-        CoopPlayers.RestoreSavedHero(playerId)
-        local hero = CoopPlayers.GetHero(playerId)
-        if hero and not hero.IsDead then
+    if CoopPlayers.OnlinePuppets then
+        -- HadesOnline (decision 15): puppets are not read from the save; made
+        -- fresh for the players in the session.
+        CoopPlayers.InitPuppets()
+    else
+        for _, playerId in ipairs(CoopPlayers.DesiredPuppetIndices()) do
+            CoopPlayers.RestoreSavedHero(playerId)
+        end
+    end
+    for playerId, hero in CoopPlayers.AdditionalHeroesIterator() do
+        if hero and not hero.IsDead and hero.ObjectId then
             Teleport { Id = hero.ObjectId, DestinationId = spawnPoint }
         end
     end

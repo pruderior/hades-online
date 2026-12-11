@@ -1,25 +1,34 @@
 // Hades Online - MIT License, Copyright (c) Hades Online contributors
 //
-// Remote-input coordinator (DESIGN.md 6.1 decisions 4 and 5). Engine-agnostic:
-// the engine layer (EngineInput.cpp) calls Tick() once per engine frame right
-// after sgg::GamePadState::Update, with the engine's GamePadState and the local
-// player's keyboard/mouse readings. net_selftest drives the same code with a
-// fake GamePadState.
+// Remote-input coordinator (DESIGN.md 6.1 decisions 4, 5, 12 and 16).
+// Engine-agnostic: the engine layer (EngineInput.cpp) calls Tick() once per
+// engine frame right after sgg::GamePadState::Update, with the engine's
+// GamePadState and the local player's keyboard/mouse readings. net_selftest
+// drives the same code with a fake GamePadState.
+//
+// Up to 3 remote players (decision 12). Each one Lua registers (SetRemote) has
+// its own virtual pad slot, its own time-based jitter buffer (decision 16) and
+// its own inject switch; a packet is routed by the player id it carries.
 //
 // Per tick:
 //   1. capture (if enabled): local frame = local pad slot copy, merged with the
-//      keyboard/mouse synthesis; seq+1; packet with the last 3 frames goes to
-//      the session peer (source Network) or into the echo loop (source Echo);
+//      keyboard/mouse synthesis, stamped with the local clock; seq+1; packet
+//      with the last 3 frames goes to the session (the host's relay forwards it
+//      to the other guests) or into the echo loop (source Echo);
 //   2. calibration log (if enabled): slot 0 changes and the synthesized frame;
-//   3. receive: pump the session transport (raw packets come back through
-//      OnRawPacket) or the echo loop, into the jitter buffer;
-//   4. inject (if enabled): one frame from the jitter buffer (or the demo driver)
-//      into mCurrent[V] + mCurrentPressedButtonCount[V]. mStateOverrided is
+//   3. receive: pump every transport slot (raw packets come back through
+//      OnRawPacket; the host relays here) or the echo loop;
+//   4. inject (if enabled): per remote player, the frames due by the sender's
+//      time merged into one (JitterBuffer.h), or the demo driver, into
+//      mCurrent[slot] + mCurrentPressedButtonCount[slot]. mStateOverrided is
 //      never touched.
 #pragma once
 
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <string>
+#include <vector>
 
 #include "input/DemoDriver.h"
 #include "input/EchoLoop.h"
@@ -30,6 +39,8 @@ namespace ho::input {
 
 enum class Source : uint8_t { Network, Demo, Echo };
 const char *ToString(Source s);
+
+constexpr int kMaxRemotes = 3;
 
 // Local player's non-pad input, filled by the engine layer (only while capture
 // or calibration is on, so the engine is not touched otherwise).
@@ -45,21 +56,40 @@ struct LocalInput {
     float facing = 0;
 };
 
+struct RemoteStats {
+    uint8_t playerId = 0;
+    int slot = -1;
+    bool inject = false;
+    uint64_t packetsReceived = 0;
+    uint64_t notInjecting = 0; // packets dropped while its injection was off
+    uint64_t injected = 0;     // engine frames written into its slot
+    JitterStats jitter;
+};
+
+struct PerfStats {
+    uint64_t frames = 0;     // engine frames (GamePadState::Update calls) in the window
+    double windowMs = 0;
+    double avgMs = 0, p95Ms = 0, maxMs = 0;
+    uint64_t over20 = 0, over33 = 0; // frames longer than 20 / 33 ms
+};
+
 struct InputStats {
     Source source = Source::Network;
     bool capture = false, inject = false, calibrate = false;
-    int slot = kDefaultVirtualSlot;
+    int slot = kDefaultVirtualSlot; // default virtual slot (offline test)
     uint8_t localPlayerId = 0;
     uint64_t ticks = 0;          // GamePadState::Update calls seen
     uint64_t framesCaptured = 0; // == last sent seq
     uint64_t packetsSent = 0;
     uint64_t packetsReceived = 0;
     uint64_t badPackets = 0;
+    uint64_t unknownPlayer = 0; // packets of a player id with no registered remote
     uint64_t injected = 0;
     bool echoConnected = false;
     uint64_t echoDropped = 0;
     const char *demoPhase = "none";
-    JitterStats jitter;
+    std::vector<RemoteStats> remotes;
+    PerfStats perf; // the last complete 5 s window
 };
 
 class InputModule {
@@ -70,15 +100,35 @@ class InputModule {
     void SetSource(Source s, const EchoOptions &echo = {});
     Source GetSource() const { return m_source; }
 
+    // Master switches: capture this PC's input; inject remote frames at all.
     void Enable(bool capture, bool inject);
+    // Default virtual slot (config Input.VirtualSlot), used by Lua to pick slots.
     bool SetSlot(int slot); // 0..3; false if out of range
     void SetAxisConfig(const AxisConfig &cfg) { m_axes = cfg; }
     const AxisConfig &GetAxisConfig() const { return m_axes; }
     void SetCalibrate(bool on);
     void SetLocalPlayerId(uint8_t id) { m_localPlayerId = id; }
+    uint8_t LocalPlayerId() const { return m_localPlayerId; }
     void SetDemoButtons(const DemoButtons &b) { m_demo.SetButtons(b); }
-    void SetJitterDepth(int target) { m_jitter.SetTargetDepth(target); }
-    // Buttons never sent to the peer (the lock-on control: the owner's facing
+    // Playout delay of the jitter buffers (decision 16), milliseconds.
+    void SetJitterDelayMs(double ms);
+    double JitterDelayMs() const { return m_delayMs; }
+
+    // ---- remote players (decision 12)
+    // Registers (or moves) a remote player's virtual pad slot 0..3. A new remote
+    // starts with injection off. false if the id/slot is invalid, the slot is
+    // used by another remote, or kMaxRemotes are registered.
+    bool SetRemote(uint8_t playerId, int slot, std::string *error = nullptr);
+    void RemoveRemote(uint8_t playerId);
+    // Turning injection on restarts that player's jitter buffer (no old input is replayed).
+    void SetRemoteInject(uint8_t playerId, bool on);
+    bool IsVirtualSlot(int slot) const;
+    std::vector<uint8_t> RemoteIds() const;
+    int RemoteSlot(uint8_t playerId) const;
+    // The frame injected for that player by the last Tick (false if none).
+    bool LastInjected(uint8_t playerId, Frame &out) const;
+
+    // Buttons never sent to the peers (the lock-on control: the owner's facing
     // already contains its effect; on the puppet it would lock onto this PC's
     // enemies and turn it away from the owner's facing).
     void SetDroppedButtons(uint32_t mask) { m_droppedButtons = mask; }
@@ -88,40 +138,50 @@ class InputModule {
     void SetLocalNeutral(bool on) { m_localNeutral = on; }
     bool LocalNeutral() const { return m_localNeutral; }
     // Which angle of the local hero is sent as the facing (read by the engine
-    // layer): the goal angle (default; the direction the engine is turning the
-    // hero to, e.g. the mouse direction the moment an attack is clicked) or the
-    // current direction vector. See docs/M1-results.md "Facing (decision 7)".
+    // layer): the goal angle (default) or the current direction vector.
     void SetFacingFromGoal(bool goal);
     bool FacingFromGoal() const { return m_facingFromGoal; }
 
     bool WantsLocalInput() const { return m_capture || m_calibrate; }
 
-    void Tick(GamePadStateLayout *state, const LocalInput *local, uint64_t nowMs);
+    // nowMs: input/Clock.h NowMs() (the engine layer) or a test clock.
+    void Tick(GamePadStateLayout *state, const LocalInput *local, double nowMs);
     void OnRawPacket(int slot, uint32_t peer, const uint8_t *data, size_t size);
 
     InputStats GetStats() const;
-    // The frame injected by the last Tick (false if none was injected then).
-    bool LastInjected(Frame &out) const {
-        if (!m_lastInjectedValid)
-            return false;
-        out = m_lastInjected;
-        return true;
-    }
     // Builds the local frame (exposed for tests).
     Frame BuildLocalFrame(const GamePadStateLayout &state, const LocalInput &local) const;
     // Frame to send this tick: the PREVIOUS tick's input with this tick's
     // facing (the facing that input produced). Exposed for tests.
     Frame PairWithFacing(const Frame &current);
+    // Test hook: clock used for the arrival time of packets that come in
+    // outside Tick (default input/Clock.h NowMs).
+    void SetClockForTest(std::function<double()> clock) { m_clock = std::move(clock); }
     void Shutdown();
     void ResetForTest();
 
   private:
-    void Capture(GamePadStateLayout &state, const LocalInput &local, uint64_t nowMs);
-    void Receive(uint64_t nowMs);
-    void Inject(GamePadStateLayout &state, const LocalInput *local, uint64_t nowMs);
-    void CalibrationLog(const GamePadStateLayout &state, uint64_t nowMs);
-    void PeriodicLog(uint64_t nowMs);
-    void AcceptPacket(const uint8_t *data, size_t size);
+    struct Remote {
+        uint8_t playerId = 0;
+        int slot = -1;
+        bool inject = false;
+        JitterBuffer jitter;
+        uint64_t packetsReceived = 0, notInjecting = 0, injected = 0;
+        uint64_t loggedBursts = 0, loggedLost = 0;
+        bool warnedClash = false;
+        Frame lastInjected{};
+        bool lastInjectedValid = false;
+    };
+
+    void Capture(GamePadStateLayout &state, const LocalInput &local, double nowMs);
+    void Receive(double nowMs);
+    void Inject(GamePadStateLayout &state, const LocalInput *local, double nowMs);
+    void CalibrationLog(const GamePadStateLayout &state);
+    void PeriodicLog(double nowMs);
+    void NoteFrameTime(double nowMs);
+    void AcceptPacket(const uint8_t *data, size_t size, bool echo);
+    Remote *FirstRemote();
+    double ArrivalNow() const;
 
     Source m_source = Source::Network;
     EchoOptions m_echoOptions;
@@ -133,9 +193,10 @@ class InputModule {
     uint32_t m_droppedButtons = 0;
     bool m_localNeutral = false;
     bool m_facingFromGoal = true;
-    JitterBuffer m_jitter{2, 8, 2};
+    double m_delayMs = 34.0;
+    std::map<uint8_t, Remote> m_remotes;
     DemoDriver m_demo;
-    uint64_t m_demoStartMs = 0;
+    double m_demoStartMs = -1;
 
     Frame m_prevInput{}; // last tick's local input (sent with this tick's facing)
     bool m_hasPrevInput = false;
@@ -143,13 +204,20 @@ class InputModule {
     int m_historyCount = 0;
     uint32_t m_seq = 0;
 
+    bool m_inTick = false;
+    double m_tickNow = 0;
+    std::function<double()> m_clock;
+
     // stats
-    uint64_t m_ticks = 0, m_packetsSent = 0, m_packetsReceived = 0, m_badPackets = 0, m_injected = 0;
-    uint64_t m_lastLogMs = 0, m_lastLogTicks = 0;
-    bool m_warnedSlotClash = false;
-    uint64_t m_loggedBursts = 0;
-    Frame m_lastInjected{};
-    bool m_lastInjectedValid = false;
+    uint64_t m_ticks = 0, m_packetsSent = 0, m_packetsReceived = 0, m_badPackets = 0, m_unknownPlayer = 0,
+             m_injected = 0;
+    double m_lastLogMs = -1;
+    uint64_t m_lastLogTicks = 0;
+    // frame times (performance, 0.4.0)
+    double m_lastTickMs = -1;
+    std::vector<float> m_frameMs;
+    double m_perfWindowStart = -1;
+    PerfStats m_perf;
 
     // calibration
     Button m_calSnapshot[kButtonsPerSlot]{};

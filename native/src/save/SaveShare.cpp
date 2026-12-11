@@ -127,7 +127,7 @@ std::string NormalizeSaveName(const std::string &name) {
 // ------------------------------------------------------------------ host
 
 bool SendSaveFile(int slot, const std::string &fileName, const std::string &reason, SendInfo &info,
-                  std::string &error, bool optionsFromFile) {
+                  std::string &error, bool optionsFromFile, uint32_t peer) {
     if (!IsSendableSaveName(fileName)) {
         error = "not a save slot file: '" + fileName + "'";
         return false;
@@ -157,7 +157,7 @@ bool SendSaveFile(int slot, const std::string &fileName, const std::string &reas
     const auto messages = EncodeTransfer(info.offer, bytes, 1);
     info.messages = messages.size();
     for (const auto &m : messages) {
-        if (!t->Send(net::kAllPeers, net::kChannelReliable, true, m)) {
+        if (!t->Send(peer, net::kChannelReliable, true, m)) {
             error = "transport refused the message (state " + std::string(net::ToString(t->GetState())) + ")";
             gHost.lastError = error;
             return false;
@@ -170,14 +170,16 @@ bool SendSaveFile(int slot, const std::string &fileName, const std::string &reas
     gHost.lastSha256 = info.offer.sha256;
     gHost.lastId = info.offer.id;
     gHost.lastError.clear();
-    Logf("[save] host: sent %s (%llu bytes, SHA-256 %s, EasyMode %s) as transfer %u in %zu messages on slot %d (%s)",
+    Logf("[save] host: sent %s (%llu bytes, SHA-256 %s, EasyMode %s) as transfer %u in %zu messages on slot %d to %s "
+         "(%s)",
          fileName.c_str(), static_cast<unsigned long long>(info.offer.size), info.offer.sha256.c_str(),
          info.offer.options.hasEasyMode ? (info.offer.options.easyMode ? "true" : "false") : "n/a", info.offer.id,
-         info.messages, slot, reason.c_str());
+         info.messages, slot, peer == net::kAllPeers ? "every peer" : ("peer " + std::to_string(peer)).c_str(),
+         reason.c_str());
     return true;
 }
 
-bool SendCurrentSave(int slot, const std::string &reason, SendInfo &info, std::string &error) {
+bool SendCurrentSave(int slot, const std::string &reason, SendInfo &info, std::string &error, uint32_t peer) {
     const std::string active = gEngine.activeProfile ? gEngine.activeProfile() : std::string();
     if (active.size() != 8 || !IsSendableSaveName(active + ".sav")) {
         error = "the active profile is '" + active + "', not a save slot";
@@ -198,7 +200,7 @@ bool SendCurrentSave(int slot, const std::string &reason, SendInfo &info, std::s
         error = "no save file of " + active + " yet";
         return false;
     }
-    return SendSaveFile(slot, best, reason, info, error);
+    return SendSaveFile(slot, best, reason, info, error, false, peer);
 }
 
 void ArmHostPick(bool on, int slot) {
@@ -227,7 +229,9 @@ void LeaveGuestSessionForOwnSave(const std::string &file) {
          why.c_str());
     bool byeSent = false;
     if (auto *t = net::FindSlotTransport(net::kSessionSlot); t && t->GetState() == net::TransportState::Connected) {
-        byeSent = t->Send(net::kAllPeers, net::kChannelReliable, true, EncodeByeMessage(2, "the guest loads its own save"));
+        const int me = net::LocalPlayer(net::kSessionSlot);
+        byeSent = t->Send(net::kAllPeers, net::kChannelReliable, true,
+                          EncodeByeMessage(me > 0 ? me : 2, "the guest loads its own save"));
         if (byeSent)
             Sleep(20); // let the Bye leave before the graceful disconnect (as Session:Leave)
     }

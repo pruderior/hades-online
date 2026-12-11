@@ -3,12 +3,13 @@
 -- Licensed under the MIT license. See LICENSE file in the project root for details.
 --
 
----@type SecondPlayerUi
-local SecondPlayerUi = ModRequire "../SecondPlayerUI.lua"
----@type CombinedTraitsUI
-local CombinedTraitsUI = ModRequire "../CombinedTraitsUI.lua"
 ---@type CoopPlayers
 local CoopPlayers = ModRequire "../CoopPlayers.lua"
+-- HadesOnline (decision 14): the second-player HUD only in same-screen coop.
+---@type SecondPlayerUi
+local SecondPlayerUi = CoopPlayers.LocalOnlyUi(ModRequire "../SecondPlayerUI.lua")
+---@type CombinedTraitsUI
+local CombinedTraitsUI = ModRequire "../CombinedTraitsUI.lua"
 ---@type HeroContext
 local HeroContext = ModRequire "../HeroContext.lua"
 ---@type HookUtils
@@ -18,6 +19,16 @@ local RunEx = ModRequire "../RunEx.lua"
 
 ---@class UIHooks
 local UIHooks = {}
+
+-- HadesOnline: the fork's UI has one HUD for "the second player"; online there
+-- are up to 3 other heroes (decision 12) and no second HUD at all (decision 14).
+-- The second-player HUD code is run for the first other hero only (same-screen
+-- coop has exactly one), and does nothing online (SecondPlayerUi proxy).
+local function SecondHero()
+    for _, hero in CoopPlayers.AdditionalHeroesIterator() do
+        return hero
+    end
+end
 
 ---@private
 ---@param hero table?
@@ -31,7 +42,7 @@ function UIHooks.CreateSimpleHook(funcName)
     local orig = _G[funcName]
     _G[funcName] = function(...)
         local mainHero = CoopPlayers.GetMainHero()
-        local secondHero = CoopPlayers.GetHero(2)
+        local secondHero = SecondHero()
         HeroContext.RunWithHeroContext(mainHero, orig, ...)
         if secondHero then
             HeroContext.RunWithHeroContext(secondHero, SecondPlayerUi[funcName], ...)
@@ -48,7 +59,7 @@ function UIHooks.SimpleHookWithVisibilityCheck(funcName)
         if UIHooks.ShouldBeUiVisibleFor(mainHero) then
             HeroContext.RunWithHeroContext(mainHero, orig, ...)
         end
-        local secondHero = CoopPlayers.GetHero(2)
+        local secondHero = SecondHero()
         if UIHooks.ShouldBeUiVisibleFor(secondHero) then
             HeroContext.RunWithHeroContext(secondHero, SecondPlayerUi[funcName], ...)
         end
@@ -143,7 +154,7 @@ function UIHooks.InitHooks()
     end
 
     HookUtils.wrap("AddAmmoPresentation", function(baseFun, ...)
-        if CurrentRun.Hero == CoopPlayers.GetHero(2) then
+        if CoopPlayers.IsOtherPlayerHero(CurrentRun.Hero) then
             thread(SecondPlayerUi.UpdateAmmoUI)
 
             CreateAnimation({ Name = "QuickFlashRedSmall", DestinationId = CurrentRun.Hero.ObjectId, OffsetZ = -90 })
@@ -165,7 +176,7 @@ function UIHooks.InitHooks()
     HideGunUI = function()
         local mainHero = CoopPlayers.GetMainHero()
         HeroContext.RunWithHeroContext(mainHero, _HideGunUI)
-        local secondHero = CoopPlayers.GetHero(2)
+        local secondHero = SecondHero()
         if secondHero then
             HeroContext.RunWithHeroContext(secondHero, SecondPlayerUi.HideGunUI)
         end
@@ -174,7 +185,7 @@ function UIHooks.InitHooks()
     local _UpdateGunUI = UpdateGunUI
     UpdateGunUI = function()
         local mainHero = CoopPlayers.GetMainHero()
-        local secondHero = CoopPlayers.GetHero(2)
+        local secondHero = SecondHero()
 
         if HeroContext.IsHeroContextExplicit() then
             local currentHero = HeroContext.GetCurrentHeroContext()
@@ -214,7 +225,7 @@ function UIHooks.InitHooks()
             HeroContext.RunWithHeroContext(hero, execFun)
         end)
 
-        hero = CoopPlayers.GetHero(2)
+        hero = SecondHero()
         if hero then
             execFun = hasHeroWeaponWithIcon(hero) and SecondPlayerUi.ShowGunUI or SecondPlayerUi.HideGunUI
             thread(function()
@@ -234,7 +245,7 @@ function UIHooks.InitHooks()
     local _UpdateSuperUIComponent = UpdateSuperUIComponent
     UpdateSuperUIComponent = function(...)
         local mainHero = CoopPlayers.GetMainHero()
-        local secondHero = CoopPlayers.GetHero(2)
+        local secondHero = SecondHero()
         if ScreenAnchors.SuperPipBackingIds then
             HeroContext.RunWithHeroContext(mainHero, _UpdateSuperUIComponent, ...)
         end
@@ -261,7 +272,7 @@ function UIHooks.InitHooks()
     -- Etc
     local _PulseText = PulseText
     PulseText = function(args)
-        if args.ScreenAnchorReference and HeroContext.GetCurrentHeroContext() == CoopPlayers.GetHero(2) then
+        if args.ScreenAnchorReference and CoopPlayers.IsOtherPlayerHero(HeroContext.GetCurrentHeroContext()) then
             local idOnSecond = SecondPlayerUi.ScreenAnchors[args.ScreenAnchorReference]
             if idOnSecond then
                 args.Id = idOnSecond

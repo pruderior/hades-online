@@ -14,6 +14,7 @@
 
 #include "Log.h"
 #include "app/Focus.h"
+#include "input/Clock.h"
 #include "input/InputModule.h"
 
 namespace ho::input::engine {
@@ -163,6 +164,29 @@ bool UnitFacing(const void *unit, float &rad) {
         return false;
     rad = WrapAngle(std::atan2(dy, dx));
     return true;
+}
+
+// The unit of the engine player whose input handler reads pad slot `slot`
+// (each puppet's handler is assigned its virtual slot, decision 12), or null.
+void *UnitForPadSlot(int slot) {
+    if (!gPmInstance || slot < 0)
+        return nullptr;
+    uint8_t *pm = static_cast<uint8_t *>(gPmInstance());
+    if (!pm)
+        return nullptr;
+    const EVector players = Read<EVector>(pm, kPmPlayers);
+    const EVector inputs = Read<EVector>(pm, kPmInputs);
+    for (size_t i = 1; i < players.size() && i < 8; ++i) {
+        const void *player = players.begin[i];
+        if (!player)
+            continue;
+        const uint8_t idx = Read<uint8_t>(player, kPlayerControllerIndex);
+        if (idx >= inputs.size() || !inputs.begin[idx])
+            continue;
+        if (Read<uint8_t>(inputs.begin[idx], kHandlerPadSlot) == slot)
+            return Read<void *>(player, kPlayerActiveUnit);
+    }
+    return nullptr;
 }
 
 void *PlayerUnit(size_t playerIndex) {
@@ -363,12 +387,17 @@ void DumpPlayers(const GamePadStateLayout *state, int slot) {
 struct FacingStats {
     uint64_t sets = 0, frames = 0, turned = 0; // turned: frames where the engine moved it by > 1 deg
     double sumTurnDeg = 0, maxTurnDeg = 0;
+    uint64_t lastLogMs = 0;
+} gFacing;
+
+// Per puppet (remote player id 1..8): the facing last set on its unit.
+struct PuppetFacing {
     float lastSet = 0;
     const void *lastUnit = nullptr;
-    uint64_t lastLogMs = 0;
     uint64_t lastSetMs = 0;
-    int puppetId = -1;
-} gFacing;
+    int puppetId = -1; // sgg::Thing id of its unit
+};
+PuppetFacing gPuppets[9];
 
 // Puppet weapon fires corrected to the owner's facing (HookedWeaponFire).
 struct FireStats {
@@ -383,13 +412,14 @@ float AngleDiffDeg(float a, float b) {
     return d > 180.0f ? 360.0f - d : d;
 }
 
-void ApplyRemoteFacing(const InputModule &module, uint64_t now) {
+void ApplyRemoteFacingFor(const InputModule &module, uint8_t playerId, uint64_t now) {
     Frame f;
-    if (!gSetCompleteAngle || !gPmInstance || !module.LastInjected(f) || !(f.flags & kFlagFacing))
+    if (playerId >= std::size(gPuppets) || !module.LastInjected(playerId, f) || !(f.flags & kFlagFacing))
         return;
-    void *unit = PlayerUnit(1);
+    void *unit = UnitForPadSlot(module.RemoteSlot(playerId));
     if (!unit)
         return;
+    PuppetFacing &pf = gPuppets[playerId];
     // `before` is the puppet's facing after its engine handled the previous
     // frame; f.facing is the owner's facing after the owner's engine handled
     // the same frame. They differ only where the two engines disagree.
@@ -401,7 +431,7 @@ void ApplyRemoteFacing(const InputModule &module, uint64_t now) {
     } else {
         haveBefore = UnitFacing(unit, before);
     }
-    if (unit == gFacing.lastUnit && haveBefore) {
+    if (unit == pf.lastUnit && haveBefore) {
         const double turn = AngleDiffDeg(before, f.facing);
         ++gFacing.frames;
         gFacing.sumTurnDeg += turn;
@@ -411,14 +441,24 @@ void ApplyRemoteFacing(const InputModule &module, uint64_t now) {
             ++gFacing.turned;
     }
     gSetCompleteAngle(unit, f.facing);
-    gFacing.lastSet = f.facing;
-    gFacing.lastUnit = unit;
-    gFacing.lastSetMs = now;
-    gFacing.puppetId = Read<int>(unit, kThingId);
+    pf.lastSet = f.facing;
+    if (pf.lastUnit != unit)
+        Logf("[input] player %u: puppet unit %d follows the owner's facing (pad slot %d)", playerId,
+             Read<int>(unit, kThingId), module.RemoteSlot(playerId));
+    pf.lastUnit = unit;
+    pf.lastSetMs = now;
+    pf.puppetId = Read<int>(unit, kThingId);
     if (++gFacing.sets <= 3)
-        Logf("[input] puppet facing set #%llu: %.1f deg (frame seq %u)", static_cast<unsigned long long>(gFacing.sets),
-             f.facing * 57.2957795f, f.seq);
-    if (now - gFacing.lastLogMs >= 5000) {
+        Logf("[input] puppet facing set #%llu: %.1f deg (player %u, frame seq %u)",
+             static_cast<unsigned long long>(gFacing.sets), f.facing * 57.2957795f, playerId, f.seq);
+}
+
+void ApplyRemoteFacing(const InputModule &module, uint64_t now) {
+    if (!gSetCompleteAngle || !gPmInstance)
+        return;
+    for (uint8_t id : module.RemoteIds())
+        ApplyRemoteFacingFor(module, id, now);
+    if (now - gFacing.lastLogMs >= 5000 && gFacing.sets > 0) {
         Logf("[input] puppet facing: %llu sets; puppet's own result differed from the owner's by > 1 deg in %llu of "
              "%llu frames, avg %.2f deg, max %.1f deg; sent with the latched press aim (mouse attacks): %llu frames; "
              "puppet fires corrected: %llu (avg %.1f, max %.1f deg)",
@@ -453,18 +493,23 @@ constexpr size_t kWeaponControl = 0x48;
 constexpr size_t kFireRequestAngle = 0x20;
 
 void PuppetFireFixup(void *weapon, void *request) {
-    if (!request || gFacing.puppetId < 0 || GetTickCount64() - gFacing.lastSetMs > 250)
-        return; // no owner facing applied recently (remote input off)
-    if (Read<int>(weapon, kWeaponOwnerId) != gFacing.puppetId)
+    if (!request)
         return;
+    const int owner = Read<int>(weapon, kWeaponOwnerId);
+    PuppetFacing *pf = nullptr;
+    for (auto &p : gPuppets)
+        if (p.puppetId >= 0 && p.puppetId == owner && GetTickCount64() - p.lastSetMs <= 250)
+            pf = &p;
+    if (!pf || !pf->lastUnit)
+        return; // not a puppet, or no owner facing applied recently (remote input off)
     const void *control = Read<void *>(weapon, kWeaponControl);
     if (!control || control == gControls[cRush])
         return; // dash, or not fired through a control
-    void *unit = PlayerUnit(1);
-    if (!unit || Read<int>(unit, kThingId) != gFacing.puppetId)
+    void *unit = const_cast<void *>(pf->lastUnit);
+    if (Read<int>(unit, kThingId) != owner)
         return;
     const float before = Read<float>(request, kFireRequestAngle);
-    const float facing = gFacing.lastSet;
+    const float facing = pf->lastSet;
     const double diff = AngleDiffDeg(before, facing);
     std::memcpy(static_cast<uint8_t *>(request) + kFireRequestAngle, &facing, sizeof(facing));
     gSetCompleteAngle(unit, facing);
@@ -535,7 +580,7 @@ void AfterUpdate(void *self) {
     if (background) {
         auto *pads = static_cast<GamePadStateLayout *>(self);
         for (int s = 0; s < kPadSlots; ++s) {
-            if (s == module.GetStats().slot)
+            if (module.IsVirtualSlot(s))
                 continue;
             std::memset(pads->mCurrent[s], 0, sizeof(pads->mCurrent[s]));
             pads->mCurrentPressedButtonCount[s] = 0;
@@ -554,13 +599,15 @@ void AfterUpdate(void *self) {
     if (want)
         GatherLocal(local);
     const uint64_t now = GetTickCount64();
-    module.Tick(static_cast<GamePadStateLayout *>(self), want ? &local : nullptr, now);
+    module.Tick(static_cast<GamePadStateLayout *>(self), want ? &local : nullptr, NowMs());
     ApplyRemoteFacing(module, now);
-    if (module.GetStats().calibrate && module.GetStats().capture)
+    const bool calibrate = module.GetStats().calibrate;
+    if (calibrate && module.GetStats().capture)
         FacingCalibrationLog(now);
-    if (gPmInstance && module.GetStats().inject && now - gLastDiagMs >= (module.GetStats().calibrate ? 1000u : 5000u)) {
+    if (gPmInstance && calibrate && now - gLastDiagMs >= 1000u) {
         gLastDiagMs = now;
-        DumpPlayers(static_cast<GamePadStateLayout *>(self), module.GetStats().slot);
+        const auto ids = module.RemoteIds();
+        DumpPlayers(static_cast<GamePadStateLayout *>(self), ids.empty() ? -1 : module.RemoteSlot(ids[0]));
     }
 }
 

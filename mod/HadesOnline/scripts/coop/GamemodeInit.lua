@@ -8,7 +8,7 @@ local HookUtils = ModRequire "HookUtils.lua"
 ---@type CoopPlayers
 local CoopPlayers = ModRequire "CoopPlayers.lua"
 ---@type SecondPlayerUi
-local SecondPlayerUi = ModRequire "SecondPlayerUI.lua"
+local SecondPlayerUi = CoopPlayers.LocalOnlyUi(ModRequire "SecondPlayerUI.lua")
 ---@type HeroContext
 local HeroContext = ModRequire "HeroContext.lua"
 ---@type CoopCamera
@@ -88,7 +88,8 @@ OnAnyLoad {
                 end
                 CoopPlayers.SetMainHero(HeroContext.GetDefaultHero())
                 CoopPlayers.UpdateMainHero()
-                CoopPlayers.InitCoopUnit(2)
+                -- HadesOnline: every remote player's puppet (decision 12)
+                CoopPlayers.InitPuppets()
                 SecondPlayerUi.Refresh()
             end)
         end

@@ -39,6 +39,29 @@ size_t CoopContext::CreatePlayer() {
     return playerIndex;
 }
 
+size_t CoopContext::CreatePlayerAt(size_t playerIndex, const char **why) {
+    *why = "";
+    if (playerIndex == 0 || playerIndex >= MAX_PLAYERS) {
+        *why = "player index out of range";
+        return INVALID_PLAYER_INDEX;
+    }
+    if (!playerManager.EnsurePlayerCapacity(playerIndex + 1)) {
+        *why = "the engine's players vector cannot grow (resize symbol missing)";
+        return INVALID_PLAYER_INDEX;
+    }
+    if (playerManager.HasPlayer(playerIndex))
+        return playerIndex;
+    if (playerManager.FreeControllerIndex() < 0) {
+        *why = "no free input handler";
+        return INVALID_PLAYER_INDEX;
+    }
+    if (!playerManager.CreatePlayer(playerIndex)) {
+        *why = "PlayerManager::AddPlayer failed";
+        return INVALID_PLAYER_INDEX;
+    }
+    return playerIndex;
+}
+
 size_t CoopContext::CreatePlayerUnit(size_t playerIndex) {
     auto *basePlayer = playerManager.GetPlayer(0);
     auto *newPlayer = playerManager.GetPlayer(playerIndex);

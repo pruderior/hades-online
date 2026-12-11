@@ -36,8 +36,29 @@ CoopPlayers.PlayerUnitIdToHero = {}
 ---@type table[]
 CoopPlayers.CoopHeroes = {}
 
+-- HadesOnline (DESIGN.md 6.1 decision 12): up to 4 players. Index 1 is always
+-- this PC's own hero; online, the puppets of the remote players keep FIXED
+-- indices 2..4 (scripts/net/Online.lua CoopIndexOf), so CoopHeroes can have
+-- gaps (players 1 and 3 without 2). Every loop over the players goes over
+-- 1..MAX_PLAYERS and skips missing heroes; never `#CoopHeroes` or the engine's
+-- player count as an upper bound.
+CoopPlayers.MAX_PLAYERS = 4
+
+-- Which coop indices (2..4) should have a puppet now. scripts/net/SyncHero.lua
+-- replaces it with the remote players of the session; upstream's same-screen
+-- coop has exactly one second player.
+CoopPlayers.DesiredPuppetIndices = function() return { 2 } end
+
+-- Set when the fork has created the puppets of the current map (the House
+-- courtyard transition, a room entrance); SyncHero adds or removes a single
+-- puppet mid-map only then (a player joins or leaves). Cleared on every map load.
+CoopPlayers.PuppetsReady = false
+
 function CoopPlayers.IsPlayerHero(t)
-    for i = 1, #CoopPlayers.CoopHeroes do
+    if t == nil then
+        return false
+    end
+    for i = 1, CoopPlayers.MAX_PLAYERS do
         if CoopPlayers.CoopHeroes[i] == t then
             return true
         end
@@ -72,23 +93,41 @@ function CoopPlayers.GetHero(playerId)
     return CoopPlayers.CoopHeroes[playerId]
 end
 
+-- HadesOnline: (playerId, hero) for every existing hero, 1..MAX_PLAYERS, gaps skipped.
+local function HeroesFrom(first)
+    return function(_, prev)
+        for i = (prev or first - 1) + 1, CoopPlayers.MAX_PLAYERS do
+            local hero = CoopPlayers.CoopHeroes[i]
+            if hero then
+                return i, hero
+            end
+        end
+    end, nil, nil
+end
+
 function CoopPlayers.PlayersIterator()
-    return ipairs(CoopPlayers.CoopHeroes)
+    return HeroesFrom(1)
 end
 
 function CoopPlayers.AdditionalHeroesIterator()
-    local interator, t, prevKey = ipairs(CoopPlayers.CoopHeroes)
-    prevKey = 1
-    return interator, t, prevKey
+    return HeroesFrom(2)
 end
 
 ---@param hero table
 function CoopPlayers.GetPlayerByHero(hero)
-    for playerId = 1, #CoopPlayers.CoopHeroes do
+    if hero == nil then
+        return nil
+    end
+    for playerId = 1, CoopPlayers.MAX_PLAYERS do
         if CoopPlayers.CoopHeroes[playerId] == hero then
             return playerId
         end
     end
+end
+
+-- HadesOnline: does engine player `playerId` (1-based) exist?
+function CoopPlayers.HasEnginePlayer(playerId)
+    return type(CoopHasPlayer) == "function" and CoopHasPlayer(playerId) == true
 end
 
 function CoopPlayers.GetHeroByUnit(unitId)
@@ -151,6 +190,34 @@ function CoopPlayers.DescribeUse(triggerArgs, kind)
         (triggerArgs and triggerArgs.AutoActivate) and " (auto-use)" or "")
 end
 
+-- HadesOnline (DESIGN.md 6.1 decision 14): online, the fork's second-player HUD
+-- (health, death defiance, ammo, gun, god meter in the bottom-right corner) is
+-- not shown; remote heroes get a thin health bar with their name above their
+-- head instead (scripts/net/HealthBars.lua). The fork's calls into
+-- SecondPlayerUI go through this proxy: functions do nothing online, data
+-- (ScreenAnchors) passes through. Same-screen coop keeps the fork's UI.
+function CoopPlayers.LocalOnlyUi(ui)
+    return setmetatable({}, {
+        __index = function(_, key)
+            local v = ui[key]
+            if type(v) == "function" then
+                return function(...)
+                    if CoopPlayers.OnlinePuppets then
+                        return
+                    end
+                    return v(...)
+                end
+            end
+            return v
+        end,
+    })
+end
+
+-- HadesOnline: the heroes other than this PC's own (puppets online).
+function CoopPlayers.IsOtherPlayerHero(hero)
+    return hero ~= nil and hero ~= CoopPlayers.CoopHeroes[1] and CoopPlayers.IsPlayerHero(hero)
+end
+
 ---@return table<number>
 function CoopPlayers.GetUnits()
     local out = {}
@@ -160,15 +227,75 @@ function CoopPlayers.GetUnits()
     return out
 end
 
-function CoopPlayers.InitCoopPlayer()
-    local playerId = 2
-
+-- HadesOnline (decision 12): engine player `playerId` (2..4) with its own input
+-- handler; its virtual pad slot comes from the control schema (Menu.lua).
+local schemasInited = false
+function CoopPlayers.EnsureEnginePlayer(playerId)
+    playerId = playerId or 2
     if not CoopHasPlayer(playerId) then
-        playerId = CoopCreatePlayer()
-        CoopControl.InitControlSchemas()
+        local created, err
+        if type(CoopCreatePlayerAt) == "function" then
+            created, err = CoopCreatePlayerAt(playerId)
+        elseif playerId == 2 then
+            created = CoopCreatePlayer()
+        end
+        if not created then
+            if OnlineLog then
+                OnlineLog(string.format("[coop] cannot create engine player %d: %s", playerId, tostring(err)))
+            end
+            return nil
+        end
+        if OnlineLog then
+            OnlineLog(string.format("[coop] engine player %d created (engine players vector: %s entries)", playerId,
+                tostring(type(CoopPlayerCapacity) == "function" and CoopPlayerCapacity() or "?")))
+        end
+        schemasInited = false
     end
-
+    if not schemasInited then
+        schemasInited = true
+        CoopControl.InitControlSchemas()
+    else
+        CoopControl.Reset(playerId)
+    end
     return playerId
+end
+
+function CoopPlayers.InitCoopPlayer()
+    for _, playerId in ipairs(CoopPlayers.DesiredPuppetIndices()) do
+        CoopPlayers.EnsureEnginePlayer(playerId)
+    end
+    return 2
+end
+
+-- HadesOnline: create the units of every wanted puppet that is not there yet
+-- (the fork's creation points: House courtyard, room entrance, a restored room).
+function CoopPlayers.InitPuppets()
+    for _, playerId in ipairs(CoopPlayers.DesiredPuppetIndices()) do
+        local hero = CoopPlayers.CoopHeroes[playerId]
+        if not hero or not hero.IsDead then
+            CoopPlayers.InitCoopUnit(playerId)
+        end
+    end
+    CoopPlayers.PuppetsReady = true
+end
+
+-- HadesOnline (decision 12): a remote player left. Its unit goes, its hero table
+-- is forgotten (CurrentRun.HeroN too: nothing of it is saved, decision 15); the
+-- engine player and its input handler stay for a player who joins later.
+function CoopPlayers.RemovePuppet(playerId)
+    local hero = CoopPlayers.CoopHeroes[playerId]
+    local unit = hero and hero.ObjectId
+    if CoopPlayers.HasEnginePlayer(playerId) then
+        CoopRemovePlayerUnit(playerId)
+    end
+    if unit then
+        CoopPlayers.PlayerUnitIdToHero[unit] = nil
+    end
+    CoopPlayers.CoopHeroes[playerId] = nil
+    if CurrentRun then
+        rawset(CurrentRun, "Hero" .. playerId, nil)
+    end
+    return unit
 end
 
 ---@return boolean
@@ -230,6 +357,10 @@ function CoopPlayers.RestoreSavedHero(playerId)
 end
 
 function CoopPlayers.InitCoopUnit(playerId)
+    -- HadesOnline: players 3 and 4 are created on demand (decision 12).
+    if not CoopPlayers.HasEnginePlayer(playerId) and not CoopPlayers.EnsureEnginePlayer(playerId) then
+        return false
+    end
     local unit = CoopCreatePlayerUnit(playerId)
 
     if not unit then
@@ -296,7 +427,7 @@ function CoopPlayers.RecreateFreshHeroWithCurrentMeta(playerId)
 end
 
 function CoopPlayers.RecreateAllAdditionalPlayers()
-    for playerIndex = 2, CoopPlayers.GetPlayersCount() do
+    for playerIndex in CoopPlayers.AdditionalHeroesIterator() do
         CoopPlayers.RecreateFreshHeroWithCurrentMeta(playerIndex)
     end
 end
@@ -329,9 +460,33 @@ function CoopPlayers.CoopInit()
             or "CurrentRun.Hero"))
     end
 
+    -- HadesOnline (DESIGN.md 6.1 decision 15): online, no puppet is ever read
+    -- back from a save. Puppet data of an older save (CurrentRun.Hero2..4) is
+    -- dropped; the puppets are made fresh from the session's players.
+    if CoopPlayers.OnlinePuppets then
+        local dropped = {}
+        for playerId = 2, CoopPlayers.MAX_PLAYERS do
+            if rawget(CurrentRun, "Hero" .. playerId) ~= nil then
+                rawset(CurrentRun, "Hero" .. playerId, nil)
+                dropped[#dropped + 1] = "Hero" .. playerId
+            end
+            CoopPlayers.CoopHeroes[playerId] = nil
+        end
+        if OnlineLog and #dropped > 0 then
+            OnlineLog("[coop] CoopInit: puppet data in the save dropped (" .. table.concat(dropped, ",")
+                .. "): puppets are never read from a save online (decision 15)")
+        end
+        for _, playerId in ipairs(CoopPlayers.DesiredPuppetIndices()) do
+            CoopPlayers.CoopHeroes[playerId] = CreateFreshHeroFor(playerId, {
+                keepsake = nil, assist = nil, weaponName = WeaponSets.HeroMeleeWeapons[1], weaponVariant = 1,
+            })
+        end
+        return
+    end
+
     if RunEx.IsRunEnded() then
         -- Create fresh hero for all players
-        for playerId = 2, CoopPlayers.GetPlayersCount() do
+        for _, playerId in ipairs(CoopPlayers.DesiredPuppetIndices()) do
             CoopPlayers.CoopHeroes[playerId] = CreateFreshHeroFor(playerId, { -- HadesOnline: was HeroEx.CreateFreshHero {
                 keepsake = GameState.LastAwardTrait,
                 assist = GameState.LastAssistTrait,
@@ -341,7 +496,7 @@ function CoopPlayers.CoopInit()
         end
     else
         -- Load saved heroes
-        for playerId = 2, CoopPlayers.GetPlayersCount() do
+        for _, playerId in ipairs(CoopPlayers.DesiredPuppetIndices()) do
             CoopPlayers.CoopHeroes[playerId] = CurrentRun["Hero" .. playerId]
         end
     end

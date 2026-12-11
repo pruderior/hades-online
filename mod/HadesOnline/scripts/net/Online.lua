@@ -44,7 +44,17 @@ config.Join = config.Join or { Address = "127.0.0.1", Port = 27016 }
 config.Input = config.Input or {}
 config.Sync = config.Sync or {}
 config.Session = config.Session or {}
+config.Player = config.Player or {}
 Online.Config = config
+
+-- The name the other players see above this PC's hero and in their player
+-- lists. The one place that decides it: config.lua Player.Name for now; the
+-- Steam persona name can replace it here later (DESIGN.md 6.1 decision 13).
+function Online.LocalPlayerName()
+	local name = config.Player.Name
+	if type(name) ~= "string" or name:match("^%s*$") then return Session.DEFAULT_NAME end
+	return Session.CleanName(name)
+end
 
 -- Decision 10: silence alone never ends a session; 0 = no limit (default).
 local peerTimeoutMs = tonumber(config.Session.PeerTimeoutMs) or 0
@@ -53,25 +63,33 @@ if peerTimeoutMs < 0 then peerTimeoutMs = 0 end
 Online.Ticker = Ticker
 Online.Handlers = {} -- msgType -> function(data, session)
 
-local function dispatch(session, msgType, data)
+local function dispatch(session, msgType, data, peer)
 	local h = Online.Handlers[msgType]
 	if h then
-		h(data, session)
+		h(data, session, peer)
 	end
 end
 
--- The peer's loadout (weapon, aspect, keepsake, assist), as last received.
--- Received in EVERY Lua state, the main menu's included (DESIGN.md 6.1 decision
--- 8: the peer may enter a map while this PC is still on the save-slot screen,
--- and loadouts are only re-sent on change), and kept in the native stash so the
--- Lua state of the run finds it. Cleared when the session ends (Idle / Lost /
--- Error), so a later peer never gets an earlier peer's loadout.
-local REMOTE_LOADOUT_STASH = "HadesOnline.RemoteLoadout"
+-- Every remote player's loadout (weapon, aspect, keepsake, assist), as last
+-- received, by player id (decision 12). Received in EVERY Lua state, the main
+-- menu's included (DESIGN.md 6.1 decision 8: a player may enter a map while
+-- this PC is still on the save-slot screen, and loadouts are only re-sent on
+-- change), and kept in the native stash so the Lua state of the run finds them.
+-- A player's loadout is dropped when that player leaves; all are dropped when
+-- the session ends (Idle / Lost / Error), so a later player never gets an
+-- earlier player's loadout.
+local REMOTE_LOADOUT_STASH = "HadesOnline.RemoteLoadouts"
 Online.REMOTE_LOADOUT_STASH = REMOTE_LOADOUT_STASH
-local remoteLoadout = OnlineUnstash(REMOTE_LOADOUT_STASH)
+local remoteLoadouts = OnlineUnstash(REMOTE_LOADOUT_STASH)
+if type(remoteLoadouts) ~= "table" then remoteLoadouts = {} end
 
-function Online.RemoteLoadout()
-	return remoteLoadout
+-- playerId nil: the lowest player id that has one (2-player code and tests).
+function Online.RemoteLoadout(playerId)
+	if playerId then return remoteLoadouts[playerId] end
+	for id = 1, Session.MAX_PLAYERS do
+		if remoteLoadouts[id] then return remoteLoadouts[id] end
+	end
+	return nil
 end
 
 function Online.LoadoutKey(lo)
@@ -79,18 +97,32 @@ function Online.LoadoutKey(lo)
 	return table.concat({ tostring(lo.weapon), tostring(lo.aspect), tostring(lo.keepsake), tostring(lo.assist) }, "|")
 end
 
-local function ClearRemoteLoadout(why)
-	if remoteLoadout == nil and OnlineUnstash(REMOTE_LOADOUT_STASH) == nil then return end
-	remoteLoadout = nil
+local function ClearRemoteLoadout(why, playerId)
+	if playerId then
+		if remoteLoadouts[playerId] == nil then return end
+		remoteLoadouts[playerId] = nil
+		OnlineStash(REMOTE_LOADOUT_STASH, remoteLoadouts)
+		OnlineLog(string.format("[online] remote loadout of player %d cleared (%s)", playerId, tostring(why)))
+		return
+	end
+	if next(remoteLoadouts) == nil and OnlineUnstash(REMOTE_LOADOUT_STASH) == nil then return end
+	remoteLoadouts = {}
 	OnlineStash(REMOTE_LOADOUT_STASH, nil)
-	OnlineLog("[online] remote loadout cleared (" .. tostring(why) .. ")")
+	OnlineLog("[online] remote loadouts cleared (" .. tostring(why) .. ")")
 end
 
+local function IsRemoteId(p)
+	return type(p) == "number" and p >= 1 and p <= Session.MAX_PLAYERS and p == math.floor(p)
+		and p ~= Online.LocalPlayerId()
+end
+Online.IsRemoteId = IsRemoteId
+
 Online.Handlers.Loadout = function(d, session)
-	if d.p ~= Online.RemotePlayerId() then return end
-	remoteLoadout = { weapon = d.weapon, aspect = d.aspect, keepsake = d.keepsake, assist = d.assist }
-	OnlineStash(REMOTE_LOADOUT_STASH, remoteLoadout)
-	OnlineLog("[online] received remote loadout " .. Online.LoadoutKey(remoteLoadout) .. " (stashed)")
+	if not IsRemoteId(d.p) then return end
+	remoteLoadouts[d.p] = { weapon = d.weapon, aspect = d.aspect, keepsake = d.keepsake, assist = d.assist }
+	OnlineStash(REMOTE_LOADOUT_STASH, remoteLoadouts)
+	OnlineLog(string.format("[online] received the loadout of player %d: %s (stashed)", d.p,
+		Online.LoadoutKey(remoteLoadouts[d.p])))
 end
 
 -- The host's save (decision 9), in every Lua state.
@@ -110,8 +142,15 @@ end
 
 Online.Session = Session.new {
 	slot = 1,
+	name = Online.LocalPlayerName(),
 	timeouts = { PeerTimeoutMs = peerTimeoutMs },
 	onMessage = dispatch,
+	onPlayersChanged = function(session, players, added, removed, why)
+		for _, id in ipairs(removed or {}) do ClearRemoteLoadout("player left: " .. tostring(why), id) end
+		if Online.OnPlayersChanged then
+			Online.OnPlayersChanged(session, players, added, removed, why)
+		end
+	end,
 	onStateChanged = function(session, old, new)
 		UpdateBackgroundRun(session, "session " .. tostring(old) .. " -> " .. tostring(new))
 		if new == Session.State.Idle or new == Session.State.Lost or new == Session.State.Error then
@@ -140,13 +179,89 @@ OnlineLog(string.format("[online] session %s, role %s; liveness: peer stalled af
 	peerTimeoutMs > 0 and string.format("Lost after %d ms of silence (config.lua Session.PeerTimeoutMs)", peerTimeoutMs)
 	or "never Lost while the connection stands (Session.PeerTimeoutMs = 0)"))
 
--- Network player ids: host = 1, guest = 2.
+-- Network player ids: host = 1, guests 2..4 (assigned by the host, decision 12).
 function Online.LocalPlayerId()
 	return Online.Session.localPlayerId or 1
 end
 
+-- The remote players in the session (sorted ids).
+function Online.RemotePlayerIds()
+	return Online.Session:RemotePlayerIds()
+end
+
+-- 2-player code and tests: the lowest remote player id.
 function Online.RemotePlayerId()
-	return 3 - Online.LocalPlayerId()
+	local ids = Online.RemotePlayerIds()
+	if ids[1] then return ids[1] end
+	return Online.LocalPlayerId() == 1 and 2 or 1
+end
+
+-- This PC's hero is coop player (engine player) 1; the remote players take
+-- coop indices 2..4 in the order of their network ids, the same on every PC
+-- apart from skipping our own id. Fixed while the session lasts, so a player
+-- joining or leaving never moves the others' puppets.
+function Online.CoopIndexOf(netId)
+	local me = Online.LocalPlayerId()
+	if netId == me then return 1 end
+	return netId < me and netId + 1 or netId
+end
+
+function Online.NetIdOfCoop(coopIndex)
+	if coopIndex == 1 then return Online.LocalPlayerId() end
+	local me = Online.LocalPlayerId()
+	return coopIndex - 1 < me and coopIndex - 1 or coopIndex
+end
+
+-- Virtual pad slots of the puppets (decision 12). The engine has 4 pad slots
+-- (0..3). This PC's player uses the keyboard/mouse or one physical pad; each of
+-- up to 3 puppets (coop indices 2..4) gets its own slot: config Input.VirtualSlot
+-- first (3), then 2, 1, 0, never the local player's pad slot, and slots with a
+-- connected (unused) pad only when no free slot is left. With the local player
+-- on a pad, the 3 other slots are exactly enough for 3 puppets; a further
+-- connected pad on a puppet's slot is overwritten every frame (it does nothing
+-- while that puppet exists). Fixed when the session starts (Menu.lua Proceed)
+-- and kept in the native stash for every later Lua state.
+local PUPPET_SLOTS_STASH = "HadesOnline.PuppetSlots"
+
+local function PadConnected(slot)
+	if type(CoopGetGamepadName) ~= "function" then return false end
+	local ok, name = pcall(CoopGetGamepadName, slot)
+	return ok and type(name) == "string" and name ~= ""
+end
+
+function Online.ComputePuppetSlots(localPadSlot)
+	local first = tonumber(config.Input.VirtualSlot) or 3
+	local order, seen = {}, {}
+	for _, s in ipairs({ first, 3, 2, 1, 0 }) do
+		if s >= 0 and s <= 3 and not seen[s] and s ~= localPadSlot then
+			seen[s] = true
+			order[#order + 1] = s
+		end
+	end
+	local free, busy = {}, {}
+	for _, s in ipairs(order) do
+		if PadConnected(s) then busy[#busy + 1] = s else free[#free + 1] = s end
+	end
+	for _, s in ipairs(busy) do free[#free + 1] = s end
+	local slots = {}
+	for coop = 2, Session.MAX_PLAYERS do slots[coop] = free[coop - 1] end
+	return slots, busy
+end
+
+function Online.SetPuppetSlots(slots)
+	OnlineStash(PUPPET_SLOTS_STASH, slots)
+end
+
+function Online.PuppetSlot(coopIndex)
+	local slots = OnlineUnstash(PUPPET_SLOTS_STASH)
+	if type(slots) ~= "table" then slots = Online.ComputePuppetSlots(-1) end
+	return slots[coopIndex]
+end
+
+function Online.PlayerName(netId)
+	local p = Online.Session.players[netId]
+	if p then return Session.DisplayName(p) end
+	return Session.DisplayName({ id = netId, name = Session.DEFAULT_NAME })
 end
 
 function Online.DevMode()

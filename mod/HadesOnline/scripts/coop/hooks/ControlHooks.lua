@@ -48,14 +48,23 @@ OnControlPressed = function(args)
     }
 end
 
+-- HadesOnline: every existing engine player (up to 4; puppets may leave gaps).
+local function ForEachEnginePlayer(fn)
+    for playerId = 1, CoopPlayers.MAX_PLAYERS do
+        if playerId == 1 or CoopPlayers.HasEnginePlayer(playerId) then
+            fn(playerId)
+        end
+    end
+end
+
 HookUtils.wrap("AddInputBlock", function(baseFun, argumenst)
     if argumenst.PlayerIndex then
         baseFun(argumenst)
     else
-        for playerId = 1, CoopPlayers.GetPlayersCount() do
+        ForEachEnginePlayer(function(playerId)
             argumenst.PlayerIndex = playerId
             baseFun(argumenst)
-        end
+        end)
     end
 end)
 
@@ -63,10 +72,10 @@ HookUtils.wrap("RemoveInputBlock", function(baseFun, argumenst)
     if argumenst.PlayerIndex then
         baseFun(argumenst)
     else
-        for playerId = 1, CoopPlayers.GetPlayersCount() do
+        ForEachEnginePlayer(function(playerId)
             argumenst.PlayerIndex = playerId
             baseFun(argumenst)
-        end
+        end)
     end
 end)
 

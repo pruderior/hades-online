@@ -33,6 +33,10 @@ class CoopContext {
     void InitLua(lua_State *luaState);
 
     size_t CreatePlayer();
+    // HadesOnline (decision 12): creates engine player `playerIndex` (0-based,
+    // 1..3), growing the players vector if needed. Returns the index or
+    // INVALID_PLAYER_INDEX; `why` says what failed.
+    size_t CreatePlayerAt(size_t playerIndex, const char **why);
     size_t CreatePlayerUnit(size_t playerIndex);
     size_t GetPlayerUnitId(size_t playerIndex);
 

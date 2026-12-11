@@ -1,0 +1,159 @@
+2026-12-11 03:35:01.872 [ 2904] [tick] native tick ON (main menu)
+2026-12-11 03:35:01.872 [ 2904] [lua] [tick] native tick enabled (main menu opened)
+2026-12-11 03:35:01.872 [ 2904] [lua] [tick] alive: 1 ticks so far (calls from update(): 0, native: 1)
+2026-12-11 03:35:04.752 [ 2904] [perf] 5.0 s: 450 engine frames, frame time avg 11.13 ms (89.8 fps), p95 16.69 ms, max 16.72 ms, >20 ms 0, >33 ms 0; remote players 0
+2026-12-11 03:35:04.752 [ 2904] [input] GamePadState::Update calls=451 (+450 in 5.0 s) source=network capture=0 inject=0 sent=0 recv=0 bad=0 unknownPlayer=0 injected=0
+2026-12-11 03:35:09.637 [ 2904] [lua] [menu] menutest: opening the Online page
+2026-12-11 03:35:09.638 [ 2904] [lua] [menu] status: Not connected.
+2026-12-11 03:35:09.638 [ 2904] [lua] [menu] Online page opened (Online (menutest)), dev switch: loopback
+2026-12-11 03:35:09.751 [ 2904] [perf] 5.0 s: 450 engine frames, frame time avg 11.11 ms (90.0 fps), p95 16.69 ms, max 17.19 ms, >20 ms 0, >33 ms 0; remote players 0
+2026-12-11 03:35:09.751 [ 2904] [input] GamePadState::Update calls=901 (+450 in 5.0 s) source=network capture=0 inject=0 sent=0 recv=0 bad=0 unknownPlayer=0 injected=0
+2026-12-11 03:35:11.884 [ 2904] [lua] [tick] alive: 315 ticks so far (calls from update(): 0, native: 315)
+2026-12-11 03:35:12.637 [ 2904] [lua] [menu] menutest: pressing Offline test
+2026-12-11 03:35:12.637 [ 2904] [lua] [menu] Loopback test pressed (host)
+2026-12-11 03:35:12.637 [ 2904] [lua] [loopback] start: this game is the host, 1 fake player(s) on transport slots 2..2, 127.0.0.1:27016, source Profile2.sav
+2026-12-11 03:35:12.638 [ 2904] [net] hosting on 127.0.0.1:27016 (max 8 peers)
+2026-12-11 03:35:12.638 [ 2904] [lua] [session] Idle -> Hosting
+2026-12-11 03:35:12.638 [ 2904] [lua] [menu] status: Hosting on UDP port 27016: waiting for peer... (up to 4 players)
+2026-12-11 03:35:12.937 [ 2904] [net] connecting to 127.0.0.1:27016
+2026-12-11 03:35:12.938 [ 2904] [lua] [session fake A] Idle -> Connecting
+2026-12-11 03:35:12.942 [34248] [net] peer 1 connected from 127.0.0.1:27016
+2026-12-11 03:35:12.942 [29764] [net] peer 1 connected from 127.0.0.1:55933
+2026-12-11 03:35:12.971 [ 2904] [lua] [session] peer 1 connected: handshake
+2026-12-11 03:35:12.971 [ 2904] [lua] [session] Hosting -> Handshake
+2026-12-11 03:35:12.971 [ 2904] [lua] [session fake A] Connecting -> Handshake
+2026-12-11 03:35:12.971 [ 2904] [lua] [menu] status: Connected, checking versions (handshake)...
+2026-12-11 03:35:13.003 [ 2904] [lua] [session] player 2 'Fake A' joined (peer 1, mod 0.4.0, DirectX (x64)); 2 player(s) in the session
+2026-12-11 03:35:13.003 [ 2904] [lua] [session] Handshake -> Connected
+2026-12-11 03:35:13.003 [ 2904] [focus] online session active (session Handshake -> Connected): the game keeps running while its window is in the background
+2026-12-11 03:35:13.003 [ 2904] [save] host: pick-time save sending ON (transport slot 1)
+2026-12-11 03:35:13.004 [ 2904] [lua] [menu] session ready (connected, role host): local hero uses Keyboard; puppets use virtual gamepad slots 3/2/1 (coop players 2/3/4); opening profiles
+2026-12-11 03:35:13.004 [ 2904] [guard] armed: choosing profile slot 1 now terminates the game
+2026-12-11 03:35:13.004 [ 2904] [lua] [menu] dev save-slot guard armed (slot 1 must not be chosen)
+2026-12-11 03:35:13.037 [ 2904] [lua] [session fake A] Handshake -> Connected
+2026-12-11 03:35:13.037 [ 2904] [fake] player 2: input stream at 60 Hz on slot 2 (circle, period 7000 ms, one-frame taps every 0 ms)
+2026-12-11 03:35:13.037 [ 2904] [lua] [loopback] fake A connected as player 2 (guest, 60 Hz, SpearWeapon, circle, taps every 0 ms)
+2026-12-11 03:35:13.037 [ 2904] [lua] [loopback] fake A (player 2): sent loadout SpearWeapon|1
+2026-12-11 03:35:13.037 [ 2904] [lua] [loopback] fake A player 2: 60 Hz input frames 0 packets 0 one-frame taps sent 0; HeroSnaps 1, hp 50/50
+2026-12-11 03:35:13.052 [ 2904] [input] input packet of player 2, which has no puppet here (1 so far): dropped
+2026-12-11 03:35:13.070 [ 2904] [input] input packet of player 2, which has no puppet here (2 so far): dropped
+2026-12-11 03:35:13.070 [ 2904] [lua] [save] host: player 2 asked for the save (connected): it is sent when you pick a save slot
+2026-12-11 03:35:13.070 [ 2904] [lua] [online] received the loadout of player 2: SpearWeapon|1|nil|nil (stashed)
+2026-12-11 03:35:13.085 [ 2904] [input] input packet of player 2, which has no puppet here (3 so far): dropped
+2026-12-11 03:35:14.752 [ 2904] [perf] 5.0 s: 450 engine frames, frame time avg 11.11 ms (90.0 fps), p95 16.70 ms, max 17.89 ms, >20 ms 0, >33 ms 0; remote players 0
+2026-12-11 03:35:14.752 [ 2904] [input] GamePadState::Update calls=1351 (+450 in 5.0 s) source=network capture=0 inject=0 sent=0 recv=102 bad=0 unknownPlayer=102 injected=0
+2026-12-11 03:35:18.037 [ 2904] [lua] [loopback] fake A player 2: 60 Hz input frames 300 packets 300 one-frame taps sent 0; HeroSnaps 80, hp 50/50
+2026-12-11 03:35:19.753 [ 2904] [perf] 5.0 s: 451 engine frames, frame time avg 11.09 ms (90.2 fps), p95 16.71 ms, max 17.38 ms, >20 ms 0, >33 ms 0; remote players 0
+2026-12-11 03:35:19.753 [ 2904] [input] GamePadState::Update calls=1802 (+451 in 5.0 s) source=network capture=0 inject=0 sent=0 recv=403 bad=0 unknownPlayer=403 injected=0
+2026-12-11 03:35:21.887 [ 2904] [lua] [tick] alive: 634 ticks so far (calls from update(): 0, native: 634)
+2026-12-11 03:35:23.036 [ 2904] [lua] [loopback] fake A player 2: 60 Hz input frames 600 packets 600 one-frame taps sent 0; HeroSnaps 160, hp 50/50
+2026-12-11 03:35:24.753 [ 2904] [perf] 5.0 s: 450 engine frames, frame time avg 11.11 ms (90.0 fps), p95 16.71 ms, max 16.76 ms, >20 ms 0, >33 ms 0; remote players 0
+2026-12-11 03:35:24.753 [ 2904] [input] GamePadState::Update calls=2252 (+450 in 5.0 s) source=network capture=0 inject=0 sent=0 recv=703 bad=0 unknownPlayer=703 injected=0
+2026-12-11 03:35:26.688 [ 2904] [save] engine: SetDoLoadName('Profile2.sav') (ACTIVE_PROFILE 'Profile2')
+2026-12-11 03:35:26.690 [ 2904] [save] host: sent Profile2.sav (628033 bytes, SHA-256 a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f, EasyMode true) as transfer 12891393 in 21 messages on slot 1 to every peer (host picked a slot)
+2026-12-11 03:35:26.737 [ 2904] [tick] engine lua_close(00000215B5FD6890): native tick paused until the next Lua state
+2026-12-11 03:35:26.753 [ 2904] Lua state #3 created (L=00000216B3E7AB30): Online* and Coop* functions registered
+2026-12-11 03:35:26.753 [ 2904] [lua] init.lua executed: HadesOnline 0.4.0, game variant DirectX (x64), Lua 5.2
+2026-12-11 03:35:26.753 [ 2904] [lua] init.lua: globals at init time: update=no thread=no OnMenuOpened=yes OnAnyLoad=yes OnPreThingCreation=yes OnUsed=yes GetLocation=yes Teleport=yes ModRequire=yes MainMenuAPIAddGamemode=yes CoopCreatePlayer=yes
+2026-12-11 03:35:26.755 [ 2904] [lua] [session] restored: state Connected, role host, player 1, 2 player(s), transport connected
+2026-12-11 03:35:26.755 [ 2904] [lua] [online] session Connected, role host; liveness: peer stalled after 3000 ms of silence, never Lost while the connection stands (Session.PeerTimeoutMs = 0)
+2026-12-11 03:35:26.755 [ 2904] [lua] [online] config option EasyMode (God Mode) = true at Lua state start
+2026-12-11 03:35:26.755 [ 2904] [lua] [deferred] difficulty audit (save): waiting for Save
+2026-12-11 03:35:26.755 [ 2904] [lua] [deferred] ticker: waiting for update
+2026-12-11 03:35:26.755 [ 2904] [lua] [session fake A] restored: state Connected, role guest, player 2, 2 player(s), transport connected
+2026-12-11 03:35:26.755 [ 2904] [lua] [loopback] fake A restored in this Lua state: Connected, player 2
+2026-12-11 03:35:26.771 [ 2904] [fake] player 2: input stream stopped (824 frames, 824 packets, 0 taps)
+2026-12-11 03:35:26.771 [ 2904] [fake] player 2: input stream at 60 Hz on slot 2 (circle, period 7000 ms, one-frame taps every 0 ms)
+2026-12-11 03:35:26.771 [ 2904] [lua] [loopback] loopback.flag present (role=host port=27016 source=Profile2.sav peers=1 hz=60,144,90 weapons=SpearWeapon,SwordWeapon,ShieldWeapon patterns=circle,eight,line taps=0,900,0): role host, port 27016, 1 fake player(s), source Profile2.sav
+2026-12-11 03:35:26.771 [ 2904] [lua] [menu] gamemode 'Online' registered with MainMenuAPIAddGamemode
+2026-12-11 03:35:26.772 [ 2904] [lua] Online gamemode: loading the coop fork (scripts/coop) and hero sync; session Connected
+2026-12-11 03:35:26.777 [ 2904] [lua] [sync] initialised (HeroSnap 20 Hz, deadband 24, factor 0.30, teleport 300; up to 3 remote players)
+2026-12-11 03:35:26.777 [ 2904] [lua] [tick] installed on update() (update() defined)
+2026-12-11 03:35:26.777 [ 2904] [lua] [deferred] ticker: ran (update)
+2026-12-11 03:35:26.777 [ 2904] [lua] [deferred] difficulty audit (save): ran (Save)
+2026-12-11 03:35:26.897 [ 2904] [guard] sgg::ProfileManager::MarkAsLastLoaded: ACTIVE_PROFILE 'Profile2' slot 2 (guard armed)
+2026-12-11 03:35:26.959 [22664] [lua] [coop] engine player 2 created (engine players vector: 2 entries)
+2026-12-11 03:35:26.959 [22664] [lua] [coop] CoopInit: main hero table: 0000021612E5FB30 (CurrentRun.CoopWorkaroundMainHero of a save made while the main hero was dead)
+2026-12-11 03:35:26.959 [22664] [lua] [coop] CoopInit: puppet data in the save dropped (Hero2): puppets are never read from a save online (decision 15)
+2026-12-11 03:35:26.960 [22664] [lua] [sync] puppet of player 2 (coop player 2) created with loadout SpearWeapon|1|nil|nil
+2026-12-11 03:35:26.960 [22664] [lua] [sync] invariant ok after puppet hero creation (coop player 2): local loadout BowWeapon|3|ShopDurationTrait|ThanatosAssistTrait unchanged
+2026-12-11 03:35:27.469 [ 2904] [lua] [online] map RoomPreRun loaded; config option EasyMode (God Mode) = true
+2026-12-11 03:35:27.469 [ 2904] [lua] [loopback] event clock starts: courtyard loaded (events: none)
+2026-12-11 03:35:27.610 [ 2904] [save] guest: offer 12891393 from the host: Profile2.sav, 628033 bytes in 20 chunks, SHA-256 a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f
+2026-12-11 03:35:27.612 [ 2904] [save] guest: transfer 12891393 complete: 628033 bytes, SHA-256 verified (a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f)
+2026-12-11 03:35:27.612 [ 2904] [lua] [loopback] fake A (player 2): received and verified Profile2.sav: 628033 bytes, SHA-256 a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f, EasyMode true (not loaded: loopback)
+2026-12-11 03:35:27.612 [ 2904] [lua] [loopback] fake A (player 2): sent loadout SpearWeapon|1
+2026-12-11 03:35:27.612 [ 2904] [lua] [loopback] fake A player 2: 60 Hz input frames 51 packets 51 one-frame taps sent 0; HeroSnaps 1, hp 50/50
+2026-12-11 03:35:27.612 [ 2904] [lua] [sync] sent loadout BowWeapon|3|ShopDurationTrait|ThanatosAssistTrait
+2026-12-11 03:35:27.612 [ 2904] [lua] [sync] map RoomPreRun; 1 remote player(s), puppets 0; HeroSnap sent 1; input sent 0; RTT nil ms; relayed input 0 msgs 0, spoofed dropped 0; frame time avg 11.11 ms p95 16.71 max 16.76
+2026-12-11 03:35:27.612 [ 2904] [lua] [sync]   player 2 Fake A: HeroSnap recv 1, corrections smooth 0 teleport 0 (other map 0), drift 0; input packets 0 frames 0 played 0 merged 0 held 0 lost 0 stale 0, presses 0 taps injected 0 (deferred 0), puppet fired 0; slot nil inject nil; re-equips 0
+2026-12-11 03:35:27.612 [ 2904] [lua] [tick] alive: 1 ticks so far (calls from update(): 1, native: 0)
+2026-12-11 03:35:27.628 [ 2904] [lua] [save] host: player 2 verified save transfer 12891393 (SHA-256 a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f) and loads it
+2026-12-11 03:35:27.628 [ 2904] [lua] [online] received the loadout of player 2: SpearWeapon|1|nil|nil (stashed)
+2026-12-11 03:35:28.606 [ 2904] [lua] [sync] invariant ok after puppet unit setup: local loadout BowWeapon|3|ShopDurationTrait|ThanatosAssistTrait unchanged
+2026-12-11 03:35:28.606 [ 2904] [input] capture on, inject on (source network, 0 remote player(s))
+2026-12-11 03:35:28.606 [ 2904] [lua] [sync] remote input ON (source network, player id 1, hook true)
+2026-12-11 03:35:28.606 [ 2904] [input] remote player 2: virtual pad slot 3 (injection off until enabled)
+2026-12-11 03:35:28.606 [ 2904] [lua] [sync] player 2: puppet coop 2 unit 39999 reads virtual pad slot 3
+2026-12-11 03:35:28.606 [ 2904] [lua] [bars] player 2: health bar 'Fake A' on unit 39999 (obstacles 2000138/2000139/2000140)
+2026-12-11 03:35:28.606 [ 2904] [lua] [bars] player 2: health 50/50
+2026-12-11 03:35:28.606 [ 2904] [lua] [sync] puppet 39999 auto-lock off: 9 properties changed: RangedWeapon.AutoLock puppet false hero true; SpearThrowImmolation.AutoLock puppet false hero nil; SpearWeapon.AutoLock puppet false hero nil; SpearWeapon2.AutoLock puppet false hero nil; SpearWeapon3.AutoLock puppet false hero nil; SpearWeaponDash.AutoLock puppet false hero nil; SpearWeaponThrow.AutoLock puppet false hero nil; SpearWeaponThrowInvisibleReturn.AutoLock puppet false hero nil; SpearWeaponThrowReturn.AutoLock puppet false hero nil
+2026-12-11 03:35:28.606 [ 2904] [lua] [sync] input of player 2 not injected into its puppet: player on map nil, this PC on RoomPreRun
+2026-12-11 03:35:28.619 [ 2904] [input] control -> pad button: Up=48(DPadUp) Down=49(DPadDown) Left=46(DPadLeft) Right=47(DPadRight) Attack1=51(B) Attack2=52(X) Attack3=53(Y) Rush=50(A) Use=55(R1) Shout=57(R2) Reload=59(R3) Gift=57(R2) Assist=56(L2) AutoLock=56(L2) ; lock-on button NOT dropped (shared with another control or unbound)
+2026-12-11 03:35:28.620 [ 2904] [input] remote player 2: injection into slot 3 ON
+2026-12-11 03:35:28.620 [ 2904] [lua] [sync] input of player 2 injected into its puppet again (was: player on map nil, this PC on RoomPreRun)
+2026-12-11 03:35:28.644 [ 2904] [input] player 2: puppet unit 39999 follows the owner's facing (pad slot 3)
+2026-12-11 03:35:28.644 [ 2904] [input] puppet facing set #1: 183.4 deg (player 2, frame seq 110)
+2026-12-11 03:35:28.644 [ 2904] [input] puppet facing: 1 sets; puppet's own result differed from the owner's by > 1 deg in 0 of 0 frames, avg 0.00 deg, max 0.0 deg; sent with the latched press aim (mouse attacks): 0 frames; puppet fires corrected: 0 (avg 0.0, max 0.0 deg)
+2026-12-11 03:35:28.652 [ 2904] [input] puppet facing set #2: 184.3 deg (player 2, frame seq 111)
+2026-12-11 03:35:28.653 [ 2904] [input] puppet facing set #3: 184.3 deg (player 2, frame seq 111)
+2026-12-11 03:35:29.020 [ 2904] [lua] [use] ignored: OnActiveUseTarget DeathAreaSwitchRoom (auto-use) by unit 39999 (online puppet), not this PC's hero 40000 (blocked 1 so far)
+2026-12-11 03:35:29.020 [ 2904] [lua] [use] ignored: OnUsed DeathAreaSwitchRoom by unit 39999 (online puppet), not this PC's hero 40000 (blocked 2 so far)
+2026-12-11 03:35:29.771 [ 2904] [perf] 5.0 s: 427 engine frames, frame time avg 11.75 ms (85.1 fps), p95 16.70 ms, max 211.64 ms, >20 ms 4, >33 ms 4; remote players 1
+2026-12-11 03:35:29.771 [ 2904] [input] GamePadState::Update calls=2679 (+427 in 5.0 s) source=network capture=1 inject=1 sent=104 recv=1003 bad=0 unknownPlayer=935 injected=102
+2026-12-11 03:35:29.771 [ 2904] [input]   player 2 slot 3 inject=1 packets=68 (not injecting 0) injected=102 frames{played=68 merged=0 held=34 lost=0 stale=0 dup=134 late=0 depth=2} presses 0 taps injected 0 deferred 0; offset 6.0 ms delay 34 ms; lastSeq 177
+2026-12-11 03:35:31.788 [ 2904] [lua] [use] ignored: OnActiveUseTargetLost DeathAreaSwitchRoom (auto-use) by unit 39999 (online puppet), not this PC's hero 40000 (blocked 251 so far)
+2026-12-11 03:35:32.619 [ 2904] [lua] [loopback] fake A player 2: 60 Hz input frames 351 packets 351 one-frame taps sent 0; HeroSnaps 80, hp 50/50
+2026-12-11 03:35:32.619 [ 2904] [lua] [sync] map RoomPreRun; 1 remote player(s), puppets 1; HeroSnap sent 80; input sent 361; RTT 47 ms; relayed input 0 msgs 0, spoofed dropped 0; frame time avg 11.75 ms p95 16.70 max 211.64
+2026-12-11 03:35:32.619 [ 2904] [lua] [sync]   player 2 Fake A: HeroSnap recv 66, corrections smooth 0 teleport 0 (other map 1), drift 0; input packets 240 frames 242 played 240 merged 0 held 119 lost 0 stale 0, presses 0 taps injected 0 (deferred 0), puppet fired 0; slot 3 inject true; re-equips 0
+2026-12-11 03:35:33.254 [ 2904] [lua] [use] ignored: OnActiveUseTarget TrainingMelee by unit 39999 (online puppet), not this PC's hero 40000 (blocked 252 so far)
+2026-12-11 03:35:33.653 [ 2904] [input] puppet facing: 452 sets; puppet's own result differed from the owner's by > 1 deg in 0 of 451 frames, avg 0.57 deg, max 0.9 deg; sent with the latched press aim (mouse attacks): 0 frames; puppet fires corrected: 0 (avg 0.0, max 0.0 deg)
+2026-12-11 03:35:33.886 [ 2904] [lua] [use] ignored: OnActiveUseTargetLost TrainingMelee by unit 39999 (online puppet), not this PC's hero 40000 (blocked 253 so far)
+2026-12-11 03:35:34.352 [ 2904] [lua] [use] ignored: OnActiveUseTarget SpearWeapon by unit 39999 (online puppet), not this PC's hero 40000 (blocked 254 so far)
+2026-12-11 03:35:34.770 [ 2904] [perf] 5.0 s: 450 engine frames, frame time avg 11.11 ms (90.0 fps), p95 16.67 ms, max 16.68 ms, >20 ms 0, >33 ms 0; remote players 1
+2026-12-11 03:35:34.770 [ 2904] [input] GamePadState::Update calls=3129 (+450 in 5.0 s) source=network capture=1 inject=1 sent=554 recv=1303 bad=0 unknownPlayer=935 injected=552
+2026-12-11 03:35:34.770 [ 2904] [input]   player 2 slot 3 inject=1 packets=368 (not injecting 0) injected=552 frames{played=368 merged=0 held=184 lost=0 stale=0 dup=734 late=0 depth=2} presses 0 taps injected 0 deferred 0; offset 14.4 ms delay 34 ms; lastSeq 477
+2026-12-11 03:35:35.770 [ 2904] [lua] [use] ignored: OnActiveUseTargetLost SpearWeapon by unit 39999 (online puppet), not this PC's hero 40000 (blocked 255 so far)
+2026-12-11 03:35:35.770 [ 2904] [lua] [use] ignored: OnActiveUseTarget SwordWeapon by unit 39999 (online puppet), not this PC's hero 40000 (blocked 256 so far)
+2026-12-11 03:35:36.252 [ 2904] [lua] [use] ignored: OnActiveUseTargetLost SwordWeapon by unit 39999 (online puppet), not this PC's hero 40000 (blocked 257 so far)
+2026-12-11 03:35:36.252 [ 2904] [lua] [use] ignored: OnActiveUseTarget GiftRack by unit 39999 (online puppet), not this PC's hero 40000 (blocked 258 so far)
+2026-12-11 03:35:36.786 [ 2904] [lua] [use] ignored: OnActiveUseTargetLost GiftRack by unit 39999 (online puppet), not this PC's hero 40000 (blocked 259 so far)
+2026-12-11 03:35:37.620 [ 2904] [lua] [loopback] fake A player 2: 60 Hz input frames 651 packets 651 one-frame taps sent 0; HeroSnaps 160, hp 50/50
+2026-12-11 03:35:37.620 [ 2904] [lua] [sync] map RoomPreRun; 1 remote player(s), puppets 1; HeroSnap sent 160; input sent 811; RTT 47 ms; relayed input 0 msgs 0, spoofed dropped 0; frame time avg 11.11 ms p95 16.67 max 16.68
+2026-12-11 03:35:37.620 [ 2904] [lua] [sync]   player 2 Fake A: HeroSnap recv 146, corrections smooth 0 teleport 0 (other map 1), drift 0; input packets 540 frames 542 played 540 merged 0 held 269 lost 0 stale 0, presses 0 taps injected 0 (deferred 0), puppet fired 0; slot 3 inject true; re-equips 0
+2026-12-11 03:35:37.620 [ 2904] [lua] [tick] alive: 618 ticks so far (calls from update(): 905, native: 0)
+2026-12-11 03:35:38.638 [ 2904] [input] puppet facing: 901 sets; puppet's own result differed from the owner's by > 1 deg in 0 of 449 frames, avg 0.57 deg, max 0.9 deg; sent with the latched press aim (mouse attacks): 0 frames; puppet fires corrected: 0 (avg 0.0, max 0.0 deg)
+2026-12-11 03:35:39.771 [ 2904] [perf] 5.0 s: 450 engine frames, frame time avg 11.11 ms (90.0 fps), p95 16.67 ms, max 16.69 ms, >20 ms 0, >33 ms 0; remote players 1
+2026-12-11 03:35:39.771 [ 2904] [input] GamePadState::Update calls=3579 (+450 in 5.0 s) source=network capture=1 inject=1 sent=1004 recv=1603 bad=0 unknownPlayer=935 injected=1002
+2026-12-11 03:35:39.771 [ 2904] [input]   player 2 slot 3 inject=1 packets=668 (not injecting 0) injected=1002 frames{played=668 merged=0 held=334 lost=0 stale=0 dup=1334 late=0 depth=2} presses 0 taps injected 0 deferred 0; offset 14.5 ms delay 34 ms; lastSeq 777
+2026-12-11 03:35:40.186 [ 2904] [lua] [use] ignored: OnActiveUseTarget TrainingMelee by unit 39999 (online puppet), not this PC's hero 40000 (blocked 260 so far)
+2026-12-11 03:35:40.921 [ 2904] [lua] [use] ignored: OnActiveUseTargetLost TrainingMelee by unit 39999 (online puppet), not this PC's hero 40000 (blocked 261 so far)
+2026-12-11 03:35:41.354 [ 2904] [lua] [use] ignored: OnActiveUseTarget ShieldWeapon by unit 39999 (online puppet), not this PC's hero 40000 (blocked 262 so far)
+2026-12-11 03:35:42.321 [ 2904] [lua] [use] ignored: OnActiveUseTargetLost ShieldWeapon by unit 39999 (online puppet), not this PC's hero 40000 (blocked 263 so far)
+2026-12-11 03:35:42.321 [ 2904] [lua] [use] ignored: OnActiveUseTarget SpearWeapon by unit 39999 (online puppet), not this PC's hero 40000 (blocked 264 so far)
+2026-12-11 03:35:42.620 [ 2904] [lua] [loopback] fake A player 2: 60 Hz input frames 951 packets 951 one-frame taps sent 0; HeroSnaps 240, hp 50/50
+2026-12-11 03:35:42.620 [ 2904] [lua] [sync] map RoomPreRun; 1 remote player(s), puppets 1; HeroSnap sent 240; input sent 1261; RTT 31 ms; relayed input 0 msgs 0, spoofed dropped 0; frame time avg 11.11 ms p95 16.67 max 16.69
+2026-12-11 03:35:42.620 [ 2904] [lua] [sync]   player 2 Fake A: HeroSnap recv 226, corrections smooth 0 teleport 0 (other map 1), drift 0; input packets 840 frames 842 played 840 merged 0 held 419 lost 0 stale 0, presses 0 taps injected 0 (deferred 0), puppet fired 0; slot 3 inject true; re-equips 0
+2026-12-11 03:35:42.788 [ 2904] [lua] [use] ignored: OnActiveUseTargetLost SpearWeapon by unit 39999 (online puppet), not this PC's hero 40000 (blocked 265 so far)
+2026-12-11 03:35:42.788 [ 2904] [lua] [use] ignored: OnActiveUseTarget SwordWeapon by unit 39999 (online puppet), not this PC's hero 40000 (blocked 266 so far)
+2026-12-11 03:35:43.286 [ 2904] [lua] [use] ignored: OnActiveUseTargetLost SwordWeapon by unit 39999 (online puppet), not this PC's hero 40000 (blocked 267 so far)
+2026-12-11 03:35:43.286 [ 2904] [lua] [use] ignored: OnActiveUseTarget GiftRack by unit 39999 (online puppet), not this PC's hero 40000 (blocked 268 so far)
+2026-12-11 03:35:43.653 [ 2904] [input] puppet facing: 1352 sets; puppet's own result differed from the owner's by > 1 deg in 0 of 451 frames, avg 0.57 deg, max 0.9 deg; sent with the latched press aim (mouse attacks): 0 frames; puppet fires corrected: 0 (avg 0.0, max 0.0 deg)
+2026-12-11 03:35:43.788 [ 2904] [lua] [use] ignored: OnActiveUseTargetLost GiftRack by unit 39999 (online puppet), not this PC's hero 40000 (blocked 269 so far)
+2026-12-11 03:35:44.771 [ 2904] [perf] 5.0 s: 451 engine frames, frame time avg 11.09 ms (90.2 fps), p95 16.67 ms, max 16.68 ms, >20 ms 0, >33 ms 0; remote players 1
+2026-12-11 03:35:44.771 [ 2904] [input] GamePadState::Update calls=4030 (+451 in 5.0 s) source=network capture=1 inject=1 sent=1455 recv=1904 bad=0 unknownPlayer=935 injected=1453
+2026-12-11 03:35:44.771 [ 2904] [input]   player 2 slot 3 inject=1 packets=969 (not injecting 0) injected=1453 frames{played=969 merged=0 held=484 lost=0 stale=0 dup=1936 late=0 depth=2} presses 0 taps injected 0 deferred 0; offset 5.4 ms delay 34 ms; lastSeq 1078
+2026-12-11 03:35:45.419 [ 2904] [tick] engine lua_close(00000216B3E7AB30): native tick paused until the next Lua state
+2026-12-11 03:35:46.606 [ 2904] [fake] player 2: input stream stopped (1190 frames, 1190 packets, 0 taps)
+2026-12-11 03:35:46.637 [34248] [net] peer 1 disconnected
+2026-12-11 03:35:46.637 [ 2904] [net] process exit: Bye sent on the session, connection closed

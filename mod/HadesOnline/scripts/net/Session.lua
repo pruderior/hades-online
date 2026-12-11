@@ -1,60 +1,74 @@
 --
 -- Hades Online - MIT License, Copyright (c) Hades Online contributors
 --
--- Session state machine (DESIGN.md section 4 and 6.1 decision 6).
+-- Session state machine (DESIGN.md section 4 and 6.1 decisions 6, 8, 10, 12).
 --
---   Idle --Host()--> Hosting --peer connects--> Handshake --Hello ok--> Connected
+-- Up to 4 players (decision 12): the host (player 1) and up to 3 guests, star
+-- topology. Guests connect to the host only; the host assigns the player ids
+-- 2..4 and relays the guests' input and hero messages to each other natively
+-- (net/Slots.h: same bytes, the sender's own player id, checked).
+--
+-- Host:
+--   Idle --Host()--> Hosting --a peer connects--> Handshake --Hello ok--> Connected
+--   Every peer has its own handshake and liveness. A guest that joins or leaves
+--   while others play only adds or removes that player (Roster message to every
+--   guest); the session stays Connected while at least one guest is connected.
+--   The last guest gone -> Lost (the transport keeps listening; a guest can join
+--   again -> Handshake -> Connected). A refused peer (version mismatch, session
+--   full) never changes the host's state.
+-- Guest:
 --   Idle --Join()--> Connecting --connected--> Handshake --Welcome ok--> Connected
---   Connected --transport disconnected / peer sent Bye--> Lost
---   Lost (host) --a guest connects again--> Handshake  (the host's transport keeps listening)
+--   Connected --transport disconnected--> Lost ("connection lost")
+--   Connected --the host sent Bye--> Lost ("the host left")
+-- Both:
 --   any --version mismatch / timeout / transport failure--> Error
---   any --Leave()--> Idle
+--   any --Leave()--> Idle (Bye to the others first)
 --
--- Liveness (DESIGN.md 6.1 decisions 8 and 10). A Hades window in the background
--- stops the game's main loop (no Lua tick), while our network thread and ENet
--- keep running. So, in Connected:
---   * no Lua message from the peer for PeerStallMs -> "peer stalled" (soft:
---     the session stays Connected, self.peerStalled = true, logged once on
---     enter and once on resume, onPeerStall callback);
---   * Lost only when the transport disconnects (ENet's own timeout on the
---     network thread catches a dead peer) or the peer says Bye. Silence alone
---     never ends the session: PeerTimeoutMs = 0 (default, config.lua
---     Session.PeerTimeoutMs) = no limit; a non-zero value restores the old
---     behaviour (no Lua message for that long -> Lost);
+-- Liveness (decisions 8 and 10). A Hades window in the background may stop the
+-- game's main loop (no Lua tick), while our network thread and ENet keep
+-- running. So, per connected peer:
+--   * no Lua message for PeerStallMs -> "stalled" (soft: still Connected,
+--     logged once on enter and once on resume; guest: self.peerStalled and the
+--     onPeerStall callback for the host);
+--   * gone only when the transport disconnects (ENet's own timeout) or the peer
+--     says Bye. PeerTimeoutMs = 0 (default) = silence never ends a session; a
+--     non-zero value restores the old behaviour;
 --   * our own main-loop pause (gap between two Tick calls > OwnPauseMs) is not
---     the peer's silence: lastRecv (and stateSince) move forward by the gap.
+--     the peers' silence.
 -- The guest waits HandshakeTimeoutMs for the Welcome; the host answers a Hello
--- whenever its loop runs again (connect + Hello are handled in one poll).
+-- whenever its loop runs again.
 --
--- The transport (and so the connection) lives natively in HadesOnline.dll and
--- survives the game recreating its Lua state when a save is loaded. The Lua side
--- of the session is saved with OnlineStash on every change and restored with
+-- The transport lives natively in HadesOnline.dll and survives the game
+-- recreating its Lua state when a save is loaded. The Lua side of the session
+-- (peers, roster) is saved with OnlineStash on every change and restored with
 -- Session.Restore() in the new Lua state.
 --
 -- Pure Lua 5.2 + the Online* functions: the same file runs in the game (loaded
--- with ModRequire) and in net_selftest.exe (two sessions in one process, on
+-- with ModRequire) and in net_selftest.exe (several sessions in one process, on
 -- test transport slots).
---
--- Network player ids: host = 1, guest = 2 (assigned by the host in Welcome).
 --
 
 local Session = {}
 Session.__index = Session
 
--- 2: input frames carry the owner's facing (native wire version 2, DESIGN.md 6.1
--- decision 7); a version-1 peer is rejected at the handshake.
--- 3: the host's save is the only save (decision 9): SaveRequest / SaveOffer /
--- SaveChunk / SaveResult; the guest has no save-slot screen. Older peers are
--- rejected at the handshake.
-Session.PROTOCOL_VERSION = 3
+-- 2: input frames carry the owner's facing (decision 7).
+-- 3: the host's save is the only save (decision 9).
+-- 4: up to 4 players (decision 12: Welcome assigns 2..4, Roster, relay), input
+--    frames carry the sender's time (decision 16, native wire version 3), HeroSnap
+--    carries maxHealth and dead (decision 14). Older peers are rejected at the
+--    handshake with the version-mismatch text.
+Session.PROTOCOL_VERSION = 4
+Session.MAX_PLAYERS = 4
+Session.HOST_ID = 1
+Session.DEFAULT_NAME = "Player"
 
 Session.State = {
 	Idle = "Idle",
-	Hosting = "Hosting",       -- listening, waiting for a peer
+	Hosting = "Hosting",       -- listening, no guest connected
 	Connecting = "Connecting", -- guest: transport connecting
 	Handshake = "Handshake",   -- transport up, Hello/Welcome in flight
 	Connected = "Connected",
-	Lost = "Lost",             -- was connected, peer gone
+	Lost = "Lost",             -- was connected, the other side gone
 	Error = "Error",           -- could not connect / rejected / version mismatch
 }
 
@@ -66,20 +80,15 @@ Session.Defaults = {
 	HandshakeTimeoutMs = 60000,
 	HandshakeHintMs = 3000,     -- guest: after this, the page says the host's window may be in the background
 	HeartbeatIntervalMs = 1000,
-	-- No Lua message from the peer for this long = "peer stalled" (soft state:
-	-- its window is in the background, it loads a save, ...).
 	PeerStallMs = 3000,
-	-- No Lua message for this long = Lost; 0 = never (decision 10, the default:
-	-- while the transport is connected the peer is only "stalled"). ENet's own
-	-- timeout (on the network thread, independent of the main loop) catches dead
-	-- peers. config.lua Session.PeerTimeoutMs overrides it.
+	-- No Lua message for this long = gone; 0 = never (decision 10, the default).
 	PeerTimeoutMs = 0,
 	OwnPauseMs = 2000,          -- a gap between two of our own ticks longer than this is our pause
 	RejectCloseDelayMs = 300,   -- let the Reject message leave before closing
 }
 
 local MSG = {
-	Hello = "Hello", Welcome = "Welcome", Reject = "Reject", Heartbeat = "Heartbeat", Bye = "Bye",
+	Hello = "Hello", Welcome = "Welcome", Reject = "Reject", Heartbeat = "Heartbeat", Bye = "Bye", Roster = "Roster",
 }
 Session.Messages = MSG
 
@@ -93,15 +102,40 @@ local function log(self, fmt, ...)
 	OnlineLog(string.format("[session%s] " .. fmt, self.tag ~= "" and (" " .. self.tag) or "", ...))
 end
 
--- opts: { slot = 1, tag = "", info = {protocol, mod, build, variant}, timeouts = {...},
+-- A display name: no control characters, at most 20 bytes (whole UTF-8 characters).
+function Session.CleanName(name)
+	name = tostring(name or ""):gsub("%c", ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if #name > 20 then
+		local cut = 20
+		while cut > 0 and name:byte(cut + 1) and name:byte(cut + 1) >= 0x80 and name:byte(cut + 1) < 0xC0 do
+			cut = cut - 1
+		end
+		name = name:sub(1, cut)
+	end
+	if name == "" then name = Session.DEFAULT_NAME end
+	return name
+end
+
+-- The name shown for a player: the default name gets the player number.
+function Session.DisplayName(player)
+	if type(player) ~= "table" then return "?" end
+	local name = Session.CleanName(player.name)
+	if name == Session.DEFAULT_NAME then
+		return name .. " " .. tostring(player.id)
+	end
+	return name
+end
+
+-- opts: { slot = 1, tag = "", name = "Player", info = {protocol, mod, build, variant}, timeouts = {...},
 --         stashKey = string|false, onMessage = fn(session, msgType, data, peer),
 --         onStateChanged = fn(session, old, new), onPeerStall = fn(session, stalled, silentMs),
---         testSilent = bool }
+--         onPlayersChanged = fn(session, players, added, removed, why), testSilent = bool }
 function Session.new(opts)
 	opts = opts or {}
 	local self = setmetatable({}, Session)
 	self.slot = opts.slot or 1
 	self.tag = opts.tag or ""
+	self.name = Session.CleanName(opts.name)
 	self.info = opts.info or Session.LocalInfo()
 	self.t = {}
 	for k, v in pairs(Session.Defaults) do self.t[k] = v end
@@ -111,6 +145,7 @@ function Session.new(opts)
 	self.onMessage = opts.onMessage
 	self.onStateChanged = opts.onStateChanged
 	self.onPeerStall = opts.onPeerStall
+	self.onPlayersChanged = opts.onPlayersChanged
 	self.testSilent = opts.testSilent -- test only: host never answers Hello
 	self.peerStalled = false
 	self.lastTickMs = nil
@@ -119,14 +154,16 @@ function Session.new(opts)
 	self.stateSince = now()
 	self.error = nil
 	self.role = nil
-	self.peer = nil
+	self.peer = nil          -- guest: the host's transport peer id
+	self.peers = {}          -- host: [transport peer] = { state, playerId, name, info, since, lastRecv, stalled, rttMs, bye }
+	self.players = {}        -- roster: [playerId] = { id, name, state, host }
 	self.localPlayerId = nil
-	self.remotePlayerId = nil
 	self.remoteInfo = nil
 	self.lastRecv = 0
 	self.lastHeartbeat = 0
 	self.rttMs = nil
 	self.closeAt = nil
+	self.lastRefusal = nil
 	self.offlineTest = false
 	return self
 end
@@ -154,8 +191,85 @@ function Session.CheckCompatible(localInfo, remoteInfo)
 	if remoteInfo.build ~= localInfo.build then
 		return string.format("game build mismatch (ours %s, peer %s)", tostring(localInfo.build), tostring(remoteInfo.build))
 	end
-	-- The renderer (DirectX / Vulkan) may differ between the two PCs.
+	-- The renderer (DirectX / Vulkan) may differ between the PCs.
 	return nil
+end
+
+---------------------------------------------------------------- roster
+
+local function CountConnected(self)
+	local n = 0
+	for _, p in pairs(self.peers) do
+		if p.state == "Connected" then n = n + 1 end
+	end
+	return n
+end
+Session.CountConnectedGuests = CountConnected
+
+-- Remote player ids (sorted), from this PC's point of view.
+function Session:RemotePlayerIds()
+	local out = {}
+	for id, p in pairs(self.players) do
+		if id ~= self.localPlayerId and p.state ~= "gone" then out[#out + 1] = id end
+	end
+	table.sort(out)
+	return out
+end
+
+function Session:PlayerCount()
+	local n = 0
+	for _, p in pairs(self.players) do
+		if p.state ~= "gone" then n = n + 1 end
+	end
+	return n
+end
+
+local function RosterArray(self)
+	local arr = {}
+	for id = 1, Session.MAX_PLAYERS do
+		local p = self.players[id]
+		if p then
+			arr[#arr + 1] = { id = id, name = p.name, state = p.state, host = p.host or false }
+		end
+	end
+	return arr
+end
+
+local function PlayersChanged(self, added, removed, why)
+	self:Save()
+	if self.onPlayersChanged then
+		local ok, err = pcall(self.onPlayersChanged, self, self.players, added or {}, removed or {}, why)
+		if not ok then log(self, "onPlayersChanged error: %s", tostring(err)) end
+	end
+end
+
+-- Host: tell every connected guest who is in the session. gone = { [id] = why }.
+local function BroadcastRoster(self, gone)
+	if self.role ~= "host" then return end
+	local msg = { p = Session.HOST_ID, players = RosterArray(self) }
+	if gone and next(gone) then
+		msg.gone = {}
+		for id, why in pairs(gone) do msg.gone[#msg.gone + 1] = { id = id, why = why } end
+	end
+	for peer, p in pairs(self.peers) do
+		if p.state == "Connected" then
+			OnlineSend(MSG.Roster, true, msg, self.slot, peer)
+		end
+	end
+end
+
+local function PlayerStateOf(p)
+	return p.stalled and "stalled" or "connected"
+end
+
+-- Host: the stalled flag of a player changed (shown in the roster).
+local function UpdatePlayerState(self, p)
+	local pl = p.playerId and self.players[p.playerId]
+	if pl and pl.state ~= PlayerStateOf(p) then
+		pl.state = PlayerStateOf(p)
+		BroadcastRoster(self)
+		PlayersChanged(self, {}, {}, "state")
+	end
 end
 
 ---------------------------------------------------------------- state
@@ -181,11 +295,28 @@ end
 
 function Session:Save()
 	if not self.stashKey then return end
+	local peers = {}
+	for peer, p in pairs(self.peers) do
+		peers[#peers + 1] = { peer = peer, state = p.state, playerId = p.playerId, name = p.name, info = p.info,
+			bye = p.bye }
+	end
 	OnlineStash(self.stashKey, {
-		state = self.state, error = self.error, role = self.role, peer = self.peer,
-		localPlayerId = self.localPlayerId, remotePlayerId = self.remotePlayerId,
-		remoteInfo = self.remoteInfo, slot = self.slot, offlineTest = self.offlineTest,
+		state = self.state, error = self.error, role = self.role, peer = self.peer, name = self.name,
+		localPlayerId = self.localPlayerId, remoteInfo = self.remoteInfo, slot = self.slot,
+		offlineTest = self.offlineTest, peers = peers, players = RosterArray(self), lastRefusal = self.lastRefusal,
+		port = self.port, address = self.address,
 	})
+end
+
+local function SetRoster(self, arr)
+	self.players = {}
+	for _, p in ipairs(type(arr) == "table" and arr or {}) do
+		if type(p) == "table" and tonumber(p.id) then
+			local id = tonumber(p.id)
+			self.players[id] = { id = id, name = Session.CleanName(p.name), state = tostring(p.state or "connected"),
+				host = p.host and true or false }
+		end
+	end
 end
 
 -- Restores the Lua-side session after the game recreated its Lua state.
@@ -200,19 +331,42 @@ function Session:Restore()
 	self.role = s.role
 	self.peer = s.peer
 	self.localPlayerId = s.localPlayerId
-	self.remotePlayerId = s.remotePlayerId
 	self.remoteInfo = s.remoteInfo
 	self.offlineTest = s.offlineTest or false
+	self.lastRefusal = s.lastRefusal
+	self.port, self.address = s.port, s.address
+	if s.name then self.name = Session.CleanName(s.name) end
 	self.stateSince = now()
 	self.lastRecv = now()
 	self.lastHeartbeat = 0
+	self.peers = {}
+	for _, p in ipairs(type(s.peers) == "table" and s.peers or {}) do
+		if tonumber(p.peer) then
+			self.peers[tonumber(p.peer)] = { state = p.state, playerId = p.playerId, name = p.name, info = p.info,
+				bye = p.bye, since = now(), lastRecv = now(), stalled = false }
+		end
+	end
+	SetRoster(self, s.players)
 	local transport = OnlineState(self.slot)
-	log(self, "restored: state %s, role %s, player %s, transport %s", tostring(self.state), tostring(self.role),
-		tostring(self.localPlayerId), tostring(transport))
-	-- An offline test (demo/echo) has no transport: it stays Connected.
-	if (self.state == Session.State.Connected or self.state == Session.State.Handshake) and transport ~= "connected"
-		and not self.offlineTest then
-		self:SetState(Session.State.Lost, "connection lost while loading")
+	log(self, "restored: state %s, role %s, player %s, %d player(s), transport %s", tostring(self.state),
+		tostring(self.role), tostring(self.localPlayerId), self:PlayerCount(), tostring(transport))
+	if self.role == "host" and self.state ~= Session.State.Idle and self.state ~= Session.State.Error then
+		OnlineRelayHost(self.slot, true)
+		for peer, p in pairs(self.peers) do
+			if p.state == "Connected" and p.playerId then OnlineRelayPeer(self.slot, peer, p.playerId) end
+		end
+	end
+	if self.localPlayerId and not self.offlineTest then OnlineSetLocalPlayer(self.slot, self.localPlayerId) end
+	-- An offline test (demo/echo) has no transport: it stays Connected. A host
+	-- keeps listening: its guests' disconnects are still queued natively.
+	if (self.state == Session.State.Connected or self.state == Session.State.Handshake) and not self.offlineTest then
+		if self.role == "host" then
+			if transport ~= "connected" and transport ~= "listening" then
+				self:SetState(Session.State.Lost, "connection lost while loading")
+			end
+		elseif transport ~= "connected" then
+			self:SetState(Session.State.Lost, "connection lost while loading")
+		end
 	end
 	return true
 end
@@ -220,9 +374,8 @@ end
 ---------------------------------------------------------------- commands
 
 function Session:Host(port, bindAddr)
-	-- DESIGN.md 6.1 decision 11 (0.3.1): Host while already hosting (waiting, a
-	-- guest in the handshake, or connected) does nothing; 0.3.0 restarted the host
-	-- on every press ("Hosting -> Idle -> Hosting" a dozen times in 4 s).
+	-- 0.3.1: Host while already hosting (waiting, a guest in the handshake, or
+	-- connected) does nothing.
 	local S = Session.State
 	if self.state == S.Hosting or self.state == S.Handshake or self.state == S.Connected then
 		if self.hostIgnoredIn ~= self.state then
@@ -239,9 +392,13 @@ function Session:Host(port, bindAddr)
 		return false
 	end
 	self.role = "host"
-	self.localPlayerId = 1
-	self.remotePlayerId = 2
+	self.localPlayerId = Session.HOST_ID
 	self.port = port
+	self.peers = {}
+	self.players = { [Session.HOST_ID] = { id = Session.HOST_ID, name = self.name, state = "connected", host = true } }
+	self.lastRefusal = nil
+	OnlineRelayHost(self.slot, true)
+	OnlineSetLocalPlayer(self.slot, Session.HOST_ID)
 	self:SetState(Session.State.Hosting)
 	return true
 end
@@ -255,9 +412,9 @@ function Session:Join(addr, port)
 	end
 	self.role = "guest"
 	self.localPlayerId = nil
-	self.remotePlayerId = 1
 	self.address = addr
 	self.port = port
+	self.players = {}
 	self:SetState(Session.State.Connecting)
 	return true
 end
@@ -268,35 +425,184 @@ function Session:StartOfflineTest()
 	self.offlineTest = true
 	self.role = "offline"
 	self.localPlayerId = 1
-	self.remotePlayerId = 2
+	self.players = {
+		[1] = { id = 1, name = self.name, state = "connected", host = true },
+		[2] = { id = 2, name = "Echo", state = "connected", host = false },
+	}
 	self:SetState(Session.State.Connected)
+	PlayersChanged(self, { 2 }, {}, "offline test")
 end
 
 function Session:Leave(reason)
+	local hadPlayers = self:PlayerCount() > 1
 	if self.state ~= Session.State.Idle or OnlineState(self.slot) ~= "idle" then
-		if self.state == Session.State.Connected and not self.offlineTest then
+		local talking = (self.state == Session.State.Connected or (self.role == "host" and CountConnected(self) > 0))
+			and not self.offlineTest
+		if talking then
 			OnlineSend(MSG.Bye, true, { p = self.localPlayerId, reason = reason or "leave" }, self.slot)
 			OnlineSleep(20) -- let the Bye leave before the graceful disconnect
 		end
 		OnlineDisconnect(self.slot)
 	end
+	local removed = {}
+	for id in pairs(self.players) do
+		if id ~= self.localPlayerId then removed[#removed + 1] = id end
+	end
 	self.offlineTest = false
 	self.peer = nil
+	self.peers = {}
+	self.players = {}
 	self.remoteInfo = nil
 	self.closeAt = nil
 	self.rttMs = nil
 	if self.state ~= Session.State.Idle then
 		self:SetState(Session.State.Idle)
 	end
+	if hadPlayers then PlayersChanged(self, {}, removed, "left: " .. tostring(reason)) end
 end
 
-function Session:Send(msgType, data, reliable)
+-- peer: a transport peer (host: one guest), nil = everyone.
+function Session:Send(msgType, data, reliable, peer)
 	if self.state ~= Session.State.Connected or self.offlineTest then
 		return false, "not connected"
 	end
 	data = data or {}
 	data.p = data.p or self.localPlayerId
-	return OnlineSend(msgType, reliable and true or false, data, self.slot)
+	return OnlineSend(msgType, reliable and true or false, data, self.slot, peer)
+end
+
+---------------------------------------------------------------- host side
+
+local function LowestFreeId(self)
+	for id = 2, Session.MAX_PLAYERS do
+		if not self.players[id] then return id end
+	end
+	return nil
+end
+
+local function Refuse(self, peer, reason, info)
+	OnlineSend(MSG.Reject, true, { p = Session.HOST_ID, reason = reason, info = info }, self.slot, peer)
+	local p = self.peers[peer]
+	if p then
+		p.state = "Refused"
+		p.closeAt = now() + self.t.RejectCloseDelayMs
+	end
+	self.lastRefusal = reason
+	log(self, "refused peer %s: %s", tostring(peer), reason)
+	if self.state == Session.State.Handshake and CountConnected(self) == 0 then
+		self:SetState(Session.State.Hosting)
+	else
+		self:Save()
+	end
+end
+
+local function HostHello(self, peer, data)
+	if self.testSilent then return end
+	local reason = Session.CheckCompatible(self.info, data)
+	if reason then
+		Refuse(self, peer, reason, self.info)
+		return
+	end
+	local id = LowestFreeId(self)
+	if not id then
+		Refuse(self, peer, string.format("session full (%d players)", Session.MAX_PLAYERS), self.info)
+		return
+	end
+	local p = self.peers[peer]
+	p.state = "Connected"
+	p.playerId = id
+	p.name = Session.CleanName(data.name)
+	p.info = data
+	p.lastRecv = now()
+	p.stalled = false
+	self.players[id] = { id = id, name = p.name, state = "connected", host = false }
+	self.remoteInfo = data
+	OnlineRelayPeer(self.slot, peer, id)
+	OnlineSend(MSG.Welcome, true, { p = Session.HOST_ID, playerId = id, info = self.info, players = RosterArray(self) },
+		self.slot, peer)
+	log(self, "player %d '%s' joined (peer %s, mod %s, %s); %d player(s) in the session", id, p.name, tostring(peer),
+		tostring(data.mod), tostring(data.variant), self:PlayerCount())
+	BroadcastRoster(self)
+	if self.state ~= Session.State.Connected then
+		self:SetState(Session.State.Connected)
+	end
+	PlayersChanged(self, { id }, {}, "joined")
+end
+
+-- Host: a guest is gone (Bye or transport). why: "left (reason)" | "connection lost".
+local function HostPeerGone(self, peer, why, isError)
+	local p = self.peers[peer]
+	self.peers[peer] = nil
+	OnlineRelayPeer(self.slot, peer, 0)
+	if not p then return end
+	if p.state ~= "Connected" or not p.playerId then
+		if self.state == Session.State.Handshake and CountConnected(self) == 0 then
+			self:SetState(Session.State.Hosting)
+		end
+		return
+	end
+	local id = p.playerId
+	self.players[id] = nil
+	log(self, "player %d '%s' %s; %d player(s) in the session", id, tostring(p.name), why, self:PlayerCount())
+	BroadcastRoster(self, { [id] = why })
+	if CountConnected(self) == 0 then
+		self:SetState(Session.State.Lost, isError and "peer disconnected" or ("peer left: " .. tostring(p.bye or why)))
+	end
+	PlayersChanged(self, {}, { id }, why)
+end
+
+---------------------------------------------------------------- guest side
+
+function Session:HandleHandshake(msgType, data, peer)
+	local S = Session.State
+	if self.role == "guest" and msgType == MSG.Welcome then
+		local reason = Session.CheckCompatible(self.info, data.info)
+		if reason then
+			self:Fail("host is incompatible: " .. reason)
+			return
+		end
+		self.peer = peer
+		self.remoteInfo = data.info
+		self.localPlayerId = tonumber(data.playerId) or 2
+		SetRoster(self, data.players)
+		if not self.players[self.localPlayerId] then
+			self.players[self.localPlayerId] = { id = self.localPlayerId, name = self.name, state = "connected" }
+		end
+		OnlineSetLocalPlayer(self.slot, self.localPlayerId)
+		self:SetState(S.Connected)
+		local added = self:RemotePlayerIds()
+		PlayersChanged(self, added, {}, "welcome")
+	elseif self.role == "guest" and msgType == MSG.Reject then
+		self:Fail("host rejected us: " .. tostring(data and data.reason))
+	end
+end
+
+local function GuestRoster(self, data)
+	local before = {}
+	for id in pairs(self.players) do before[id] = true end
+	SetRoster(self, data.players)
+	if self.localPlayerId and not self.players[self.localPlayerId] then
+		self.players[self.localPlayerId] = { id = self.localPlayerId, name = self.name, state = "connected" }
+	end
+	local added, removed = {}, {}
+	for id in pairs(self.players) do
+		if not before[id] and id ~= self.localPlayerId then added[#added + 1] = id end
+	end
+	for id in pairs(before) do
+		if not self.players[id] then removed[#removed + 1] = id end
+	end
+	local why = "roster"
+	for _, g in ipairs(type(data.gone) == "table" and data.gone or {}) do
+		log(self, "player %s %s", tostring(g.id), tostring(g.why))
+		why = tostring(g.why)
+	end
+	table.sort(added)
+	table.sort(removed)
+	if #added > 0 or #removed > 0 then
+		log(self, "roster: %d player(s); joined {%s}, gone {%s}", self:PlayerCount(), table.concat(added, ","),
+			table.concat(removed, ","))
+	end
+	PlayersChanged(self, added, removed, why)
 end
 
 ---------------------------------------------------------------- tick
@@ -306,44 +612,18 @@ function Session:Fail(reason)
 	self:SetState(Session.State.Error, reason)
 end
 
-function Session:HandleHandshake(msgType, data, peer)
-	local S = Session.State
-	if self.role == "host" and msgType == MSG.Hello then
-		if self.testSilent then return end
-		self.peer = peer
-		local reason = Session.CheckCompatible(self.info, data)
-		if reason then
-			OnlineSend(MSG.Reject, true, { p = 1, reason = reason, info = self.info }, self.slot)
-			self.closeAt = now() + self.t.RejectCloseDelayMs
-			self:SetState(S.Error, "rejected peer: " .. reason)
-			return
-		end
-		self.remoteInfo = data
-		OnlineSend(MSG.Welcome, true, { p = 1, playerId = 2, info = self.info }, self.slot)
-		self:SetState(S.Connected)
-	elseif self.role == "guest" and msgType == MSG.Welcome then
-		local reason = Session.CheckCompatible(self.info, data.info)
-		if reason then
-			self:Fail("host is incompatible: " .. reason)
-			return
-		end
-		self.peer = peer
-		self.remoteInfo = data.info
-		self.localPlayerId = data.playerId or 2
-		self:SetState(S.Connected)
-	elseif self.role == "guest" and msgType == MSG.Reject then
-		self:Fail("host rejected us: " .. tostring(data and data.reason))
-	end
-end
-
 -- Our own main loop did not run for gapMs (window in the background, loading,
--- debugger, ...): that time is not the peer's silence, and it does not count
+-- debugger, ...): that time is not the peers' silence, and it does not count
 -- towards our own connect/handshake timeouts either.
 function Session:CompensateOwnPause(gapMs)
 	self.ownPauses = self.ownPauses + 1
 	if self.lastRecv > 0 then self.lastRecv = self.lastRecv + gapMs end
 	if self.stateSince then self.stateSince = self.stateSince + gapMs end
-	log(self, "own main loop paused for %d ms (state %s): not counted as the peer's silence", gapMs, tostring(self.state))
+	for _, p in pairs(self.peers) do
+		if p.lastRecv then p.lastRecv = p.lastRecv + gapMs end
+		if p.since then p.since = p.since + gapMs end
+	end
+	log(self, "own main loop paused for %d ms (state %s): not counted as the peers' silence", gapMs, tostring(self.state))
 end
 
 function Session:SetPeerStalled(stalled, silentMs)
@@ -362,51 +642,135 @@ function Session:SetPeerStalled(stalled, silentMs)
 	end
 end
 
-function Session:Tick()
+local function HostTick(self, t)
 	local S = Session.State
-	local t = now()
-
-	-- Own pause first, before anything compares times (decision 8).
-	if self.lastTickMs and t - self.lastTickMs > self.t.OwnPauseMs then
-		self:CompensateOwnPause(t - self.lastTickMs)
+	for _, e in ipairs(OnlinePoll(self.slot)) do
+		local peer = e.peer
+		if e.kind == "connected" then
+			if self.state == S.Hosting or self.state == S.Lost or self.state == S.Connected or self.state == S.Handshake then
+				if self.state == S.Lost then log(self, "a guest connects again after: %s", tostring(self.error)) end
+				self.peers[peer] = { state = "Handshake", since = t, lastRecv = t, stalled = false }
+				log(self, "peer %s connected: handshake", tostring(peer))
+				if self.state ~= S.Connected and self.state ~= S.Handshake then
+					self:SetState(S.Handshake)
+				end
+			end
+		elseif e.kind == "disconnected" then
+			local p = self.peers[peer]
+			if p and p.bye then
+				HostPeerGone(self, peer, "left (" .. tostring(p.bye) .. ")", false)
+			else
+				HostPeerGone(self, peer, "lost (connection closed)", true)
+			end
+		elseif e.kind == "msg" then
+			local msgType, data = e.msgType, e.data or {}
+			local p = self.peers[peer]
+			if p then
+				p.lastRecv = t
+				if p.stalled then
+					log(self, "player %s resumed", tostring(p.playerId))
+					p.stalled = false
+					UpdatePlayerState(self, p)
+				end
+				if p.state == "Handshake" then
+					if msgType == MSG.Hello then HostHello(self, peer, data) end
+				elseif p.state == "Connected" then
+					if data.p ~= p.playerId then
+						-- the native relay check already drops these; never trust a peer's id
+						log(self, "dropped %s from peer %s with player id %s (it is player %s)", tostring(msgType),
+							tostring(peer), tostring(data.p), tostring(p.playerId))
+					elseif msgType == MSG.Heartbeat then
+						if data.echo then
+							p.rttMs = t - data.echo
+							self.rttMs = p.rttMs
+						else
+							OnlineSend(MSG.Heartbeat, false, { p = Session.HOST_ID, echo = data.ms }, self.slot, peer)
+						end
+					elseif msgType == MSG.Bye then
+						p.bye = tostring(data.reason)
+						HostPeerGone(self, peer, "left (" .. p.bye .. ")", false)
+						OnlineDisconnectPeer(self.slot, peer)
+					elseif self.onMessage then
+						local ok, err = pcall(self.onMessage, self, msgType, data, peer)
+						if not ok then log(self, "onMessage(%s) error: %s", tostring(msgType), tostring(err)) end
+					end
+				end
+			end
+		end
 	end
-	self.lastTickMs = t
 
-	if self.closeAt and t >= self.closeAt then
-		self.closeAt = nil
-		OnlineDisconnect(self.slot)
+	local ts, terr = OnlineState(self.slot)
+	if self.state == S.Hosting or self.state == S.Lost or self.state == S.Handshake or self.state == S.Connected then
+		if ts == "failed" then
+			self:Fail("host socket failed: " .. tostring(terr))
+			return
+		end
 	end
-
-	if self.offlineTest then
-		return
+	local anyStalled = false
+	for peer, p in pairs(self.peers) do
+		if p.state == "Refused" then
+			if p.closeAt and t >= p.closeAt then
+				p.closeAt = nil
+				OnlineDisconnectPeer(self.slot, peer)
+			end
+		elseif p.state == "Handshake" then
+			if t - (p.since or t) > self.t.HandshakeTimeoutMs then
+				log(self, "peer %s: handshake timeout; still hosting", tostring(peer))
+				OnlineDisconnectPeer(self.slot, peer)
+				p.state = "Refused"
+			end
+		elseif p.state == "Connected" then
+			local silent = t - (p.lastRecv or t)
+			if (self.t.PeerTimeoutMs or 0) > 0 and silent > self.t.PeerTimeoutMs then
+				OnlineDisconnectPeer(self.slot, peer)
+				HostPeerGone(self, peer, string.format("lost (heartbeat timeout: no message for %d s)", math.floor(silent / 1000)), true)
+			elseif silent > self.t.PeerStallMs and not p.stalled then
+				p.stalled = true
+				log(self, "player %s stalled: no message for %d ms (its game window may be in the background); still "
+					.. "connected", tostring(p.playerId), silent)
+				UpdatePlayerState(self, p)
+			end
+			if p.stalled then anyStalled = true end
+		end
 	end
+	if self.state == S.Handshake then
+		local waiting = false
+		for _, p in pairs(self.peers) do
+			if p.state == "Handshake" then waiting = true end
+		end
+		if not waiting and CountConnected(self) == 0 then self:SetState(S.Hosting) end
+	end
+	if self.state == S.Connected then
+		if anyStalled ~= self.peerStalled then self.peerStalled = anyStalled end
+		if t - self.lastHeartbeat >= self.t.HeartbeatIntervalMs then
+			self.lastHeartbeat = t
+			OnlineSend(MSG.Heartbeat, false, { p = Session.HOST_ID, ms = t }, self.slot)
+		end
+	end
+end
 
+local function GuestTick(self, t)
+	local S = Session.State
 	local silentBefore = t - self.lastRecv
 	for _, e in ipairs(OnlinePoll(self.slot)) do
 		if e.kind == "connected" then
 			self.lastRecv = t
-			if self.state == S.Connecting and self.role == "guest" then
+			if self.state == S.Connecting then
 				self.peer = e.peer
 				OnlineSend(MSG.Hello, true, {
 					protocol = self.info.protocol, mod = self.info.mod, build = self.info.build, variant = self.info.variant,
+					name = self.name,
 				}, self.slot)
-				self:SetState(S.Handshake)
-			elseif (self.state == S.Hosting or self.state == S.Lost) and self.role == "host" then
-				-- Lost: the guest comes back (or a new one joins) while the host plays;
-				-- the host's transport kept listening.
-				if self.state == S.Lost then log(self, "a guest connects again after: %s", tostring(self.error)) end
-				self.peer = e.peer
 				self:SetState(S.Handshake)
 			end
 		elseif e.kind == "disconnected" then
 			if self.state == S.Connected then
-				self:SetState(S.Lost, "peer disconnected")
+				self:SetState(S.Lost, self.hostBye and ("peer left: " .. self.hostBye) or "peer disconnected")
+				local removed = self:RemotePlayerIds()
+				self.players = {}
+				PlayersChanged(self, {}, removed, "host gone")
 			elseif self.state == S.Handshake then
-				if self.role == "host" then
-					self:SetState(S.Hosting) -- keep listening for another attempt
-				else
-					self:Fail("disconnected during handshake")
-				end
+				self:Fail("disconnected during handshake")
 			end
 		elseif e.kind == "msg" then
 			self.lastRecv = t
@@ -414,14 +778,26 @@ function Session:Tick()
 			if self.state == S.Handshake then
 				self:HandleHandshake(msgType, data, e.peer)
 			elseif self.state == S.Connected then
-				if msgType == MSG.Heartbeat then
-					if data.echo then
-						self.rttMs = t - data.echo
-					else
-						OnlineSend(MSG.Heartbeat, false, { p = self.localPlayerId, echo = data.ms }, self.slot)
+				if data.p ~= nil and data.p == self.localPlayerId then
+					-- nobody speaks for us (the native slot check drops these already)
+				elseif msgType == MSG.Heartbeat then
+					if data.p == Session.HOST_ID then
+						if data.echo then
+							self.rttMs = t - data.echo
+						else
+							OnlineSend(MSG.Heartbeat, false, { p = self.localPlayerId, echo = data.ms }, self.slot)
+						end
 					end
 				elseif msgType == MSG.Bye then
-					self:SetState(S.Lost, "peer left: " .. tostring(data.reason))
+					if data.p == Session.HOST_ID or data.p == nil then
+						self.hostBye = tostring(data.reason)
+						self:SetState(S.Lost, "peer left: " .. self.hostBye)
+						local removed = self:RemotePlayerIds()
+						self.players = {}
+						PlayersChanged(self, {}, removed, "the host left")
+					end
+				elseif msgType == MSG.Roster then
+					if data.p == Session.HOST_ID then GuestRoster(self, data) end
 				elseif self.onMessage then
 					local ok, err = pcall(self.onMessage, self, msgType, data, e.peer)
 					if not ok then log(self, "onMessage(%s) error: %s", tostring(msgType), tostring(err)) end
@@ -440,16 +816,8 @@ function Session:Tick()
 		end
 	elseif self.state == S.Handshake then
 		if t - self.stateSince > self.t.HandshakeTimeoutMs then
-			if self.role == "host" then
-				log(self, "handshake timeout; still hosting")
-				self:SetState(S.Hosting)
-				self.stateSince = t
-			else
-				self:Fail("handshake timeout (no Welcome from host)")
-			end
+			self:Fail("handshake timeout (no Welcome from host)")
 		end
-	elseif self.state == S.Hosting then
-		if ts == "failed" then self:Fail("host socket failed: " .. tostring(terr)) end
 	elseif self.state == S.Connected then
 		local silent = t - self.lastRecv
 		if ts ~= "connected" then
@@ -472,17 +840,68 @@ function Session:Tick()
 	end
 end
 
+function Session:Tick()
+	local t = now()
+
+	-- Own pause first, before anything compares times (decision 8).
+	if self.lastTickMs and t - self.lastTickMs > self.t.OwnPauseMs then
+		self:CompensateOwnPause(t - self.lastTickMs)
+	end
+	self.lastTickMs = t
+
+	if self.closeAt and t >= self.closeAt then
+		self.closeAt = nil
+		OnlineDisconnect(self.slot)
+	end
+
+	if self.offlineTest or self.state == Session.State.Idle then
+		return
+	end
+	if self.role == "host" then
+		HostTick(self, t)
+	else
+		if self.state == Session.State.Connecting then self.hostBye = nil end
+		GuestTick(self, t)
+	end
+end
+
+---------------------------------------------------------------- texts
+
 -- Guest, still waiting for the Welcome after HandshakeHintMs (decision 8: the
 -- host's game only answers while its window is in the foreground).
 Session.HandshakeWaitText = "Reached the host, waiting for its answer... The host's game window may be in the "
 	.. "background: the host should click on the Hades window."
+
+-- One line per player for the Online page: "2 Anna - you", "1 Bob (host) - stalled".
+function Session:PlayersText()
+	local lines = {}
+	for id = 1, Session.MAX_PLAYERS do
+		local p = self.players[id]
+		if p then
+			local tags = {}
+			if p.host then tags[#tags + 1] = "host" end
+			if id == self.localPlayerId then tags[#tags + 1] = "you" end
+			local st = p.state == "stalled" and "not responding" or (p.state or "connected")
+			lines[#lines + 1] = string.format("%d  %s%s - %s", id, Session.DisplayName(p),
+				#tags > 0 and (" (" .. table.concat(tags, ", ") .. ")") or "", st)
+		end
+	end
+	return table.concat(lines, "\n")
+end
 
 -- One line for the menu.
 function Session:StatusText()
 	local S = Session.State
 	local st = self.state
 	if st == S.Idle then return "Not connected." end
-	if st == S.Hosting then return string.format("Hosting on UDP port %s: waiting for peer...", tostring(self.port)) end
+	if st == S.Hosting then
+		local text = string.format("Hosting on UDP port %s: waiting for peer... (up to %d players)", tostring(self.port),
+			Session.MAX_PLAYERS)
+		if self.lastRefusal then
+			text = text .. " A player was refused: " .. Session.RefusalText(self.lastRefusal, self.info)
+		end
+		return text
+	end
 	if st == S.Connecting then return string.format("Connecting to %s:%s ...", tostring(self.address), tostring(self.port)) end
 	if st == S.Handshake then
 		if self.role == "guest" and now() - self.stateSince > self.t.HandshakeHintMs then
@@ -492,17 +911,46 @@ function Session:StatusText()
 	end
 	if st == S.Connected then
 		if self.offlineTest then return "Offline test (no peer): the puppet is driven locally." end
-		return string.format("Connected as player %s (%s). Peer: mod %s, %s.%s%s", tostring(self.localPlayerId),
+		if self.role == "host" then
+			local text = string.format("Hosting: %d of %d players.%s", self:PlayerCount(), Session.MAX_PLAYERS,
+				self.peerStalled and " A player is not responding: its game window may be in the background." or "")
+			if self.lastRefusal then
+				text = text .. " A player was refused: " .. Session.RefusalText(self.lastRefusal, self.info)
+			end
+			return text
+		end
+		return string.format("Connected as player %s (%s). Host: mod %s, %s.%s%s", tostring(self.localPlayerId),
 			tostring(self.role), tostring(self.remoteInfo and self.remoteInfo.mod), tostring(self.remoteInfo and self.remoteInfo.variant),
 			self.rttMs and string.format(" RTT %d ms.", self.rttMs) or "",
-			self.peerStalled and " The peer is not responding: its game window may be in the background." or "")
+			self.peerStalled and " The host is not responding: its game window may be in the background." or "")
 	end
 	if st == S.Lost then
-		return "Connection lost: " .. tostring(self.error)
-			.. (self.role == "host" and OnlineState(self.slot) == "listening" and ". The guest can join again." or "")
+		local err = tostring(self.error)
+		local left = err:match("^peer left: (.*)$")
+		if self.role == "host" then
+			return (left and ("The last player left (" .. left .. ")") or ("Connection lost: " .. err))
+				.. (OnlineState(self.slot) == "listening" and ". Players can join again." or "")
+		end
+		if left then
+			return "The host left the session (" .. left .. "). Press Back, then Join again when the host is back."
+		end
+		return "Connection lost: " .. err
 	end
 	if st == S.Error then return Session.ErrorText(self.error, self.address, self.port, self.info) end
 	return tostring(st)
+end
+
+-- Why the host refused a peer, in words (host page).
+function Session.RefusalText(reason, info)
+	reason = tostring(reason)
+	if reason:find("session full", 1, true) then
+		return string.format("the session is full (%d players).", Session.MAX_PLAYERS)
+	end
+	if reason:find("mismatch", 1, true) then
+		return string.format("version mismatch: %s. Everyone needs the same Hades Online (this PC: %s) and Hades version.",
+			reason, tostring(info and info.mod or "?"))
+	end
+	return reason
 end
 
 -- The usual failures in words a player can act on (shown on the Online page).
@@ -515,13 +963,17 @@ function Session.ErrorText(err, address, port, info)
 		return string.format("Error: no answer from the host at %s. Check: host pressed Host, Join.Address in "
 			.. "config.lua, host's firewall allows Hades (UDP %s).", target, tostring(port))
 	end
+	if err:find("session full", 1, true) then
+		return string.format("Error: the host refused us: the session is full (%d players). Join again when a player "
+			.. "has left.", Session.MAX_PLAYERS)
+	end
 	if err:find("mismatch", 1, true) then
 		local side = err:find("host rejected us", 1, true) and "the host refused us"
 			or err:find("rejected peer", 1, true) and "a player was refused"
 			or "the host is incompatible"
 		local detail = err:match("(%a[%a ]*mismatch %b())") or err
 		return string.format("Error: %s, version mismatch: %s. Use the same Hades Online (this PC: %s) and Hades "
-			.. "version on both PCs.%s", side, detail, mine,
+			.. "version on every PC.%s", side, detail, mine,
 			err:find("rejected peer", 1, true) and " Press Host to wait again." or "")
 	end
 	if err:find("host rejected us", 1, true) then

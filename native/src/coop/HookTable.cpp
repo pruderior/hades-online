@@ -43,5 +43,13 @@ bool HookTable::Init(GetSymbolAddress_t GetSymbolAddress, std::vector<std::strin
     getGamePadNameForIndex = get("getGamePadNameForIndex");
 
     ready = missing.empty();
+
+    // HadesOnline: optional, not part of `ready`. The decorated name first (no
+    // spaces / template punctuation for dbghelp), then the undecorated one.
+    PlayerVector_Resize = GetSymbolAddress
+                              ? GetSymbolAddress("?resize@?$vector@PEAVAnimationData@sgg@@Vallocator_forge@eastl@@@eastl@@QEAAX_K@Z")
+                              : 0;
+    if (!PlayerVector_Resize && GetSymbolAddress)
+        PlayerVector_Resize = GetSymbolAddress("eastl::vector<sgg::AnimationData *,eastl::allocator_forge>::resize");
     return ready;
 }

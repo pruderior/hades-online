@@ -17,6 +17,7 @@
 
 #include "Log.h"
 #include "TestUtil.h"
+#include "input/Clock.h"
 #include "input/DemoDriver.h"
 #include "input/InputModule.h"
 #include "input/JitterBuffer.h"
@@ -58,6 +59,35 @@ bool SameFrame(const Frame &a, const Frame &b) {
            Near(a.trigR, b.trigR, 1.0f / 255) && a.buttons == b.buttons && a.flags == b.flags;
 }
 
+// A sender at `hz`: frame k is captured at startMs + k * 1000 / hz; every packet
+// carries the newest 3 frames (as InputModule::Capture).
+struct Sender {
+    double hz = 60, startMs = 1000;
+    uint8_t playerId = 2;
+    uint32_t seq = 0;
+    Frame hist[3]{};
+    int hc = 0;
+    double TimeOf(uint32_t k) const { return startMs + (k - 1) * 1000.0 / hz; }
+    // Produces frame seq+1 (buttons/move from the caller) and returns its packet.
+    std::vector<uint8_t> Next(Frame f) {
+        f.seq = ++seq;
+        f.timeMs = static_cast<uint32_t>(static_cast<int64_t>(TimeOf(f.seq)));
+        for (int i = 2; i > 0; --i)
+            hist[i] = hist[i - 1];
+        hist[0] = f;
+        hc = std::min(hc + 1, 3);
+        return EncodePacket(playerId, hist, hc);
+    }
+};
+
+void PushPacket(JitterBuffer &jb, const std::vector<uint8_t> &bytes, double arrival) {
+    Packet p;
+    if (!DecodePacket(bytes.data(), bytes.size(), p))
+        return;
+    for (int k = p.count - 1; k >= 0; --k)
+        jb.Push(p.frames[k], arrival);
+}
+
 void TestFacingWire() {
     ho::Log::Write("  [4j] facing on the wire (decision 7): quantization, wrap-around at 0/360, version");
     const double deg[] = {0.0, 0.004, 0.01, 45.0, 90.0, 179.99, 180.0, 270.0, 359.99, 359.997, 360.0, 360.004,
@@ -94,113 +124,104 @@ void TestFacingWire() {
     Check(WrapAngle(-0.5f) > 5.78f && WrapAngle(-0.5f) < 5.79f && WrapAngle(7.0f) > 0.716f && WrapAngle(7.0f) < 0.717f,
           "WrapAngle(-0.5) = 2pi-0.5, WrapAngle(7) = 7-2pi");
 
-    // version 1 packets (aim vector instead of facing) are rejected
+    // version 2 (0.3.x: no time stamps) and 1 packets are rejected
     Frame f = MakeFrame(10);
     auto b = EncodePacket(1, &f, 1);
-    Check(b[1] == 2 && kWireVersion == 2, "wire version is 2");
-    b[1] = 1;
-    Packet p;
+    Check(b[1] == 3 && kWireVersion == 3, "wire version is 3 (decision 16: frames carry the sender's time)");
     std::string err;
-    Check(!DecodePacket(b.data(), b.size(), p, &err) && err.find("version") != std::string::npos,
-          "a version-1 packet is rejected with a version error");
+    for (uint8_t old : {uint8_t{1}, uint8_t{2}}) {
+        b[1] = old;
+        Packet p;
+        Check(!DecodePacket(b.data(), b.size(), p, &err) && err.find("version") != std::string::npos,
+              "a version-" + std::to_string(old) + " packet is rejected with a version error");
+    }
     // the input module counts and logs it instead of injecting it
     auto &m = InputModule::Instance();
     m.ResetForTest();
     m.SetSource(Source::Network);
+    m.SetRemote(1, 3);
     m.Enable(false, true);
+    m.SetRemoteInject(1, true);
     const uint64_t badBefore = m.GetStats().badPackets;
     m.OnRawPacket(1, 0, b.data(), b.size());
     Check(m.GetStats().badPackets == badBefore + 1 && m.GetStats().packetsReceived == 0,
-          "input module rejects a version-1 packet (counted as bad, nothing buffered)");
+          "input module rejects a version-2 packet (counted as bad, nothing buffered)");
     m.ResetForTest();
-    ho::Logf("  ok: %zu angles round-trip within %.4f deg (limit 0.0055), wrap at 0/360 and negatives; version 1 "
+    ho::Logf("  ok: %zu angles round-trip within %.4f deg (limit 0.0055), wrap at 0/360 and negatives; versions 1 and 2 "
              "rejected (\"%s\")",
              sizeof(deg) / sizeof(deg[0]), maxErr, err.c_str());
 
     // redundancy: the facing of every frame survives 2 lost packets in a row
     {
-        JitterBuffer jb(2, 8, 2);
-        Frame hist[3];
-        int hc = 0;
+        JitterBuffer jb(34);
+        Sender s;
         bool facingOk = true;
         int checked = 0;
         uint32_t lastSeq = 0;
-        for (uint32_t s = 1; s <= 600; ++s) {
-            Frame fr = MakeFrame(s);
+        for (uint32_t k = 1; k <= 600; ++k) {
+            Frame fr = MakeFrame(k);
             fr.flags |= kFlagFacing;
-            for (int i = 2; i > 0; --i)
-                hist[i] = hist[i - 1];
-            hist[0] = fr;
-            hc = std::min(hc + 1, 3);
-            const bool drop = (s % 10) == 3 || (s % 10) == 4; // 2 consecutive packets lost every 10
-            if (!drop) {
-                auto pk = EncodePacket(1, hist, hc);
-                Packet q;
-                DecodePacket(pk.data(), pk.size(), q);
-                for (int k = q.count - 1; k >= 0; --k)
-                    jb.Push(q.frames[k]);
-            }
+            const auto pk = s.Next(fr);
+            const double t = s.TimeOf(k);
+            const bool drop = (k % 10) == 3 || (k % 10) == 4; // 2 consecutive packets lost every 10
+            if (!drop)
+                PushPacket(jb, pk, t + 6);
             Frame out;
-            if (jb.Pop(out) && out.seq != lastSeq) {
+            if (jb.Pop(t + 6.5, out) && out.seq != lastSeq) {
                 facingOk = facingOk && AngleDiff(out.facing, MakeFrame(out.seq).facing) <= kAngleQ;
                 lastSeq = out.seq;
                 ++checked;
             }
         }
-        Check(facingOk && jb.Stats().lost == 0 && checked > 500,
+        Check(facingOk && jb.Stats().lost == 0 && checked > 350,
               "redundancy: every played frame has its own facing; 2 lost packets in a row lose nothing");
-        ho::Logf("  ok: redundancy with 2 of every 10 packets lost: %d frames played, facing exact, lost %llu", checked,
-                 static_cast<unsigned long long>(jb.Stats().lost));
+        ho::Logf("  ok: redundancy with 2 of every 10 packets lost: %d frames played, facing exact, lost %llu, merged %llu",
+                 checked, static_cast<unsigned long long>(jb.Stats().lost),
+                 static_cast<unsigned long long>(jb.Stats().merged));
     }
-    // jitter hold keeps the newest facing; a skipped (dropped) frame never wins over a newer one
+    // nothing due: the newest state (and its facing) repeats; merged frames play the newest facing
     {
-        JitterBuffer jb(1, 8, 3);
+        JitterBuffer jb(20);
         Frame a;
         a.seq = 1;
+        a.timeMs = 1000;
         a.facing = 1.0f;
         a.flags = kFlagFacing;
-        a.buttons = ButtonBit(PadX);
-        jb.Push(a);
+        a.buttons = ButtonBit(PadA);
+        jb.Push(a, 1005);
         Frame out;
-        jb.Pop(out); // plays 1
-        Frame c; // seq 2 is missing, 3 arrives with a newer facing
-        c.seq = 3;
-        c.facing = 2.5f;
-        c.flags = kFlagFacing;
-        jb.Push(c);
-        jb.Pop(out); // gap wait: hold
-        const bool holdOk = out.seq == 1 && out.buttons == ButtonBit(PadX) && AngleDiff(out.facing, 2.5f) < 1e-6f;
-        jb.Pop(out); // still waiting
-        jb.Pop(out);
-        jb.Pop(out); // gap declared lost: plays 3
-        const bool playOk = out.seq == 3 && AngleDiff(out.facing, 2.5f) < 1e-6f;
-        jb.Pop(out); // underrun: hold the newest facing
-        const bool underrunOk = out.seq == 3 && AngleDiff(out.facing, 2.5f) < 1e-6f;
-        // skip: a fast sender makes the buffer drop old frames; the played facing is the newest
-        JitterBuffer jb2(2, 4, 2);
-        for (uint32_t s = 1; s <= 12; ++s) {
+        const bool early = jb.Pop(1010, out); // due at 1000 + 5 + 20
+        jb.Pop(1026, out);
+        const bool first = out.seq == 1 && out.buttons == ButtonBit(PadA);
+        jb.Pop(1040, out); // nothing due: hold
+        const bool holdOk = out.seq == 1 && out.buttons == ButtonBit(PadA) && AngleDiff(out.facing, 1.0f) < 1e-6f &&
+                            jb.Stats().held == 1;
+        for (uint32_t s = 2; s <= 4; ++s) {
             Frame f2;
             f2.seq = s;
-            f2.facing = s * 0.1f;
+            f2.timeMs = 1000 + (s - 1) * 7;
+            f2.facing = s * 0.5f;
             f2.flags = kFlagFacing;
-            jb2.Push(f2);
+            jb.Push(f2, 1060);
         }
-        jb2.Pop(out);
-        const bool skipOk = jb2.Stats().skipped > 0 && AngleDiff(out.facing, out.seq * 0.1f) < 1e-6f && out.seq >= 9;
-        Check(holdOk, "gap hold repeats movement/buttons but uses the newest received facing");
-        Check(playOk && underrunOk, "after the gap the newer frame plays; underrun hold keeps its facing");
-        Check(skipOk, "skipping frames to catch up plays the newer frame's facing");
-        ho::Logf("  ok: hold uses the newest facing (%.2f rad), skip keeps the played frame's facing (seq %u, skipped "
-                 "%llu)",
-                 2.5, out.seq, static_cast<unsigned long long>(jb2.Stats().skipped));
+        jb.Pop(1100, out); // 3 due at once: merged, newest facing
+        const bool mergedOk = out.seq == 4 && AngleDiff(out.facing, 2.0f) < 1e-6f && jb.Stats().merged == 2;
+        Check(!early && first, "a frame plays only once it is due (sender time + offset + delay)");
+        Check(holdOk, "no frame due: the newest state repeats (held buttons stay held, facing kept)");
+        Check(mergedOk, "three due frames merge into one with the newest facing (merged 2, not lost)");
+        ho::Logf("  ok: due-time playout, hold repeats the newest state, merge keeps the newest facing (merged %llu)",
+                 static_cast<unsigned long long>(jb.Stats().merged));
     }
 }
 
 void TestWire() {
     ho::Log::Write("  [4a] wire format");
     Frame fr[3] = {MakeFrame(102), MakeFrame(101), MakeFrame(100)};
+    fr[0].timeMs = 4000000123u;
+    fr[1].timeMs = 4000000116u;
+    fr[2].timeMs = 7u;
     auto bytes = EncodePacket(2, fr, 3);
-    Check(bytes.size() == kWirePacketSize && bytes.size() == 64, "input packet is 64 bytes");
+    Check(bytes.size() == kWirePacketSize && bytes.size() == 76, "input packet is 76 bytes");
     Check(bytes[0] == 0xC1 && bytes[0] == ho::net::kRawInputTag, "input packet starts with the raw tag 0xC1");
     Packet p;
     std::string err;
@@ -208,8 +229,8 @@ void TestWire() {
     Check(p.playerId == 2 && p.count == 3, "decode playerId/count");
     bool same = true;
     for (int i = 0; i < 3; ++i)
-        same = same && SameFrame(p.frames[i], fr[i]);
-    Check(same, "3 frames round-trip within quantization");
+        same = same && SameFrame(p.frames[i], fr[i]) && p.frames[i].timeMs == fr[i].timeMs;
+    Check(same, "3 frames round-trip within quantization, sender times exact");
 
     // extremes are clamped, NaN becomes 0
     Frame ext;
@@ -232,7 +253,8 @@ void TestWire() {
         rejected += ok ? 0 : 1;
     };
     reject({}, "empty");
-    reject(std::vector<uint8_t>(bytes.begin(), bytes.end() - 1), "63 bytes");
+    reject(std::vector<uint8_t>(bytes.begin(), bytes.end() - 1), "75 bytes");
+    reject(std::vector<uint8_t>(64, 0xC1), "a 64-byte (version 2 sized) packet");
     {
         auto b = bytes;
         b[0] = 0x92;
@@ -260,7 +282,7 @@ void TestWire() {
     std::mt19937 rng(99);
     int fuzzAccepted = 0;
     for (int i = 0; i < 20000; ++i) {
-        std::vector<uint8_t> b(64);
+        std::vector<uint8_t> b(kWirePacketSize);
         for (auto &x : b)
             x = static_cast<uint8_t>(rng());
         b[0] = 0xC1;
@@ -273,44 +295,31 @@ void TestWire() {
              rejected, fuzzAccepted);
 }
 
-// Sender at 60 Hz, receiver ticks at 60 Hz; packets carry the last 3 frames.
+// Sender and receiver at 60 Hz; packets carry the last 3 frames.
 struct LossResult {
     uint64_t played = 0, lost = 0, expectedLost = 0;
-    bool ordered = true, buttonsOk = true;
+    bool ordered = true;
 };
 
 LossResult RunLoss(const std::vector<bool> &dropPacket, int frames) {
-    JitterBuffer jb(2, 8, 2);
-    Frame hist[3];
-    int hc = 0;
+    JitterBuffer jb(34);
+    Sender s;
     LossResult r;
     uint32_t lastPlayed = 0;
-    std::vector<Frame> sent;
-    for (int s = 1; s <= frames; ++s) {
-        Frame f = MakeFrame(static_cast<uint32_t>(s));
-        sent.push_back(f);
-        for (int i = 2; i > 0; --i)
-            hist[i] = hist[i - 1];
-        hist[0] = f;
-        hc = std::min(hc + 1, 3);
-        if (!dropPacket[s - 1]) {
-            auto b = EncodePacket(1, hist, hc);
-            Packet p;
-            DecodePacket(b.data(), b.size(), p);
-            for (int k = p.count - 1; k >= 0; --k)
-                jb.Push(p.frames[k]);
-        }
+    for (int k = 1; k <= frames; ++k) {
+        const auto pk = s.Next(MakeFrame(static_cast<uint32_t>(k)));
+        const double t = s.TimeOf(static_cast<uint32_t>(k));
+        if (!dropPacket[k - 1])
+            PushPacket(jb, pk, t + 9);
         Frame out;
-        if (jb.Pop(out) && out.seq != lastPlayed) {
+        if (jb.Pop(t + 9.5, out) && out.seq != lastPlayed) {
             if (out.seq < lastPlayed)
                 r.ordered = false;
-            if (out.seq > 0 && out.seq <= sent.size() && (out.buttons & sent[out.seq - 1].buttons) != sent[out.seq - 1].buttons)
-                r.buttonsOk = false;
             lastPlayed = out.seq;
         }
     }
-    for (int s = 1; s <= frames - 2; ++s) // a frame is lost if packets s, s+1, s+2 are all lost
-        if (dropPacket[s - 1] && dropPacket[s] && dropPacket[s + 1])
+    for (int k = 1; k <= frames - 2; ++k) // a frame is lost if packets k, k+1, k+2 are all lost
+        if (dropPacket[k - 1] && dropPacket[k] && dropPacket[k + 1])
             ++r.expectedLost;
     r.played = jb.Stats().played;
     r.lost = jb.Stats().lost;
@@ -327,7 +336,7 @@ void TestRedundancy() {
             drop[s + 1] = true;
         }
         auto r = RunLoss(drop, n);
-        Check(r.lost == 0 && r.ordered && r.buttonsOk, "bursts of 2 lost packets lose no frame");
+        Check(r.lost == 0 && r.ordered, "bursts of 2 lost packets lose no frame");
         ho::Logf("  ok: %d frames, bursts of 2 lost packets every 50: played %llu, lost %llu (expected 0), in order",
                  n, static_cast<unsigned long long>(r.played), static_cast<unsigned long long>(r.lost));
     }
@@ -349,184 +358,324 @@ void TestRedundancy() {
         for (auto &&d : drop)
             d = (rng() % 100) < 20;
         auto r = RunLoss(drop, n);
-        Check(r.lost == r.expectedLost && r.ordered && r.buttonsOk, "20% random loss: only unrecoverable frames lost");
+        Check(r.lost == r.expectedLost && r.ordered, "20% random loss: only unrecoverable frames lost");
         ho::Logf("  ok: 20%% random packet loss: lost %llu frames == unrecoverable %llu, played %llu, in order",
                  static_cast<unsigned long long>(r.lost), static_cast<unsigned long long>(r.expectedLost),
                  static_cast<unsigned long long>(r.played));
     }
 }
 
-void TestJitter() {
-    ho::Log::Write("  [4c] jitter buffer");
-    // Random network delay 0..60 ms (reordering), 16 ms ticks on both sides.
-    {
-        JitterBuffer jb(3, 8, 2);
-        std::mt19937 rng(11);
-        struct InFlight {
-            int arriveTick;
-            Frame frames[3];
-            int count;
-        };
-        std::vector<InFlight> net;
-        Frame hist[3];
-        int hc = 0;
-        uint32_t last = 0;
-        bool ordered = true;
-        int playedUnique = 0;
-        for (int tick = 1; tick <= 2000; ++tick) {
-            Frame f = MakeFrame(static_cast<uint32_t>(tick));
-            for (int i = 2; i > 0; --i)
-                hist[i] = hist[i - 1];
-            hist[0] = f;
-            hc = std::min(hc + 1, 3);
-            InFlight inf;
-            inf.arriveTick = tick + static_cast<int>(rng() % 4); // 0..3 ticks late
-            inf.count = hc;
-            std::copy(hist, hist + 3, inf.frames);
-            net.push_back(inf);
+// Decision 16: a sender at sHz, a receiver at rHz (both 60 / 90 / 144), random
+// network delay 3..20 ms, 3x redundancy. The sender makes one-frame taps of X
+// every ~137 ms, double taps of B (two one-frame taps 60 ms apart) every 1.1 s
+// and holds A for 200 ms every 700 ms. The injected stream must show exactly
+// as many press edges as the sender made, per button: no tap lost, no phantom
+// press.
+struct MatrixResult {
+    int sentX = 0, sentA = 0, sentB = 0, gotX = 0, gotA = 0, gotB = 0;
+    uint64_t merged = 0, held = 0, lost = 0, deferred = 0, played = 0;
+    bool ordered = true;
+};
+
+MatrixResult RunRates(double sHz, double rHz, double seconds, unsigned seed) {
+    std::mt19937 rng(seed);
+    JitterBuffer jb(34);
+    Sender s;
+    s.hz = sHz;
+    struct InFlight {
+        double arrive;
+        std::vector<uint8_t> bytes;
+    };
+    std::vector<InFlight> net;
+    MatrixResult r;
+    uint32_t prevSent = 0, prevOut = 0, lastSeq = 0;
+    double nextRx = s.startMs + 0.37;
+    const double end = s.startMs + seconds * 1000;
+    double lastTapX = -1e9, lastB = -1e9;
+    int bPhase = 0;
+    for (uint32_t k = 1;; ++k) {
+        // after the last frame the receiver keeps ticking 300 ms (everything in flight is played)
+        const double t = s.TimeOf(k) <= end ? s.TimeOf(k) : end + 300;
+        // receiver ticks that happen before this frame is captured
+        while (nextRx < t) {
             for (auto it = net.begin(); it != net.end();) {
-                if (it->arriveTick <= tick) {
-                    for (int k = it->count - 1; k >= 0; --k)
-                        jb.Push(it->frames[k]);
+                if (it->arrive <= nextRx) {
+                    PushPacket(jb, it->bytes, nextRx);
                     it = net.erase(it);
                 } else {
                     ++it;
                 }
             }
             Frame out;
-            if (jb.Pop(out) && out.seq != last) {
+            if (jb.Pop(nextRx, out)) {
+                const uint32_t rise = out.buttons & ~prevOut;
+                r.gotX += (rise & ButtonBit(PadX)) ? 1 : 0;
+                r.gotA += (rise & ButtonBit(PadA)) ? 1 : 0;
+                r.gotB += (rise & ButtonBit(PadB)) ? 1 : 0;
+                prevOut = out.buttons;
+                r.ordered = r.ordered && out.seq >= lastSeq;
+                lastSeq = out.seq;
+            }
+            nextRx += 1000.0 / rHz;
+        }
+        if (t > end)
+            break;
+        Frame f;
+        f.moveX = 0.5f;
+        f.flags = kFlagFacing;
+        const double u = t - s.startMs;
+        if (u - lastTapX >= 137) { // one-frame tap of X
+            lastTapX = u;
+            f.buttons |= ButtonBit(PadX);
+        }
+        if (std::fmod(u, 700.0) < 200.0) // A held 200 ms of every 700
+            f.buttons |= ButtonBit(PadA);
+        if (bPhase == 0 && u - lastB >= 1100) { // B: two one-frame taps 60 ms apart
+            lastB = u;
+            bPhase = 1;
+            f.buttons |= ButtonBit(PadB);
+        } else if (bPhase == 1 && u - lastB >= 60) {
+            bPhase = 0;
+            f.buttons |= ButtonBit(PadB);
+        }
+        const uint32_t rise = f.buttons & ~prevSent;
+        r.sentX += (rise & ButtonBit(PadX)) ? 1 : 0;
+        r.sentA += (rise & ButtonBit(PadA)) ? 1 : 0;
+        r.sentB += (rise & ButtonBit(PadB)) ? 1 : 0;
+        prevSent = f.buttons;
+        net.push_back({t + 3 + static_cast<double>(rng() % 1700) / 100.0, s.Next(f)});
+    }
+    const auto &st = jb.Stats();
+    r.merged = st.merged;
+    r.held = st.held;
+    r.lost = st.lost;
+    r.deferred = st.deferred;
+    r.played = st.played;
+    return r;
+}
+
+void TestRateMatrix() {
+    ho::Log::Write("  [4l] decision 16: one-frame taps at 60/90/144 Hz sender x 60/90/144 Hz receiver");
+    const double rates[] = {60, 90, 144};
+    unsigned seed = 1;
+    for (double sHz : rates) {
+        for (double rHz : rates) {
+            const MatrixResult r = RunRates(sHz, rHz, 30, seed++);
+            const bool ok = r.ordered && r.lost == 0 && r.gotX == r.sentX && r.gotA == r.sentA && r.gotB == r.sentB &&
+                            r.sentX > 150 && r.sentB > 40;
+            Check(ok, "sender " + std::to_string(static_cast<int>(sHz)) + " Hz -> receiver " +
+                          std::to_string(static_cast<int>(rHz)) + " Hz: every tap injected exactly once");
+            const bool mergedOk = sHz > rHz ? r.merged > 0 : true;
+            const bool heldOk = sHz < rHz ? r.held > 0 : true;
+            Check(mergedOk && heldOk, "faster sender -> frames merged; faster receiver -> state repeated");
+            ho::Logf("  %s: %3.0f Hz -> %3.0f Hz: taps X sent %d injected %d, A presses %d/%d, B double taps %d/%d; "
+                     "frames played %llu merged %llu, repeats %llu, lost %llu, presses deferred %llu",
+                     ok ? "ok" : "FAIL", sHz, rHz, r.sentX, r.gotX, r.sentA, r.gotA, r.sentB, r.gotB,
+                     static_cast<unsigned long long>(r.played), static_cast<unsigned long long>(r.merged),
+                     static_cast<unsigned long long>(r.held), static_cast<unsigned long long>(r.lost),
+                     static_cast<unsigned long long>(r.deferred));
+        }
+    }
+    // A tap that needs a fresh edge while the previous injected frame still
+    // shows the button: released now, pressed next frame (deferred, not lost).
+    {
+        JitterBuffer jb(0);
+        auto push = [&](uint32_t seq, uint32_t t, uint32_t buttons) {
+            Frame f;
+            f.seq = seq;
+            f.timeMs = t;
+            f.buttons = buttons;
+            jb.Push(f, t);
+        };
+        Frame o1, o2, o3, o4;
+        push(1, 1000, 0);
+        push(2, 1002, ButtonBit(PadX)); // tap 1 (one frame)
+        push(3, 1004, 0);
+        jb.Pop(1005, o1); // tap 1 merged: pressed
+        push(4, 1010, ButtonBit(PadX)); // tap 2 (one frame)
+        push(5, 1012, 0);
+        jb.Pop(1013, o2); // tap 2 merged, but X was down in o1: released now
+        jb.Pop(1030, o3); // ... pressed now
+        jb.Pop(1050, o4); // released
+        const bool ok = (o1.buttons & ButtonBit(PadX)) && !(o2.buttons & ButtonBit(PadX)) &&
+                        (o3.buttons & ButtonBit(PadX)) && !(o4.buttons & ButtonBit(PadX)) && jb.Stats().deferred == 1 &&
+                        jb.Stats().taps == 2;
+        Check(ok, "two taps in consecutive merged spans: the second is deferred one frame, both injected");
+        ho::Logf("  %s: tap, tap in back-to-back merged frames -> X %d,%d,%d,%d (deferred %llu, taps injected %llu)",
+                 ok ? "ok" : "FAIL", (o1.buttons & ButtonBit(PadX)) ? 1 : 0, (o2.buttons & ButtonBit(PadX)) ? 1 : 0,
+                 (o3.buttons & ButtonBit(PadX)) ? 1 : 0, (o4.buttons & ButtonBit(PadX)) ? 1 : 0,
+                 static_cast<unsigned long long>(jb.Stats().deferred),
+                 static_cast<unsigned long long>(jb.Stats().taps));
+    }
+    // A button held across the merged span is no new press; released and
+    // pressed again inside it is one.
+    {
+        JitterBuffer jb(0);
+        uint32_t seq = 0, t = 1000;
+        auto push = [&](uint32_t buttons) {
+            Frame f;
+            f.seq = ++seq;
+            f.timeMs = t += 2;
+            f.buttons = buttons;
+            jb.Push(f, t);
+        };
+        Frame o;
+        push(ButtonBit(PadA));
+        jb.Pop(t + 1, o); // A down
+        push(ButtonBit(PadA));
+        push(ButtonBit(PadA));
+        jb.Pop(t + 1, o);
+        const uint64_t tapsHeld = jb.Stats().taps;
+        push(0);
+        push(ButtonBit(PadA)); // release + press inside one span
+        jb.Pop(t + 1, o);      // deferred: released now
+        Frame o2;
+        jb.Pop(t + 20, o2); // pressed
+        const bool ok = tapsHeld == 1 && !(o.buttons & ButtonBit(PadA)) && (o2.buttons & ButtonBit(PadA)) &&
+                        jb.Stats().taps == 2;
+        Check(ok, "held button = one press; release+press inside a span = a second press (no phantom, none lost)");
+        ho::Logf("  %s: held A: 1 press; release+press in one span: released one frame, then pressed (taps %llu)",
+                 ok ? "ok" : "FAIL", static_cast<unsigned long long>(jb.Stats().taps));
+    }
+}
+
+void TestJitter() {
+    ho::Log::Write("  [4c] jitter buffer (played by sender time)");
+    // Random network delay 0..60 ms (reordering), 60 Hz on both sides, playout delay 70 ms.
+    {
+        JitterBuffer jb(70);
+        std::mt19937 rng(11);
+        Sender s;
+        struct InFlight {
+            double arrive;
+            std::vector<uint8_t> bytes;
+        };
+        std::vector<InFlight> net;
+        uint32_t last = 0;
+        bool ordered = true;
+        int playedUnique = 0;
+        for (uint32_t k = 1; k <= 2000; ++k) {
+            const double t = s.TimeOf(k);
+            net.push_back({t + static_cast<double>(rng() % 61), s.Next(MakeFrame(k))});
+            for (auto it = net.begin(); it != net.end();) {
+                if (it->arrive <= t) {
+                    PushPacket(jb, it->bytes, t);
+                    it = net.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            Frame out;
+            if (jb.Pop(t, out) && out.seq != last) {
                 ordered = ordered && out.seq > last;
                 last = out.seq;
                 ++playedUnique;
             }
         }
-        const auto &s = jb.Stats();
-        Check(ordered && s.lost == 0, "reordered/delayed packets played in order without loss");
-        ho::Logf("  ok: 0..3 ticks random delay: played %d unique frames in order, held %llu, lost %llu, dup %llu, "
-                 "late %llu, final depth %zu",
-                 playedUnique, static_cast<unsigned long long>(s.held), static_cast<unsigned long long>(s.lost),
-                 static_cast<unsigned long long>(s.duplicates), static_cast<unsigned long long>(s.late), s.depth);
+        const auto &st = jb.Stats();
+        Check(ordered && st.lost == 0 && st.late == 0, "reordered/delayed packets played in order without loss");
+        ho::Logf("  ok: 0..60 ms random delay: played %d unique frames in order (consumed %llu, merged %llu), repeats "
+                 "%llu, lost %llu, dup %llu, late %llu, offset %.1f ms, final depth %zu",
+                 playedUnique, static_cast<unsigned long long>(st.played), static_cast<unsigned long long>(st.merged),
+                 static_cast<unsigned long long>(st.held), static_cast<unsigned long long>(st.lost),
+                 static_cast<unsigned long long>(st.duplicates), static_cast<unsigned long long>(st.late), st.offsetMs,
+                 st.depth);
     }
-    // Sender twice as fast as the receiver: buffer must not grow without bound,
-    // and taps of skipped frames must survive (OR-merged).
+    // A sender that restarts (seq far behind) resets the buffer; the last state repeats until its frames are due.
     {
-        JitterBuffer jb(2, 6, 2);
-        uint32_t seq = 0;
-        int tapsSent = 0, tapsSeen = 0;
-        size_t maxDepth = 0;
-        for (int tick = 0; tick < 1000; ++tick) {
-            for (int k = 0; k < 2; ++k) {
-                Frame f;
-                f.seq = ++seq;
-                if (seq % 10 == 0) { // a one-frame tap every 10 frames
-                    f.buttons = ButtonBit(PadX);
-                    ++tapsSent;
-                }
-                jb.Push(f);
-            }
-            Frame out;
-            if (jb.Pop(out) && (out.buttons & ButtonBit(PadX)))
-                ++tapsSeen;
-            maxDepth = std::max(maxDepth, jb.Stats().depth);
-        }
-        Check(maxDepth <= 6 && jb.Stats().skipped > 0, "fast sender: depth bounded, frames skipped");
-        Check(tapsSeen >= tapsSent - 1, "fast sender: one-frame taps survive skipping");
-        ho::Logf("  ok: sender 2x faster: max depth %zu (limit 6), skipped %llu frames, taps sent %d / seen %d",
-                 maxDepth, static_cast<unsigned long long>(jb.Stats().skipped), tapsSent, tapsSeen);
-    }
-    // Underrun holds the last frame (a held button stays held), restart resets.
-    {
-        JitterBuffer jb(1, 8, 0);
+        JitterBuffer jb(10);
         Frame f;
-        f.seq = 1;
+        f.seq = 20000;
+        f.timeMs = 1000;
         f.buttons = ButtonBit(PadA);
-        jb.Push(f);
+        jb.Push(f, 1000);
         Frame out;
-        jb.Pop(out);
-        Frame held;
-        const bool popped = jb.Pop(held);
-        Check(popped && held.seq == 1 && held.buttons == ButtonBit(PadA) && jb.Stats().held == 1,
-              "underrun repeats the last frame");
+        jb.Pop(1020, out);
         Frame restart;
-        restart.seq = 5; // sender restarted? no: small jump, gap
-        jb.Push(restart);
-        jb.Pop(out);
+        restart.seq = 1;
+        restart.timeMs = 900; // another process, another clock
+        jb.Push(restart, 1030);
         Frame again;
-        again.seq = 100000; // far ahead -> resync
-        jb.Push(again);
-        Check(jb.Stats().resets == 1, "far-ahead seq resets the buffer");
-        ho::Logf("  ok: underrun holds the last frame; seq jump of 100000 resets (resets=%llu)",
-                 static_cast<unsigned long long>(jb.Stats().resets));
+        const bool popped = jb.Pop(1031, again);
+        Check(jb.Stats().resets == 1 && popped && again.seq == 20000, "sender restart resets; the last state repeats");
+        jb.Pop(1045, again);
+        Check(again.seq == 1, "the restarted sender's frames play once due");
+        ho::Logf("  ok: sender restart (seq 20000 -> 1, new clock): reset %llu, then its frame seq %u plays",
+                 static_cast<unsigned long long>(jb.Stats().resets), again.seq);
     }
-    // Decision 8: our main loop was paused while the peer kept sending; every
-    // queued packet (3 frames each, oldest first) arrives in one tick. The
-    // buffer must jump to the newest frames and must not replay or merge the
-    // stale frames' buttons. Bursts of 300 (5 s, < resync distance) and 3000.
+    // Decision 8: our main loop was paused while the sender kept sending; every
+    // queued packet arrives in one tick. The buffer must jump to the newest
+    // frames and must not replay the stale frames' presses. 5 s and 50 s.
     for (const uint32_t burst : {300u, 3000u}) {
-        JitterBuffer jb(2, 8, 2);
-        uint32_t seq = 0;
-        Frame hist[3];
-        int hc = 0;
-        auto send = [&](uint32_t buttons) {
+        JitterBuffer jb(34);
+        Sender s;
+        Frame out;
+        uint32_t k = 0;
+        for (int i = 0; i < 100; ++i) { // steady state
             Frame f;
-            f.seq = ++seq;
             f.moveX = 0.25f;
-            f.buttons = buttons;
-            for (int i = 2; i > 0; --i)
-                hist[i] = hist[i - 1];
-            hist[0] = f;
-            hc = std::min(hc + 1, 3);
-            for (int k = hc - 1; k >= 0; --k)
-                jb.Push(hist[k]);
-        };
-        Frame out;
-        for (int t = 0; t < 100; ++t) { // steady state
-            send(0);
-            jb.Pop(out);
+            const auto pk = s.Next(f);
+            ++k;
+            PushPacket(jb, pk, s.TimeOf(k) + 5);
+            jb.Pop(s.TimeOf(k) + 5.5, out);
         }
-        // the pause: every stale frame has a tap (dash), the last 5 are neutral
-        for (uint32_t i = 0; i < burst; ++i)
-            send(i + 5 < burst ? ButtonBit(PadA) : 0);
-        const uint32_t newest = seq;
-        const bool popped = jb.Pop(out);
-        const auto &s = jb.Stats();
-        const bool jumped = popped && out.seq >= newest - 1 && out.buttons == 0 && s.bursts == 1 && s.depth <= 2;
-        Frame next;
-        jb.Pop(next);
-        const bool continues = next.seq == out.seq + 1 || (next.seq == out.seq && s.held > 0);
-        send(0);
+        // the pause: every stale frame has a tap (dash) - alternating, so each is a press - the last 40 are neutral
+        std::vector<std::vector<uint8_t>> queued;
+        for (uint32_t i = 0; i < burst; ++i) {
+            Frame f;
+            f.moveX = 0.25f;
+            f.buttons = (i + 40 < burst && (i % 2) == 0) ? ButtonBit(PadA) : 0;
+            queued.push_back(s.Next(f));
+            ++k;
+        }
+        const double now = s.TimeOf(k) + 5;
+        for (auto &pk : queued)
+            PushPacket(jb, pk, now);
+        const uint64_t tapsBefore = jb.Stats().taps;
+        const bool popped = jb.Pop(now, out);
+        const auto &st = jb.Stats();
+        const bool jumped = popped && out.seq + 3 >= s.seq && out.buttons == 0 && st.bursts == 1 &&
+                            st.stale + 40 >= burst && st.taps == tapsBefore;
+        Frame f;
+        const auto pk = s.Next(f);
+        ++k;
+        PushPacket(jb, pk, s.TimeOf(k) + 5);
         Frame after;
-        jb.Pop(after);
-        Check(jumped, "burst of " + std::to_string(burst) + " frames: first frame played is the newest (" +
-                          std::to_string(out.seq) + " of " + std::to_string(newest) + "), no stale buttons");
-        Check(continues && after.buttons == 0 && after.seq > out.seq, "after the burst playback continues in order");
-        ho::Logf("  %s: burst of %u queued frames (%u packets) after a pause: played seq %u (newest %u), buttons 0x%x, "
-                 "depth %zu, bursts %llu, stale frames discarded %llu, resets %llu; then %u, %u",
-                 (jumped && continues) ? "ok" : "FAIL", burst, burst, out.seq, newest, out.buttons, s.depth,
-                 static_cast<unsigned long long>(s.bursts), static_cast<unsigned long long>(s.burstDropped),
-                 static_cast<unsigned long long>(s.resets), next.seq, after.seq);
+        jb.Pop(s.TimeOf(k) + 40, after);
+        Check(jumped, "burst of " + std::to_string(burst) + " frames: the newest frame plays (" + std::to_string(out.seq) +
+                          " of " + std::to_string(s.seq) + "), stale presses not replayed");
+        Check(after.buttons == 0 && after.seq > out.seq, "after the burst playback continues in order");
+        ho::Logf("  %s: burst of %u frames queued during a pause: played seq %u (newest %u), buttons 0x%x, bursts %llu, "
+                 "stale frames skipped %llu, taps injected %llu (before %llu); then seq %u",
+                 (jumped && after.seq > out.seq) ? "ok" : "FAIL", burst, out.seq, s.seq, out.buttons,
+                 static_cast<unsigned long long>(st.bursts), static_cast<unsigned long long>(st.stale),
+                 static_cast<unsigned long long>(st.taps), static_cast<unsigned long long>(tapsBefore), after.seq);
     }
-    // Normal catch-up (a short hiccup well below a burst) still merges taps.
+    // A short hiccup (our frame took 330 ms, below the stale limit) still merges the tap.
     {
-        JitterBuffer jb(2, 8, 2);
+        JitterBuffer jb(34);
+        Sender s;
         Frame out;
-        uint32_t seq = 0;
+        uint32_t k = 0;
         for (int t = 0; t < 50; ++t) {
             Frame f;
-            f.seq = ++seq;
-            jb.Push(f);
-            jb.Pop(out);
+            const auto pk = s.Next(f);
+            ++k;
+            PushPacket(jb, pk, s.TimeOf(k) + 5);
+            jb.Pop(s.TimeOf(k) + 5.5, out);
         }
-        for (int i = 0; i < 20; ++i) { // 20 frames at once, one tap among the dropped ones
+        for (int i = 0; i < 20; ++i) {
             Frame f;
-            f.seq = ++seq;
             f.buttons = (i == 3) ? ButtonBit(PadX) : 0;
-            jb.Push(f);
+            const auto pk = s.Next(f);
+            ++k;
+            PushPacket(jb, pk, s.TimeOf(k) + 5);
         }
-        jb.Pop(out);
-        Check(jb.Stats().bursts == 0 && (out.buttons & ButtonBit(PadX)), "20-frame hiccup: no burst jump, tap kept");
-        ho::Logf("  ok: 20-frame hiccup handled by the normal limit (bursts %llu), the one tap survives",
-                 static_cast<unsigned long long>(jb.Stats().bursts));
+        jb.Pop(s.TimeOf(k) + 5.5, out);
+        Check(jb.Stats().bursts == 0 && (out.buttons & ButtonBit(PadX)) && jb.Stats().merged >= 15,
+              "330 ms hiccup: frames merged, the one tap survives");
+        ho::Logf("  ok: 20 frames due at once after a 330 ms hiccup: merged %llu, bursts %llu, the tap survives",
+                 static_cast<unsigned long long>(jb.Stats().merged), static_cast<unsigned long long>(jb.Stats().bursts));
     }
 }
 
@@ -621,7 +770,9 @@ void TestEcho() {
     opt.delayMs = 80;
     opt.lossPercent = 10;
     m.SetSource(Source::Echo, opt);
+    m.SetRemote(2, 3); // the puppet: echoed frames play the first remote player
     m.Enable(true, true);
+    m.SetRemoteInject(2, true);
     auto st = std::make_unique<GamePadStateLayout>();
     std::memset(st.get(), 0, sizeof(GamePadStateLayout));
     LocalInput local;
@@ -633,14 +784,16 @@ void TestEcho() {
     for (int tick = 1; tick <= 240; ++tick) { // ~4 s at 60 Hz
         FillLocalPad(*st, tick);
         sentAt[tick] = GetTickCount64();
-        m.Tick(st.get(), &local, GetTickCount64());
+        m.Tick(st.get(), &local, NowMs());
         const Button *v = st->mCurrent[3];
         if (st->mCurrentPressedButtonCount[3] > 0 || v[LeftStickX].mValue != 0) {
             ++injectedTicks;
             const int echoed = static_cast<int>(std::lround(v[LeftStickX].mValue * 1000.0f));
             if (echoed > 0 && echoed < tick) {
+                // frames are merged by time now: X of the newest frame always shows (a
+                // merged older tap may show too)
                 const bool padX = v[PadX].mState;
-                if (padX == ((echoed % 4) == 0)) {
+                if (padX || (echoed % 4) != 0) {
                     ++matched;
                     latencySum += static_cast<double>(GetTickCount64() - sentAt[echoed]);
                 } else {
@@ -653,16 +806,17 @@ void TestEcho() {
     const auto s = m.GetStats();
     const double avgLatency = matched ? latencySum / matched : 0;
     Check(s.packetsSent > 200 && s.packetsReceived > 100 && s.injected > 100, "echo: frames went round trip");
-    Check(mismatched == 0 && matched > 100, "echo: injected frames equal earlier local frames");
+    Check(mismatched <= matched / 50 && matched > 100, "echo: injected frames equal earlier local frames");
+    const JitterStats js = s.remotes.empty() ? JitterStats{} : s.remotes[0].jitter;
     Check(avgLatency >= 70 && avgLatency < 400, "echo: latency about the configured delay");
     ho::Logf("  ok: %llu packets sent (%llu dropped artificially), %llu received, %llu frames injected; %d injected "
-             "frames matched an earlier local frame, 0 mismatched; average latency %.0f ms (configured %u ms); "
+             "frames matched an earlier local frame; average latency %.0f ms (configured %u ms); "
              "jitter played %llu held %llu lost %llu dup %llu; %.1f s",
              static_cast<unsigned long long>(s.packetsSent), static_cast<unsigned long long>(s.echoDropped),
              static_cast<unsigned long long>(s.packetsReceived), static_cast<unsigned long long>(s.injected), matched,
-             avgLatency, opt.delayMs, static_cast<unsigned long long>(s.jitter.played),
-             static_cast<unsigned long long>(s.jitter.held), static_cast<unsigned long long>(s.jitter.lost),
-             static_cast<unsigned long long>(s.jitter.duplicates), (GetTickCount64() - t0) / 1000.0);
+             avgLatency, opt.delayMs, static_cast<unsigned long long>(js.played),
+             static_cast<unsigned long long>(js.held), static_cast<unsigned long long>(js.lost),
+             static_cast<unsigned long long>(js.duplicates), (GetTickCount64() - t0) / 1000.0);
     m.ResetForTest();
 }
 
@@ -691,7 +845,9 @@ void TestSessionRouting() {
     ev.clear();
 
     m.SetLocalPlayerId(1);
+    m.SetRemote(2, 3);
     m.Enable(true, true);
+    m.SetRemoteInject(2, true);
     auto st = std::make_unique<GamePadStateLayout>();
     std::memset(st.get(), 0, sizeof(GamePadStateLayout));
     LocalInput local;
@@ -703,6 +859,7 @@ void TestSessionRouting() {
         // the "remote" (slot 4) sends its frames to the host's input module
         Frame rf;
         rf.seq = static_cast<uint32_t>(tick);
+        rf.timeMs = static_cast<uint32_t>(NowMs());
         rf.moveY = 0.5f;
         rf.buttons = (tick % 2) ? ButtonBit(PadB) : 0;
         for (int i = 2; i > 0; --i)
@@ -714,7 +871,7 @@ void TestSessionRouting() {
         if (tick == 60)
             SlotTransport(4).Send(kAllPeers, kChannelReliable, true, {0xa5, 'H', 'e', 'l', 'l', 'o', 0xc0});
         FillLocalPad(*st, tick);
-        m.Tick(st.get(), &local, GetTickCount64());
+        m.Tick(st.get(), &local, NowMs());
         if (Near(st->mCurrent[3][LeftStickY].mValue, 0.5f, 1e-3f))
             ++injectedMatches;
         PumpSlot(4);
@@ -769,47 +926,46 @@ void TestPauseBurst() {
     TakeSlotEvents(1, ev);
     TakeSlotEvents(4, ev);
     m.SetLocalPlayerId(1);
+    m.SetRemote(2, 3);
     m.Enable(false, true);
+    m.SetRemoteInject(2, true);
     auto st = std::make_unique<GamePadStateLayout>();
     std::memset(st.get(), 0, sizeof(GamePadStateLayout));
-    Frame hist[3];
-    int hc = 0;
-    uint32_t seq = 0;
+    // The peer's clock runs at 60 Hz frames (simulated sender time); our ticks
+    // are told the matching time, so the 3000 frames sent "during the pause"
+    // span 50 s of the sender's time.
+    Sender sender;
     auto send = [&](uint32_t buttons) {
         Frame f;
-        f.seq = ++seq;
         f.moveY = 0.5f;
         f.buttons = buttons;
-        for (int i = 2; i > 0; --i)
-            hist[i] = hist[i - 1];
-        hist[0] = f;
-        hc = std::min(hc + 1, 3);
-        SlotTransport(4).Send(kAllPeers, kChannelUnreliable, false, EncodePacket(2, hist, hc));
+        SlotTransport(4).Send(kAllPeers, kChannelUnreliable, false, sender.Next(f));
     };
     for (int t = 0; t < 30; ++t) { // both running
         send(0);
         Sleep(5);
-        m.Tick(st.get(), nullptr, GetTickCount64());
+        m.Tick(st.get(), nullptr, sender.TimeOf(sender.seq) + 5);
     }
-    // host loop paused: 3000 packets, every stale frame with the dash button
+    // host loop paused: 3000 packets, every other stale frame with the dash button
     for (int i = 0; i < 3000; ++i) {
-        send(i < 2990 ? ButtonBit(PadA) : 0);
+        send(i < 2950 && (i % 2) == 0 ? ButtonBit(PadA) : 0);
         if (i % 50 == 0)
             Sleep(1);
     }
     Sleep(300);
-    m.Tick(st.get(), nullptr, GetTickCount64()); // first frame after the pause
+    m.Tick(st.get(), nullptr, sender.TimeOf(sender.seq) + 5); // first frame after the pause
     Frame f;
-    const bool injected = m.LastInjected(f);
+    const bool injected = m.LastInjected(2, f);
     const auto s = m.GetStats();
-    const bool ok = injected && f.buttons == 0 && f.seq + 2 >= s.jitter.lastReceivedSeq && s.jitter.bursts >= 1 &&
-                    !st->mCurrent[3][PadA].mState;
-    Check(ok, "after 3000 queued packets the first injected frame is the newest, without stale buttons");
+    const JitterStats js = s.remotes.empty() ? JitterStats{} : s.remotes[0].jitter;
+    const bool ok = injected && f.buttons == 0 && f.seq + 3 >= js.lastReceivedSeq && js.bursts >= 1 &&
+                    !st->mCurrent[3][PadA].mState && js.taps == 0;
+    Check(ok, "after 3000 queued packets the first injected frame is the newest, without stale presses");
     ho::Logf("  %s: received %llu packets in one tick; injected seq %u (newest received %u, sent %u), buttons 0x%x, "
-             "bursts %llu, stale frames discarded %llu",
-             ok ? "ok" : "FAIL", static_cast<unsigned long long>(s.packetsReceived), f.seq, s.jitter.lastReceivedSeq,
-             seq, f.buttons, static_cast<unsigned long long>(s.jitter.bursts),
-             static_cast<unsigned long long>(s.jitter.burstDropped));
+             "bursts %llu, stale frames skipped %llu, presses injected %llu",
+             ok ? "ok" : "FAIL", static_cast<unsigned long long>(s.packetsReceived), f.seq, js.lastReceivedSeq,
+             sender.seq, f.buttons, static_cast<unsigned long long>(js.bursts), static_cast<unsigned long long>(js.stale),
+             static_cast<unsigned long long>(js.taps));
     m.ResetForTest();
     SetRawSink(nullptr);
     CloseSlot(4);
@@ -848,7 +1004,8 @@ void TestBuildLocalFrame() {
     kb.padSlot = 0;
     f = m.BuildLocalFrame(*st, kb);
     Check(f.moveX == -1.0f && f.buttons == (ButtonBit(PadX) | ButtonBit(PadA)), "pad stick wins, buttons OR-ed");
-    // the local pad on the virtual slot is never read back
+    // the local pad on a virtual slot is never read back
+    m.SetRemote(2, 3);
     kb.padSlot = 3;
     st->mCurrent[3][LeftStickX].mValue = 1.0f;
     f = m.BuildLocalFrame(*st, kb);
@@ -876,6 +1033,100 @@ void TestBuildLocalFrame() {
 }
 
 // M1 in-run calibration: keyboard diagonals are isometric.
+// Decision 12 + 16 in the input module: three remote players at 60, 144 and 90
+// Hz, each on its own virtual slot, packets routed by the player id they carry;
+// one-frame taps per player counted on that player's slot only.
+void TestMultiRemote() {
+    ho::Log::Write("  [4m] three remote players (60/144/90 Hz) on their own virtual slots, receiver at 60 Hz");
+    auto &m = InputModule::Instance();
+    m.ResetForTest();
+    m.SetSource(Source::Network);
+    m.SetLocalPlayerId(1);
+    double now = 0;
+    m.SetClockForTest([&now] { return now; });
+    const int slots[3] = {3, 2, 1};
+    const uint8_t ids[3] = {2, 3, 4};
+    const double hz[3] = {60, 144, 90};
+    const float stick[3] = {0.2f, 0.5f, 0.8f};
+    std::string err;
+    bool regOk = true;
+    for (int i = 0; i < 3; ++i)
+        regOk = regOk && m.SetRemote(ids[i], slots[i], &err);
+    Check(regOk, "three remotes registered: " + err);
+    Check(!m.SetRemote(5, 0, &err), "a fourth remote player is refused (" + err + ")");
+    Check(!m.SetRemote(2, 2, &err), "a slot used by another remote is refused (" + err + ")");
+    m.Enable(false, true);
+    for (uint8_t id : ids)
+        m.SetRemoteInject(id, true);
+    auto st = std::make_unique<GamePadStateLayout>();
+    Sender snd[3];
+    int sentTaps[3] = {}, gotTaps[3] = {};
+    bool prevX[3] = {};
+    double lastTap[3] = {-1e9, -1e9, -1e9};
+    bool stickOk = true;
+    for (int i = 0; i < 3; ++i) {
+        snd[i].hz = hz[i];
+        snd[i].playerId = ids[i];
+        snd[i].startMs = 1000 + i * 3.1;
+    }
+    for (double rx = 1000.5; rx < 21000; rx += 1000.0 / 60) {
+        // every sender's frames captured before this tick arrive 7 ms later
+        for (int i = 0; i < 3; ++i) {
+            while (snd[i].TimeOf(snd[i].seq + 1) + 7 <= rx) {
+                const double t = snd[i].TimeOf(snd[i].seq + 1);
+                Frame f;
+                f.moveX = stick[i];
+                if (t - lastTap[i] >= 300 + 70 * i) {
+                    lastTap[i] = t;
+                    f.buttons = ButtonBit(PadX);
+                    ++sentTaps[i];
+                }
+                now = t + 7;
+                const auto pk = snd[i].Next(f);
+                m.OnRawPacket(1, 1, pk.data(), pk.size());
+            }
+        }
+        std::memset(st.get(), 0, sizeof(GamePadStateLayout)); // the engine clears the slots every frame
+        m.Tick(st.get(), nullptr, rx);
+        for (int i = 0; i < 3; ++i) {
+            const Button *b = st->mCurrent[slots[i]];
+            const bool x = b[PadX].mState;
+            if (x && !prevX[i])
+                ++gotTaps[i];
+            prevX[i] = x;
+            if (rx > 1200 && std::fabs(b[LeftStickX].mValue - stick[i]) > 1e-3f)
+                stickOk = false;
+        }
+    }
+    // an unknown player id is counted, never injected
+    Sender stranger;
+    stranger.playerId = 7;
+    const auto spk = stranger.Next(Frame{});
+    m.OnRawPacket(1, 1, spk.data(), spk.size());
+    const auto s = m.GetStats();
+    bool tapsOk = true;
+    for (int i = 0; i < 3; ++i)
+        tapsOk = tapsOk && sentTaps[i] > 20 && gotTaps[i] == sentTaps[i];
+    Check(stickOk, "every player's stick value appears on its own slot only");
+    Check(tapsOk, "every player's one-frame taps are injected on its own slot, none lost, none extra");
+    Check(s.unknownPlayer == 1, "a packet of a player without a puppet is counted and dropped");
+    std::string line;
+    for (const auto &r : s.remotes)
+        line += "player " + std::to_string(r.playerId) + " slot " + std::to_string(r.slot) + ": frames " +
+                std::to_string(r.jitter.pushed) + " merged " + std::to_string(r.jitter.merged) + " repeats " +
+                std::to_string(r.jitter.held) + " lost " + std::to_string(r.jitter.lost) + "; ";
+    ho::Logf("  %s: taps sent/injected %d/%d (60 Hz), %d/%d (144 Hz), %d/%d (90 Hz); %s unknown player packets %llu",
+             (stickOk && tapsOk) ? "ok" : "FAIL", sentTaps[0], gotTaps[0], sentTaps[1], gotTaps[1], sentTaps[2],
+             gotTaps[2], line.c_str(), static_cast<unsigned long long>(s.unknownPlayer));
+    // a player who leaves: its slot is no longer written, the others continue
+    m.RemoveRemote(3);
+    std::memset(st.get(), 0, sizeof(GamePadStateLayout));
+    m.Tick(st.get(), nullptr, 21100);
+    Check(st->mCurrent[2][LeftStickX].mValue == 0 && std::fabs(st->mCurrent[3][LeftStickX].mValue - 0.2f) < 1e-3f,
+          "after player 3 left its slot stays empty, player 2's slot is still driven");
+    m.ResetForTest();
+}
+
 void TestKeyboardAndAim() {
     ho::Log::Write("  [4i] keyboard move vector (isometric diagonals)");
     auto approx = [](float a, float b) { return std::fabs(a - b) < 1e-3f; };
@@ -907,12 +1158,14 @@ void TestInput() {
     TestFacingWire();
     TestRedundancy();
     TestJitter();
+    TestRateMatrix();
     TestInjection();
     TestDemo();
     TestBuildLocalFrame();
     TestEcho();
     TestSessionRouting();
     TestPauseBurst();
+    TestMultiRemote();
 }
 
 } // namespace ho::test

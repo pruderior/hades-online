@@ -10,12 +10,14 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <fstream>
 #include <map>
 #include <sstream>
 
 #include "Log.h"
 #include "app/Focus.h"
+#include "input/FakePeer.h"
 #include "input/InputModule.h"
 #include "lua/LuaApi.h"
 #include "lua/LuaCodec.h"
@@ -153,6 +155,75 @@ int L_OnlineDisconnect(lua_State *L) {
     if (slot)
         net::CloseSlot(slot);
     return 0;
+}
+
+// OnlineDisconnectPeer(slot, peer) -> true | false  (host: gracefully drop one peer)
+int L_OnlineDisconnectPeer(lua_State *L) {
+    const int slot = SlotArg(L, 1);
+    net::ITransport *t = slot ? net::FindSlotTransport(slot) : nullptr;
+    const bool ok = t && lua_type(L, 2) == LUA_TNUMBER && t->DisconnectPeer(static_cast<uint32_t>(lua_tonumber(L, 2)));
+    lua_pushboolean(L, ok ? 1 : 0);
+    return 1;
+}
+
+// OnlineSayBye(slot, reason) -> true | false -- what a normal quit of the game does
+// (app/ExitHook): Bye with our player id, then a graceful close. Tests and dev.
+int L_OnlineSayBye(lua_State *L) {
+    const int slot = SlotArg(L, 1);
+    const bool sent = slot && net::SayByeAndClose(slot, lua_type(L, 2) == LUA_TSTRING ? StringArg(L, 2) : "quit");
+    lua_pushboolean(L, sent ? 1 : 0);
+    return 1;
+}
+
+// ---- star topology (DESIGN.md 6.1 decision 12, net/Slots.h)
+
+// OnlineRelayPeer(slot, peer, playerId) -- host: this transport peer is that
+// network player (0 forgets it)
+int L_OnlineRelayPeer(lua_State *L) {
+    const int slot = SlotArg(L, 1);
+    if (slot && lua_type(L, 2) == LUA_TNUMBER)
+        net::SetPeerPlayer(slot, static_cast<uint32_t>(lua_tonumber(L, 2)),
+                           lua_type(L, 3) == LUA_TNUMBER ? static_cast<int>(lua_tonumber(L, 3)) : 0);
+    return 0;
+}
+
+// OnlineRelayHost(slot, on) -- host: forward input and hero messages between guests
+int L_OnlineRelayHost(lua_State *L) {
+    const int slot = SlotArg(L, 1);
+    if (slot)
+        net::SetHostRelay(slot, lua_toboolean(L, 2) != 0);
+    return 0;
+}
+
+// OnlineSetLocalPlayer(slot, playerId) -- our player id on that slot (Bye on exit, own-id check)
+int L_OnlineSetLocalPlayer(lua_State *L) {
+    const int slot = SlotArg(L, 1);
+    if (slot)
+        net::SetLocalPlayer(slot, lua_type(L, 2) == LUA_TNUMBER ? static_cast<int>(lua_tonumber(L, 2)) : 0);
+    return 0;
+}
+
+// OnlineRelayStats(slot) -> { relayedRaw, relayedMsgs, spoofDropped, ownIdDropped, unknownDropped, local,
+//                             peers = { [peer] = playerId } }
+int L_OnlineRelayStats(lua_State *L) {
+    const int slot = SlotArg(L, 1);
+    const net::RelayStats s = slot ? net::GetRelayStats(slot) : net::RelayStats{};
+    lua_createtable(L, 0, 8);
+    const int t = lua_gettop(L);
+    SetNumberField(L, t, "relayedRaw", static_cast<double>(s.relayedRaw));
+    SetNumberField(L, t, "relayedMsgs", static_cast<double>(s.relayedMsgs));
+    SetNumberField(L, t, "spoofDropped", static_cast<double>(s.spoofDropped));
+    SetNumberField(L, t, "ownIdDropped", static_cast<double>(s.ownIdDropped));
+    SetNumberField(L, t, "unknownDropped", static_cast<double>(s.unknownDropped));
+    SetNumberField(L, t, "local", slot ? net::LocalPlayer(slot) : 0);
+    lua_createtable(L, 0, 4);
+    if (slot)
+        for (const auto &[peer, pid] : net::PeerPlayers(slot)) {
+            lua_pushnumber(L, pid);
+            lua_rawseti(L, -2, static_cast<int>(peer));
+        }
+    lua_setfield(L, t, "peers");
+    return 1;
 }
 
 // OnlineState([slot]) -> "idle"|"listening"|"connecting"|"connected"|"disconnected"|"failed", lastError
@@ -438,8 +509,12 @@ int L_OnlineInputConfigure(lua_State *L) {
         return PushFail(L, "OnlineInputConfigure: slot must be 0..3");
     if (NumberField(L, 1, "playerId", v))
         m.SetLocalPlayerId(static_cast<uint8_t>(v));
-    if (NumberField(L, 1, "jitterDepth", v) && v >= 1 && v <= 8)
-        m.SetJitterDepth(static_cast<int>(v));
+    // Decision 16: frames are played by the sender's time; the playout delay is
+    // jitterMs, or jitterDepth frames of 60 Hz (17 ms each).
+    if (NumberField(L, 1, "jitterMs", v) && v >= 0 && v <= 500)
+        m.SetJitterDelayMs(v);
+    else if (NumberField(L, 1, "jitterDepth", v) && v >= 1 && v <= 8)
+        m.SetJitterDelayMs(v * 17.0);
     // facingSource: 1 = the hero's goal angle (default), 0 = its current direction
     if (NumberField(L, 1, "facingSource", v))
         m.SetFacingFromGoal(v != 0);
@@ -457,6 +532,33 @@ int L_OnlineInputConfigure(lua_State *L) {
     m.SetAxisConfig(cfg);
     lua_pushboolean(L, 1);
     return 1;
+}
+
+// OnlineInputSetRemote(playerId, slot) -> true | false, err   (a puppet exists: its frames go to that pad slot)
+int L_OnlineInputSetRemote(lua_State *L) {
+    if (lua_type(L, 1) != LUA_TNUMBER || lua_type(L, 2) != LUA_TNUMBER)
+        return PushFail(L, "OnlineInputSetRemote(playerId, slot)");
+    std::string error;
+    if (!input::InputModule::Instance().SetRemote(static_cast<uint8_t>(lua_tonumber(L, 1)),
+                                                  static_cast<int>(lua_tonumber(L, 2)), &error))
+        return PushFail(L, error);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+// OnlineInputRemoveRemote(playerId)
+int L_OnlineInputRemoveRemote(lua_State *L) {
+    if (lua_type(L, 1) == LUA_TNUMBER)
+        input::InputModule::Instance().RemoveRemote(static_cast<uint8_t>(lua_tonumber(L, 1)));
+    return 0;
+}
+
+// OnlineInputInject(playerId, on) -- per remote player (decision 8 gating: stalled, other map)
+int L_OnlineInputInject(lua_State *L) {
+    if (lua_type(L, 1) == LUA_TNUMBER)
+        input::InputModule::Instance().SetRemoteInject(static_cast<uint8_t>(lua_tonumber(L, 1)),
+                                                       lua_toboolean(L, 2) != 0);
+    return 0;
 }
 
 // OnlineInputCalibrate(on) -> true
@@ -477,26 +579,146 @@ int L_OnlineInputStats(lua_State *L) {
     SetBoolField(L, t, "inject", s.inject);
     SetBoolField(L, t, "calibrate", s.calibrate);
     SetNumberField(L, t, "slot", s.slot);
+    SetNumberField(L, t, "remoteCount", static_cast<double>(s.remotes.size()));
     SetNumberField(L, t, "playerId", s.localPlayerId);
     SetNumberField(L, t, "ticks", static_cast<double>(s.ticks));
     SetNumberField(L, t, "framesSent", static_cast<double>(s.framesCaptured));
     SetNumberField(L, t, "packetsSent", static_cast<double>(s.packetsSent));
     SetNumberField(L, t, "packetsReceived", static_cast<double>(s.packetsReceived));
     SetNumberField(L, t, "badPackets", static_cast<double>(s.badPackets));
-    SetNumberField(L, t, "framesReceived", static_cast<double>(s.jitter.pushed));
-    SetNumberField(L, t, "duplicates", static_cast<double>(s.jitter.duplicates));
-    SetNumberField(L, t, "late", static_cast<double>(s.jitter.late));
-    SetNumberField(L, t, "dropped", static_cast<double>(s.jitter.lost + s.jitter.skipped));
-    SetNumberField(L, t, "lost", static_cast<double>(s.jitter.lost));
-    SetNumberField(L, t, "skipped", static_cast<double>(s.jitter.skipped));
-    SetNumberField(L, t, "held", static_cast<double>(s.jitter.held));
-    SetNumberField(L, t, "played", static_cast<double>(s.jitter.played));
-    SetNumberField(L, t, "lastSeq", static_cast<double>(s.jitter.lastReceivedSeq));
-    SetNumberField(L, t, "lastPlayedSeq", static_cast<double>(s.jitter.lastPlayedSeq));
-    SetNumberField(L, t, "bufferDepth", static_cast<double>(s.jitter.depth));
+    SetNumberField(L, t, "unknownPlayer", static_cast<double>(s.unknownPlayer));
     SetNumberField(L, t, "injected", static_cast<double>(s.injected));
     SetBoolField(L, t, "echoConnected", s.echoConnected);
     SetStringField(L, t, "demoPhase", s.demoPhase);
+    // Sums over the remote players (0.3.x names kept for the logs).
+    input::JitterStats sum;
+    for (const auto &r : s.remotes) {
+        sum.pushed += r.jitter.pushed;
+        sum.duplicates += r.jitter.duplicates;
+        sum.late += r.jitter.late;
+        sum.lost += r.jitter.lost;
+        sum.merged += r.jitter.merged;
+        sum.stale += r.jitter.stale;
+        sum.held += r.jitter.held;
+        sum.played += r.jitter.played;
+        sum.depth = std::max(sum.depth, r.jitter.depth);
+    }
+    SetNumberField(L, t, "framesReceived", static_cast<double>(sum.pushed));
+    SetNumberField(L, t, "duplicates", static_cast<double>(sum.duplicates));
+    SetNumberField(L, t, "late", static_cast<double>(sum.late));
+    SetNumberField(L, t, "lost", static_cast<double>(sum.lost));
+    SetNumberField(L, t, "merged", static_cast<double>(sum.merged));
+    SetNumberField(L, t, "stale", static_cast<double>(sum.stale));
+    SetNumberField(L, t, "held", static_cast<double>(sum.held));
+    SetNumberField(L, t, "played", static_cast<double>(sum.played));
+    SetNumberField(L, t, "bufferDepth", static_cast<double>(sum.depth));
+    lua_createtable(L, 0, 4);
+    for (const auto &r : s.remotes) {
+        lua_createtable(L, 0, 20);
+        const int rt = lua_gettop(L);
+        SetNumberField(L, rt, "slot", r.slot);
+        SetBoolField(L, rt, "inject", r.inject);
+        SetNumberField(L, rt, "packets", static_cast<double>(r.packetsReceived));
+        SetNumberField(L, rt, "notInjecting", static_cast<double>(r.notInjecting));
+        SetNumberField(L, rt, "injected", static_cast<double>(r.injected));
+        SetNumberField(L, rt, "frames", static_cast<double>(r.jitter.pushed));
+        SetNumberField(L, rt, "played", static_cast<double>(r.jitter.played));
+        SetNumberField(L, rt, "merged", static_cast<double>(r.jitter.merged));
+        SetNumberField(L, rt, "held", static_cast<double>(r.jitter.held));
+        SetNumberField(L, rt, "lost", static_cast<double>(r.jitter.lost));
+        SetNumberField(L, rt, "stale", static_cast<double>(r.jitter.stale));
+        SetNumberField(L, rt, "duplicates", static_cast<double>(r.jitter.duplicates));
+        SetNumberField(L, rt, "late", static_cast<double>(r.jitter.late));
+        SetNumberField(L, rt, "depth", static_cast<double>(r.jitter.depth));
+        SetNumberField(L, rt, "presses", static_cast<double>(r.jitter.pressEdges));
+        SetNumberField(L, rt, "taps", static_cast<double>(r.jitter.taps));
+        SetNumberField(L, rt, "deferred", static_cast<double>(r.jitter.deferred));
+        SetNumberField(L, rt, "offsetMs", r.jitter.offsetMs);
+        SetNumberField(L, rt, "delayMs", r.jitter.delayMs);
+        SetNumberField(L, rt, "lastSeq", static_cast<double>(r.jitter.lastPlayedSeq));
+        lua_rawseti(L, -2, r.playerId);
+    }
+    lua_setfield(L, t, "remotes");
+    lua_createtable(L, 0, 8);
+    {
+        const int pt = lua_gettop(L);
+        SetNumberField(L, pt, "frames", static_cast<double>(s.perf.frames));
+        SetNumberField(L, pt, "windowMs", s.perf.windowMs);
+        SetNumberField(L, pt, "avgMs", s.perf.avgMs);
+        SetNumberField(L, pt, "p95Ms", s.perf.p95Ms);
+        SetNumberField(L, pt, "maxMs", s.perf.maxMs);
+        SetNumberField(L, pt, "over20", static_cast<double>(s.perf.over20));
+        SetNumberField(L, pt, "over33", static_cast<double>(s.perf.over33));
+    }
+    lua_setfield(L, t, "perf");
+    return 1;
+}
+
+// ---- dev fake players (loopback.flag only, input/FakePeer.h)
+
+// OnlineDevFakeInput{ slot, playerId, hz, pattern, periodMs, phase, tapEveryMs, tapButton } -> true | false, err
+int L_OnlineDevFakeInput(lua_State *L) {
+    std::string flag;
+    if (!ReadFlag("loopback", flag))
+        return PushFail(L, "dev only (loopback.flag)");
+    if (lua_type(L, 1) != LUA_TTABLE)
+        return PushFail(L, "argument must be a table");
+    input::FakePeerConfig c;
+    double v = 0;
+    if (NumberField(L, 1, "slot", v))
+        c.slot = static_cast<int>(v);
+    if (NumberField(L, 1, "playerId", v))
+        c.playerId = static_cast<uint8_t>(v);
+    if (NumberField(L, 1, "hz", v))
+        c.hz = v;
+    if (NumberField(L, 1, "periodMs", v))
+        c.periodMs = v;
+    if (NumberField(L, 1, "phase", v))
+        c.phase = v;
+    if (NumberField(L, 1, "stick", v) && v >= 0 && v <= 1)
+        c.stick = v;
+    if (NumberField(L, 1, "tapEveryMs", v))
+        c.tapEveryMs = v;
+    if (NumberField(L, 1, "tapButton", v))
+        c.tapButton = static_cast<int>(v);
+    lua_getfield(L, 1, "pattern");
+    if (lua_type(L, -1) == LUA_TSTRING)
+        c.pattern = lua_tostring(L, -1);
+    lua_pop(L, 1);
+    std::string error;
+    if (!input::StartFakePeer(c, error))
+        return PushFail(L, error);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+int L_OnlineDevFakeInputStop(lua_State *L) {
+    if (lua_type(L, 1) == LUA_TNUMBER)
+        input::StopFakePeer(static_cast<uint8_t>(lua_tonumber(L, 1)));
+    return 0;
+}
+
+int L_OnlineDevFakeInputDead(lua_State *L) {
+    if (lua_type(L, 1) == LUA_TNUMBER)
+        input::SetFakePeerDead(static_cast<uint8_t>(lua_tonumber(L, 1)), lua_toboolean(L, 2) != 0);
+    return 0;
+}
+
+// OnlineDevFakeInputStats() -> { [playerId] = { slot, hz, frames, packets, taps, dead } }
+int L_OnlineDevFakeInputStats(lua_State *L) {
+    const auto all = input::GetFakePeerStats();
+    lua_createtable(L, 0, 4);
+    for (const auto &s : all) {
+        lua_createtable(L, 0, 6);
+        const int t = lua_gettop(L);
+        SetNumberField(L, t, "slot", s.slot);
+        SetNumberField(L, t, "hz", s.hz);
+        SetNumberField(L, t, "frames", static_cast<double>(s.frames));
+        SetNumberField(L, t, "packets", static_cast<double>(s.packets));
+        SetNumberField(L, t, "taps", static_cast<double>(s.taps));
+        SetBoolField(L, t, "dead", s.dead);
+        lua_rawseti(L, -2, s.playerId);
+    }
     return 1;
 }
 
@@ -534,6 +756,12 @@ constexpr Fn kFunctions[] = {
     {"OnlineHost", L_OnlineHost},
     {"OnlineConnect", L_OnlineConnect},
     {"OnlineDisconnect", L_OnlineDisconnect},
+    {"OnlineDisconnectPeer", L_OnlineDisconnectPeer},
+    {"OnlineSayBye", L_OnlineSayBye},
+    {"OnlineRelayPeer", L_OnlineRelayPeer},
+    {"OnlineRelayHost", L_OnlineRelayHost},
+    {"OnlineSetLocalPlayer", L_OnlineSetLocalPlayer},
+    {"OnlineRelayStats", L_OnlineRelayStats},
     {"OnlineState", L_OnlineState},
     {"OnlineSend", L_OnlineSend},
     {"OnlinePoll", L_OnlinePoll},
@@ -553,6 +781,13 @@ constexpr Fn kFunctions[] = {
     {"OnlineInputConfigure", L_OnlineInputConfigure},
     {"OnlineInputCalibrate", L_OnlineInputCalibrate},
     {"OnlineInputStats", L_OnlineInputStats},
+    {"OnlineInputSetRemote", L_OnlineInputSetRemote},
+    {"OnlineInputRemoveRemote", L_OnlineInputRemoveRemote},
+    {"OnlineInputInject", L_OnlineInputInject},
+    {"OnlineDevFakeInput", L_OnlineDevFakeInput},
+    {"OnlineDevFakeInputStop", L_OnlineDevFakeInputStop},
+    {"OnlineDevFakeInputDead", L_OnlineDevFakeInputDead},
+    {"OnlineDevFakeInputStats", L_OnlineDevFakeInputStats},
     {"OnlineBackgroundRun", L_OnlineBackgroundRun},
     {"OnlineFocusInfo", L_OnlineFocusInfo},
 };
@@ -588,13 +823,15 @@ void Register(lua_State *L) {
     // Decision 11 item 5: when native code ends the guest session (the guest loads
     // its own save), the next Lua state must not restore it from the stash.
     save::SetGuestLeaveHook([](const std::string &why) {
-        for (const char *key : {"HadesOnline.Session", "HadesOnline.RemoteLoadout", "HadesOnline.SaveShare"})
+        for (const char *key : {"HadesOnline.Session", "HadesOnline.RemoteLoadout", "HadesOnline.RemoteLoadouts",
+                                "HadesOnline.SaveShare"})
             gStash.erase(key);
         Logf("[save] guest: stashed session, remote loadout and save-transfer state dropped (%s)", why.c_str());
     });
 }
 
 void Shutdown() {
+    input::StopAllFakePeers();
     input::InputModule::Instance().Shutdown();
     net::CloseAllSlots();
 }

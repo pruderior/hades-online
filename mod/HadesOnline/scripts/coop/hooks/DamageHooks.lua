@@ -8,7 +8,7 @@ local CoopPlayers = ModRequire "../CoopPlayers.lua"
 ---@type HeroContext
 local HeroContext = ModRequire "../HeroContext.lua"
 ---@type SecondPlayerUi
-local SecondPlayerUi = ModRequire "../SecondPlayerUI.lua"
+local SecondPlayerUi = CoopPlayers.LocalOnlyUi(ModRequire "../SecondPlayerUI.lua")
 ---@type HeroContextWrapper
 local HeroContextWrapper = ModRequire "../HeroContextWrapper.lua"
 ---@type HookUtils
@@ -36,7 +36,8 @@ function OnHit(args)
             return
         end
 
-        if Config.Debug.P2GodMode and isVictimPlayer and victim == CoopPlayers.GetHero(2) then
+        -- HadesOnline: every puppet (players 2..4); its health belongs to its owner's PC
+        if Config.Debug.P2GodMode and isVictimPlayer and victim ~= CoopPlayers.GetHero(1) then
             return
         end
 
@@ -60,7 +61,7 @@ function OnHit(args)
         if isVictimPlayer then
             if victim == CoopPlayers.GetMainHero() then
                 UpdateHealthUI()
-            elseif victim == CoopPlayers.GetHero(2) then
+            else
                 SecondPlayerUi.UpdateHealthUI()
             end
         end
