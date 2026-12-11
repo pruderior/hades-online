@@ -233,6 +233,12 @@ class SteamTransport final : public ITransport {
         if (!m_peers.empty() || m_listen)
             Logf("[steam-net] closed (%zu connection(s)%s)", m_peers.size(), m_listen ? ", listen socket" : "");
         m_peers.clear();
+        // 0.5.2: also the id table and the send backlog. A guest that left and joined again in the same
+        // process kept the old connection handle here and every send to "all peers" also went to it
+        // (EResult 8, about once per frame in the log; the new connection was not affected).
+        m_byId.clear();
+        m_backlog.clear();
+        m_backlogBytes = 0;
         m_listen = 0;
         {
             std::lock_guard lock(m_queueMutex);
