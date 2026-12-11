@@ -97,6 +97,10 @@ const char *StateName(int s) {
     return "other";
 }
 
+constexpr int kEResultLimitExceeded = 25; // k_EResultLimitExceeded: the connection's send buffer is full
+constexpr size_t kBacklogLimitBytes = 64u * 1024u * 1024u;
+std::atomic<uint64_t> gHeld{0};
+
 struct Outgoing {
     uint32_t peer = 0;
     bool reliable = false;
@@ -403,6 +407,65 @@ class SteamTransport final : public ITransport {
         gConnOwner.erase(h);
     }
 
+    // 0.5.1: a reliable message Steam could not take yet (send buffer full) waits here, in order.
+    void Hold(HSteamNetConnection h, const std::vector<uint8_t> &bytes) {
+        auto &q = m_backlog[h];
+        if (m_backlogBytes + bytes.size() > kBacklogLimitBytes) {
+            const uint64_t n = ++gSendFailed;
+            if (n <= 5 || n % 1000 == 0)
+                Logf("[steam-net] send backlog full (%zu bytes waiting): a reliable message of %zu bytes is DROPPED "
+                     "(%llu failures so far)",
+                     m_backlogBytes, bytes.size(), static_cast<unsigned long long>(n));
+            return;
+        }
+        if (q.empty()) {
+            const uint64_t n = ++gHeld;
+            if (n <= 5 || n % 100 == 0)
+                Logf("[steam-net] Steam's send buffer is full: reliable messages wait in order and go out as it "
+                     "drains (%llu time(s) so far)",
+                     static_cast<unsigned long long>(n));
+        }
+        m_backlogBytes += bytes.size();
+        q.push_back(bytes);
+    }
+
+    // Sends what waits, oldest first, until Steam's buffer is full again.
+    void FlushBacklog(const steam::Api *api) {
+        void *ns = steam::Sockets();
+        for (auto it = m_backlog.begin(); it != m_backlog.end();) {
+            auto &q = it->second;
+            if (m_peers.find(it->first) == m_peers.end()) {
+                for (const auto &b : q)
+                    m_backlogBytes -= b.size();
+                it = m_backlog.erase(it);
+                continue;
+            }
+            size_t sent = 0;
+            while (!q.empty()) {
+                const auto &b = q.front();
+                const int r = api->Ns_SendMessageToConnection(ns, it->first, b.data(), static_cast<uint32_t>(b.size()),
+                                                              steam::kSendReliableNoNagle, nullptr);
+                if (r == kEResultLimitExceeded)
+                    break;
+                if (r != steam::kEResultOK) {
+                    const uint64_t n = ++gSendFailed;
+                    if (n <= 5 || n % 1000 == 0)
+                        Logf("[steam-net] send of %zu waiting bytes (reliable) failed: EResult %d (%llu failures so far)",
+                             b.size(), r, static_cast<unsigned long long>(n));
+                }
+                m_backlogBytes -= b.size();
+                q.pop_front();
+                ++sent;
+            }
+            if (q.empty() && sent > 0)
+                Logf("[steam-net] send backlog drained (%zu message(s) sent late)", sent);
+            if (q.empty())
+                it = m_backlog.erase(it);
+            else
+                ++it;
+        }
+    }
+
     void SendNow(const steam::Api *api, const Outgoing &o) {
         void *ns = steam::Sockets();
         if (o.disconnect) {
@@ -416,8 +479,22 @@ class SteamTransport final : public ITransport {
         }
         const int flags = o.reliable ? steam::kSendReliableNoNagle : steam::kSendUnreliableNoNagle;
         auto one = [&](HSteamNetConnection h) {
+            // 0.5.1: reliable messages keep their order. While earlier ones wait for room in Steam's
+            // send buffer (512 KB; a 628 KB save in 21 chunks overflowed it between two PCs: chunks
+            // 15-18 were dropped with EResult 25), later ones queue behind them.
+            if (o.reliable) {
+                auto b = m_backlog.find(h);
+                if (b != m_backlog.end() && !b->second.empty()) {
+                    Hold(h, o.bytes);
+                    return;
+                }
+            }
             const int r = api->Ns_SendMessageToConnection(ns, h, o.bytes.data(), static_cast<uint32_t>(o.bytes.size()),
                                                           flags, nullptr);
+            if (r == kEResultLimitExceeded && o.reliable) {
+                Hold(h, o.bytes);
+                return;
+            }
             if (r != steam::kEResultOK) {
                 const uint64_t n = ++gSendFailed;
                 if (n <= 5 || n % 1000 == 0)
@@ -493,6 +570,7 @@ class SteamTransport final : public ITransport {
         for (HSteamNetConnection h : waiting)
             if (auto it = m_peers.find(h); it != m_peers.end())
                 TryAccept(api, it->second, now);
+        FlushBacklog(api);
         std::deque<Outgoing> batch;
         {
             std::lock_guard lock(m_queueMutex);
@@ -525,6 +603,9 @@ class SteamTransport final : public ITransport {
     std::map<HSteamNetConnection, Peer> m_peers;
     std::map<uint32_t, HSteamNetConnection> m_byId;
     uint32_t m_nextPeerId = 1;
+    // 0.5.1: reliable messages waiting for room in Steam's send buffer, per connection, in order
+    std::map<HSteamNetConnection, std::deque<std::vector<uint8_t>>> m_backlog;
+    size_t m_backlogBytes = 0;
 
     std::mutex m_queueMutex;
     std::deque<Outgoing> m_outgoing;
