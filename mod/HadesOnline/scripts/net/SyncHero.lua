@@ -9,7 +9,15 @@
 --     gamepad slot the puppet reads (coop/CoopControl.lua assigns it).
 --   * Loadout: weapon, aspect, keepsake, assist of the local hero are sent
 --     (reliable "Loadout") whenever they change; the puppet is (re)created with
---     the remote player's loadout.
+--     the remote player's loadout. Received loadouts are stored by Online.lua in
+--     every Lua state (decision 8). Re-equip rules (decision 8): nothing happens
+--     without a remote loadout that has a weapon (the default puppet stays);
+--     every loadout key is tried once (also when it fails); at most one
+--     re-equip per second.
+--   * Remote input is injected into the puppet only while the peer is not
+--     stalled (Session.peerStalled) and its latest HeroSnap is on this PC's map;
+--     otherwise the puppet's slot stays neutral (our own input and HeroSnaps are
+--     still sent).
 --   * HeroSnap: position, facing and health of the local hero at Sync.HeroSnapHz
 --     (unreliable). The receiver corrects the puppet's drift: nothing below the
 --     deadband, a fraction of the error per snapshot below TeleportDistance, a
@@ -32,11 +40,13 @@ local CORRECTION_DEADBAND = cfg.CorrectionDeadband or 24
 local CORRECTION_FACTOR = cfg.CorrectionFactor or 0.3
 local TELEPORT_DISTANCE = cfg.TeleportDistance or 300
 local LOADOUT_CHECK_MS = cfg.LoadoutCheckMs or 1000
+local REEQUIP_MIN_INTERVAL_MS = 1000 -- decision 8: at most one puppet re-equip per second
 local STATS_LOG_MS = 5000
-local REMOTE_LOADOUT_STASH = "HadesOnline.RemoteLoadout"
 
 local state = {
-	inputOn = false,
+	capture = false,
+	inject = false,
+	injectBlock = nil, -- why remote input is not injected now (logged once per change)
 	map = nil,
 	lastSnapSent = 0,
 	snapSeq = 0,
@@ -44,8 +54,11 @@ local state = {
 	remoteSnapNew = false,
 	lastLoadoutCheck = 0,
 	sentLoadoutKey = nil,
-	remoteLoadout = OnlineUnstash(REMOTE_LOADOUT_STASH),
-	stats = { sent = 0, recv = 0, smooth = 0, teleport = 0, skippedMap = 0, lastDrift = 0 },
+	-- Offline test only: the local loadout mirrored to the puppet. With a peer
+	-- the loadout comes from Online.RemoteLoadout().
+	offlineLoadout = nil,
+	lastReequipMs = -1e9,
+	stats = { sent = 0, recv = 0, smooth = 0, teleport = 0, skippedMap = 0, lastDrift = 0, reequips = 0 },
 	lastStatsLog = 0,
 }
 
@@ -53,9 +66,20 @@ local function log(fmt, ...)
 	OnlineLog(string.format("[sync] " .. fmt, ...))
 end
 
-local function LoadoutKey(lo)
-	if type(lo) ~= "table" then return "none" end
-	return table.concat({ tostring(lo.weapon), tostring(lo.aspect), tostring(lo.keepsake), tostring(lo.assist) }, "|")
+local LoadoutKey = Online.LoadoutKey
+
+-- Dev switch noloadout.flag (with demo/echo): the offline test does NOT mirror
+-- the local loadout, so the puppet sees "no remote loadout" exactly as on a real
+-- network before the peer's Loadout message arrived.
+local devNoLoadout = OnlineFlag("noloadout") ~= nil
+
+-- The loadout the puppet should have: the peer's, or in the offline test the
+-- mirrored local one (none with noloadout.flag).
+local function RemoteLoadout()
+	if Online.Session.offlineTest then
+		return state.offlineLoadout
+	end
+	return Online.RemoteLoadout()
 end
 
 local function LocalLoadout(hero)
@@ -86,8 +110,11 @@ end
 
 -- Used by coop/CoopPlayers.lua for every puppet hero it creates.
 -- Global function on purpose (functions are not saved; tables would be).
+-- The hero always records the loadout key it was made for (also when the remote
+-- loadout failed and the defaults were used), so ApplyLoadoutToPuppet tries
+-- every key only once.
 function HadesOnlineCreatePuppetHero(playerId, args)
-	local lo = playerId == 2 and SanitizeLoadout(state.remoteLoadout) or nil
+	local lo = playerId == 2 and SanitizeLoadout(RemoteLoadout()) or nil
 	if not lo or not lo.weapon then
 		return HeroEx.CreateFreshHero(args)
 	end
@@ -104,26 +131,40 @@ function HadesOnlineCreatePuppetHero(playerId, args)
 	upgrades[lo.weapon] = { Index = lo.aspect }
 	local ok, hero = pcall(HeroEx.CreateFreshHero, remoteArgs)
 	upgrades[lo.weapon] = saved
+	local key = LoadoutKey(lo)
 	if not ok then
-		log("puppet hero with remote loadout failed (%s); using defaults", tostring(hero))
-		return HeroEx.CreateFreshHero(args)
+		log("puppet hero with remote loadout %s failed (%s); using defaults (not retried)", key, tostring(hero))
+		hero = HeroEx.CreateFreshHero(args)
+	else
+		log("puppet hero created with remote loadout %s", key)
 	end
-	hero.HadesOnlineLoadout = LoadoutKey(lo)
-	log("puppet hero created with remote loadout %s", hero.HadesOnlineLoadout)
+	hero.HadesOnlineLoadout = key
 	return hero
 end
 
+-- Called every tick (network and offline test alike). Cheap when nothing changes.
 local function ApplyLoadoutToPuppet()
 	local puppet = CoopPlayers.GetHero(2)
 	if not puppet or not puppet.ObjectId or puppet.IsDead then return end
-	local key = LoadoutKey(SanitizeLoadout(state.remoteLoadout))
+	-- No remote loadout with a weapon (none received yet, or not valid on this
+	-- PC): keep the default puppet. 0.2.0 re-created it every frame here.
+	local lo = SanitizeLoadout(RemoteLoadout())
+	if not lo or not lo.weapon then return end
+	local key = LoadoutKey(lo)
 	if puppet.HadesOnlineLoadout == key then return end
+	local t = OnlineTimeMs()
+	if t - state.lastReequipMs < REEQUIP_MIN_INTERVAL_MS then return end
+	state.lastReequipMs = t
+	-- Record the key on the current hero first: whatever fails below, this key
+	-- is not tried again.
+	puppet.HadesOnlineLoadout = key
 	local unit = puppet.ObjectId
 	local oldWeapon = HeroEx.GetWeapon(puppet)
 	local hero = HadesOnlineCreatePuppetHero(2, {
 		keepsake = GameState.LastAwardTrait, assist = GameState.LastAssistTrait,
 		weaponName = WeaponSets.HeroMeleeWeapons[1], weaponVariant = 1,
 	})
+	hero.HadesOnlineLoadout = key
 	CoopPlayers.PlayerUnitIdToHero[unit] = hero
 	CoopPlayers.CoopHeroes[2] = hero
 	CurrentRun.Hero2 = hero
@@ -133,13 +174,20 @@ local function ApplyLoadoutToPuppet()
 	HeroContext.RunWithHeroContext(hero, GameModifed.SetupAdditional, CurrentRun, nil, hero, unit)
 	SetUntargetable { Id = unit }
 	SetUnitProperty { DestinationId = unit, Property = "FriendlyToPlayer", Value = true }
-	log("puppet re-equipped: %s -> %s", tostring(oldWeapon), key)
+	state.stats.reequips = state.stats.reequips + 1
+	log("puppet re-equipped: %s -> %s (re-equip #%d)", tostring(oldWeapon), key, state.stats.reequips)
 	return true
 end
 
-local function SetInput(on)
-	if on == state.inputOn then return end
-	if on then
+-- capture: this PC's input is sent to the peer; inject: the peer's frames drive
+-- the puppet. With inject off the engine leaves the puppet's virtual slot
+-- neutral (sticks centred, no buttons), and frames that arrive meanwhile are
+-- dropped natively; turning inject on again restarts the jitter buffer, so no
+-- old input is replayed.
+local function SetInput(capture, inject)
+	inject = inject and capture
+	if capture == state.capture and inject == state.inject then return end
+	if capture and not state.capture then
 		local i = Online.Config.Input
 		local ok, err = OnlineInputConfigure {
 			slot = i.VirtualSlot or 3,
@@ -151,11 +199,41 @@ local function SetInput(on)
 		}
 		if not ok then log("OnlineInputConfigure failed: %s", tostring(err)) end
 	end
-	OnlineInputEnable(on, on)
-	state.inputOn = on
+	OnlineInputEnable(capture, inject)
+	local wasCapture = state.capture
+	state.capture, state.inject = capture, inject
 	local s = OnlineInputStats()
-	log("remote input %s (source %s, slot %s, player id %s, hook %s)", on and "ON" or "OFF", tostring(s.source),
-		tostring(s.slot), tostring(s.playerId), tostring(s.hooked))
+	if capture ~= wasCapture then
+		log("remote input %s (source %s, slot %s, player id %s, hook %s)%s", capture and "ON" or "OFF",
+			tostring(s.source), tostring(s.slot), tostring(s.playerId), tostring(s.hooked),
+			capture and not inject and "; not injected into the puppet yet" or "")
+	else
+		log("remote input into the puppet %s", inject and "resumed" or "paused (puppet slot neutral)")
+	end
+end
+
+-- Why the peer's input must not drive the puppet right now (nil = inject).
+-- Decision 8: not while the peer is stalled (its frames stop; holding the last
+-- one would keep it running/attacking), not while its latest HeroSnap is on
+-- another map or none arrived yet (room sync is M2).
+local function InjectBlockReason(session)
+	if session.peerStalled then return "peer stalled" end
+	local snap = state.remoteSnap
+	if not snap then return "no HeroSnap from the peer yet" end
+	if snap.map == nil or snap.map ~= state.map then
+		return string.format("peer on map %s, this PC on %s", tostring(snap.map), tostring(state.map))
+	end
+	return nil
+end
+
+local function UpdateInjectBlock(reason)
+	if reason == state.injectBlock then return end
+	if reason then
+		log("remote input not injected into the puppet: %s", reason)
+	else
+		log("remote input injected into the puppet again (was: %s)", tostring(state.injectBlock))
+	end
+	state.injectBlock = reason
 end
 
 local function CorrectPuppet(puppetUnit, snap)
@@ -224,10 +302,10 @@ local function OfflineTick(me, puppetUnit)
 		offline.lastStats = t
 		local s = OnlineInputStats()
 		log("offline map %s; snaps %d applied %d; corrections smooth %d teleport %d, last drift %.0f; input sent %d "
-			.. "packets %d/%d recv %d injected %d lost %d skipped %d held %d late %d dup %d depth %d",
+			.. "packets %d/%d recv %d injected %d lost %d skipped %d held %d late %d dup %d depth %d; puppet re-equips %d",
 			tostring(state.map), state.stats.sent, state.stats.recv, state.stats.smooth, state.stats.teleport,
 			state.stats.lastDrift, s.framesSent, s.packetsSent, s.packetsReceived, s.framesReceived, s.injected,
-			s.lost, s.skipped, s.held, s.late, s.duplicates, s.bufferDepth)
+			s.lost, s.skipped, s.held, s.late, s.duplicates, s.bufferDepth, state.stats.reequips)
 	end
 end
 
@@ -305,27 +383,46 @@ function SyncHero.Tick()
 	-- hero units are gone, so nothing is captured, injected or corrected until a
 	-- map loads again.
 	if state.atMainMenu then
-		SetInput(false)
+		SetInput(false, false)
 		return
 	end
 
-	SetInput(connected and puppetUnit ~= nil)
+	local active = connected and puppetUnit ~= nil
+	if not active then
+		SetInput(false, false)
+	elseif session.offlineTest then
+		SetInput(true, true)
+	else
+		local reason = InjectBlockReason(session)
+		UpdateInjectBlock(reason)
+		SetInput(true, reason == nil)
+	end
 	if not connected then return end
 	if puppetUnit then
 		local ok, err = pcall(DisablePuppetAutoLock, puppet, puppetUnit, me, false)
 		if not ok then log("auto-lock check failed: %s", tostring(err)) end
 	end
 	if session.offlineTest then
-		-- Echo/demo: the puppet mirrors this PC's loadout (the same path a received
-		-- "Loadout" message takes), so both heroes fire the same weapons.
 		local t = OnlineTimeMs()
-		if me and puppetUnit and t - state.lastLoadoutCheck >= LOADOUT_CHECK_MS then
+		if devNoLoadout then
+			-- noloadout.flag: nothing is mirrored; ApplyLoadoutToPuppet runs every
+			-- tick exactly as in the network branch below.
+			if not state.noLoadoutLogged then
+				state.noLoadoutLogged = true
+				log("offline test with noloadout.flag: the local loadout is NOT mirrored (no remote loadout); "
+					.. "re-equip check every tick as with a peer")
+			end
+		elseif me and puppetUnit and t - state.lastLoadoutCheck >= LOADOUT_CHECK_MS then
+			-- Echo/demo: the puppet mirrors this PC's loadout (the same path a
+			-- received "Loadout" message takes), so both heroes fire the same weapons.
 			state.lastLoadoutCheck = t
 			local lo = LocalLoadout(me)
-			if LoadoutKey(lo) ~= LoadoutKey(state.remoteLoadout) then
-				state.remoteLoadout = lo
+			if LoadoutKey(lo) ~= LoadoutKey(state.offlineLoadout) then
+				state.offlineLoadout = lo
 				log("offline test: puppet mirrors the local loadout %s", LoadoutKey(lo))
 			end
+		end
+		if puppetUnit then
 			local ok, changed = pcall(ApplyLoadoutToPuppet)
 			if not ok then
 				log("offline test: re-equip failed: %s", tostring(changed))
@@ -369,7 +466,10 @@ function SyncHero.Tick()
 
 	-- incoming
 	if puppetUnit then
-		if ApplyLoadoutToPuppet() then
+		local ok, changed = pcall(ApplyLoadoutToPuppet)
+		if not ok then
+			log("puppet re-equip failed: %s", tostring(changed))
+		elseif changed then
 			pcall(DisablePuppetAutoLock, CoopPlayers.GetHero(2) or puppet, puppetUnit, me, true)
 		end
 		if state.remoteSnapNew and state.remoteSnap then
@@ -382,10 +482,10 @@ function SyncHero.Tick()
 		state.lastStatsLog = t
 		local s = OnlineInputStats()
 		log("map %s; HeroSnap sent %d recv %d; corrections smooth %d teleport %d (other map %d), last drift %.0f; "
-			.. "input sent %d recv %d injected %d dropped %d depth %d; RTT %s ms",
+			.. "input sent %d recv %d injected %d dropped %d depth %d; RTT %s ms; peer %s; re-equips %d",
 			tostring(state.map), state.stats.sent, state.stats.recv, state.stats.smooth, state.stats.teleport,
 			state.stats.skippedMap, state.stats.lastDrift, s.framesSent, s.framesReceived, s.injected, s.dropped,
-			s.bufferDepth, tostring(session.rttMs))
+			s.bufferDepth, tostring(session.rttMs), session.peerStalled and "STALLED" or "ok", state.stats.reequips)
 	end
 end
 
@@ -453,22 +553,26 @@ end
 function SyncHero.Init()
 	Online.Handlers.HeroSnap = function(d)
 		if d.p ~= Online.RemotePlayerId() then return end
-		if state.remoteSnap and d.seq and state.remoteSnap.seq and d.seq <= state.remoteSnap.seq then return end
+		-- Drop reordered/duplicate snapshots. The peer's sequence restarts at 1 when
+		-- its Lua state is rebuilt (it loads a save): a lower number after a silence
+		-- of more than a second is a restart, not an old packet.
+		local t = OnlineTimeMs()
+		local prev = state.remoteSnap
+		if prev and d.seq and prev.seq and d.seq <= prev.seq and t - (state.remoteSnapAt or 0) < 1000 then return end
+		state.remoteSnapAt = t
 		state.remoteSnap = d
 		state.remoteSnapNew = true
 		state.stats.recv = state.stats.recv + 1
 	end
-	Online.Handlers.Loadout = function(d)
-		if d.p ~= Online.RemotePlayerId() then return end
-		state.remoteLoadout = { weapon = d.weapon, aspect = d.aspect, keepsake = d.keepsake, assist = d.assist }
-		OnlineStash(REMOTE_LOADOUT_STASH, state.remoteLoadout)
-		log("received remote loadout %s", LoadoutKey(state.remoteLoadout))
-	end
+	-- "Loadout" is handled by Online.lua in every Lua state (decision 8).
 	local previous = Online.OnSessionState
 	Online.OnSessionState = function(session, old, new)
 		if previous then previous(session, old, new) end
 		if new == "Connected" then state.sentLoadoutKey = nil end
-		if new ~= "Connected" then SetInput(false) end
+		if new ~= "Connected" then
+			SetInput(false, false)
+			state.remoteSnap = nil
+		end
 	end
 	Online.Deferred.WhenDefined("map tracking", { "OnAnyLoad" }, function()
 		OnAnyLoad {

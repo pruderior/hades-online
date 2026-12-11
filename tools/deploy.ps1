@@ -4,6 +4,8 @@
 # what a previous run installed.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\deploy.ps1 [-GameDir <dir>]
 #              [-SelfTest] [-Demo | -Echo [-EchoDelayMs 120] [-EchoLossPct 0] [-EchoSnap]] [-Calibrate] [-MenuTest]
+#              [-NoLoadout]   (with -Demo or -Echo: the offline test does not mirror the local loadout to the
+#                            puppet, i.e. the "no remote loadout yet" path of a real network session)
 #              [-SlotGuard] [-Goto RoomPreRun]   (goto: in the Online gamemode, switch from the House to that map once)
 #              [-SaveTest [-SaveTestDelayS 8]]   (savetest: in the Online gamemode, once, N s after a House map loaded,
 #                            re-enter it through the door function = the game's own save + load)
@@ -22,7 +24,8 @@
 #   <Game>\Content\Mods\TN_MainMenuAPI\*                          (HadesMainMenuAPI bin)
 #   <Game>\Content\Mods\HadesOnline\HadesOnline.dll + mod\HadesOnline\** (init.lua, config.lua,
 #                                                                  meta.sjson, scripts\coop\**, scripts\net\**)
-#   <Game>\Content\Mods\HadesOnline\{selftest,demo,echo,calibrate,menutest,slotguard}.flag   (dev switches, only if asked)
+#   <Game>\Content\Mods\HadesOnline\{selftest,demo,echo,noloadout,calibrate,menutest,slotguard,goto,savetest}.flag
+#                                                                  (dev switches, only if asked)
 #   Every dev switch except selftest also turns on the native save-slot guard (slot 1 is never written).
 #   <Game>\Content\Mods\HadesOnline.deploy-manifest.json           (what we installed; used by -Uninstall)
 #
@@ -45,6 +48,7 @@ param(
     [int]$EchoDelayMs = 120,
     [int]$EchoLossPct = 0,
     [switch]$EchoSnap,
+    [switch]$NoLoadout,
     [switch]$SlotGuard,
     [string]$Goto = '',
     [switch]$Calibrate,
@@ -59,6 +63,9 @@ param(
 $ErrorActionPreference = 'Stop'
 
 if ($Demo -and $Echo) { throw '-Demo and -Echo are exclusive (demo.flag wins in the game)' }
+if ($NoLoadout -and -not ($Demo -or $Echo)) {
+    Write-Warning '-NoLoadout only changes the offline test (-Demo or -Echo); alone it only arms the save-slot guard'
+}
 
 function Find-HadesDir {
     $candidates = @('C:\Program Files (x86)\Steam\steamapps\common\Hades')
@@ -181,12 +188,13 @@ foreach ($variant in 'x64', 'x64Vk') {
 Add-Tree $menuApiDir 'Content\Mods\TN_MainMenuAPI'
 Add-File $onlineDll 'Content\Mods\HadesOnline\HadesOnline.dll'
 # The mod tree; *.flag files are dev switches and only come from the switches below.
-Add-Tree $onlineDir 'Content\Mods\HadesOnline' @('selftest.flag', 'demo.flag', 'echo.flag', 'calibrate.flag', 'menutest.flag', 'slotguard.flag', 'goto.flag', 'savetest.flag')
+Add-Tree $onlineDir 'Content\Mods\HadesOnline' @('selftest.flag', 'demo.flag', 'echo.flag', 'calibrate.flag', 'menutest.flag', 'slotguard.flag', 'goto.flag', 'savetest.flag', 'noloadout.flag')
 
 $flags = [ordered]@{}
 if ($SelfTest) { $flags['selftest'] = 'run the HadesOnline loopback self-test once per game start' }
 if ($Demo) { $flags['demo'] = 'demo driver feeds the puppet''s virtual gamepad slot (dev switch)' }
 if ($Echo) { $flags['echo'] = "delay_ms=$EchoDelayMs loss_pct=$EchoLossPct port=27019" + $(if ($EchoSnap) { ' snap=1' } else { '' }) }
+if ($NoLoadout) { $flags['noloadout'] = 'offline test: the puppet does NOT mirror the local loadout (no remote loadout, dev switch)' }
 if ($Goto) { $flags['goto'] = $Goto }
 if ($SlotGuard) { $flags['slotguard'] = 'dev save-slot guard only (also implied by every other dev switch)' }
 if ($Calibrate) { $flags['calibrate'] = 'log slot 0 gamepad changes and synthesized frames (dev switch)' }

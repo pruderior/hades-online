@@ -141,6 +141,7 @@ class InputModule {
     uint64_t m_ticks = 0, m_packetsSent = 0, m_packetsReceived = 0, m_badPackets = 0, m_injected = 0;
     uint64_t m_lastLogMs = 0, m_lastLogTicks = 0;
     bool m_warnedSlotClash = false;
+    uint64_t m_loggedBursts = 0;
     Frame m_lastInjected{};
     bool m_lastInjectedValid = false;
 

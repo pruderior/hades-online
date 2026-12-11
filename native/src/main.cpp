@@ -216,7 +216,7 @@ void FirstLuaStateInit() {
         input.SetCalibrate(true);
     // Dev-only save-slot guard: whenever any dev switch is present (automated
     // tests), slot 1 (the user's real save) must never be written or chosen.
-    for (const char *flag : {"demo", "echo", "calibrate", "menutest", "slotguard", "goto", "savetest"}) {
+    for (const char *flag : {"demo", "echo", "calibrate", "menutest", "slotguard", "goto", "savetest", "noloadout"}) {
         if (ho::lua::ReadFlag(flag, content)) {
             ho::dev::InstallSlotGuard(&Resolve);
             break;

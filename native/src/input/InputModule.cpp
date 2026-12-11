@@ -43,6 +43,7 @@ void InputModule::Enable(bool capture, bool inject) {
              ToString(m_source), m_slot);
     if (inject && !m_inject) {
         m_jitter.Reset();
+        m_loggedBursts = m_jitter.Stats().bursts;
         m_demoStartMs = 0;
     }
     if (capture && !m_capture) {
@@ -209,8 +210,18 @@ void InputModule::Inject(GamePadStateLayout &state, const LocalInput *local, uin
         if (changed)
             Logf("[demo] cycle %u phase %d '%s' starts at t=%.3f s (slot %d)", m_demo.Cycle(), m_demo.PhaseIndex(),
                  m_demo.PhaseName(), (nowMs - m_demoStartMs) / 1000.0, m_slot);
-    } else if (!m_jitter.Pop(f)) {
-        return; // nothing received yet: leave the slot as the engine cleared it
+    } else {
+        const bool popped = m_jitter.Pop(f);
+        const auto &js = m_jitter.Stats();
+        if (js.bursts != m_loggedBursts) {
+            m_loggedBursts = js.bursts;
+            Logf("[input] burst of queued input (game loop was paused?): jumped to the newest frame seq %u, %llu stale "
+                 "frames discarded so far in %llu burst(s), their buttons not replayed",
+                 popped ? f.seq : 0u, static_cast<unsigned long long>(js.burstDropped),
+                 static_cast<unsigned long long>(js.bursts));
+        }
+        if (!popped)
+            return; // nothing received yet: leave the slot as the engine cleared it
     }
     InjectIntoSlot(state, m_slot, f, m_axes);
     ++m_injected;
@@ -319,6 +330,7 @@ void InputModule::ResetForTest() {
     m_ticks = m_packetsSent = m_packetsReceived = m_badPackets = m_injected = 0;
     m_lastLogMs = m_lastLogTicks = 0;
     m_warnedSlotClash = false;
+    m_loggedBursts = 0;
     m_droppedButtons = 0;
     m_facingFromGoal = true;
 }

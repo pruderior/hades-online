@@ -4,7 +4,8 @@
 //   1. codec: exact msgpack bytes for known values, Lua round-trips, malformed
 //      and random input must be rejected without crashing;
 //   2. transport: two ENet transports on 127.0.0.1 exchange bytes (ordering,
-//      both directions, disconnect detection, port-in-use error);
+//      both directions, disconnect detection, port-in-use error); 2b. a full
+//      incoming queue drops only unreliable messages (decision 8);
 //   3. the mod's own SelfTest.lua, run against the same Online* bindings the
 //      game gets;
 //   0. the engine-Lua shim: binding by symbol name (all-or-nothing), using a
@@ -34,6 +35,7 @@
 #include "lua/LuaBindings.h"
 #include "lua/LuaCodec.h"
 #include "net/ITransport.h"
+#include "net/Slots.h"
 
 namespace {
 int gFailures = 0;
@@ -343,6 +345,144 @@ void TestTransport() {
              lonely->GetLastError().c_str());
 }
 
+// Decision 8: while the game's main loop is paused nobody polls. A full queue
+// drops only unreliable-channel messages; reliable messages and
+// connect/disconnect events are never dropped (transport queue and slot queue).
+class FakeTransport final : public ho::net::ITransport {
+  public:
+    std::vector<ho::net::NetEvent> queued;
+    bool Host(uint16_t, size_t, const std::string &) override { return true; }
+    bool Connect(const std::string &, uint16_t) override { return true; }
+    bool Send(uint32_t, uint8_t, bool, std::vector<uint8_t>) override { return true; }
+    size_t Poll(std::vector<ho::net::NetEvent> &out) override {
+        const size_t n = queued.size();
+        for (auto &e : queued)
+            out.push_back(std::move(e));
+        queued.clear();
+        return n;
+    }
+    void Close() override {}
+    ho::net::TransportState GetState() const override { return ho::net::TransportState::Connected; }
+    std::string GetLastError() const override { return {}; }
+};
+
+void TestQueuePolicy() {
+    ho::Log::Write("[2b] incoming queue full: only unreliable messages are dropped");
+    using namespace ho::net;
+    // (a) ENet transport with an incoming limit of 20; the host does not poll
+    // (its game loop is "paused") while the client sends 300 unreliable and 30
+    // reliable messages, then disconnects.
+    {
+        auto host = CreateEnetTransport(20);
+        auto client = CreateEnetTransport();
+        Check(host->Host(27033, 2, "127.0.0.1"), "queue test host");
+        Check(client->Connect("127.0.0.1", 27033), "queue test connect");
+        const ULONGLONG d = GetTickCount64() + 3000;
+        while (GetTickCount64() < d && client->GetState() != TransportState::Connected)
+            Sleep(2);
+        for (int i = 0; i < 300; ++i) {
+            client->Send(kAllPeers, kChannelUnreliable, false, {0x01, static_cast<uint8_t>(i)});
+            if (i % 10 == 0) {
+                const uint8_t r = static_cast<uint8_t>(i / 10);
+                client->Send(kAllPeers, kChannelReliable, true, {0x02, r});
+            }
+            if (i % 30 == 0)
+                Sleep(5);
+        }
+        Sleep(300);
+        client->Close(); // disconnect event after the queue is long full
+        Sleep(300);
+        std::vector<NetEvent> got;
+        host->Poll(got);
+        int unreliable = 0, reliable = 0, connects = 0, disconnects = 0;
+        bool ordered = true;
+        for (const auto &e : got) {
+            if (e.type == NetEvent::Type::Connected)
+                ++connects;
+            else if (e.type == NetEvent::Type::Disconnected)
+                ++disconnects;
+            else if (e.channel == kChannelReliable) {
+                ordered = ordered && e.data.size() == 2 && e.data[1] == reliable;
+                ++reliable;
+            } else
+                ++unreliable;
+        }
+        const bool lastIsDisconnect = !got.empty() && got.back().type == NetEvent::Type::Disconnected;
+        Check(connects == 1 && disconnects == 1 && lastIsDisconnect, "connect and disconnect events kept");
+        Check(reliable == 30 && ordered, "all 30 reliable messages kept, in order (got " + std::to_string(reliable) + ")");
+        Check(unreliable <= 20 && host->DroppedIncoming() > 0, "unreliable messages dropped beyond the limit");
+        ho::Logf("  %s: limit 20, nobody polling: kept %d connect, %d/30 reliable (ordered %d), %d unreliable, "
+                 "%d disconnect; %llu unreliable dropped",
+                 (connects == 1 && disconnects == 1 && reliable == 30 && ordered) ? "ok" : "FAIL", connects, reliable,
+                 ordered ? 1 : 0, unreliable, disconnects, static_cast<unsigned long long>(host->DroppedIncoming()));
+        host->Close();
+    }
+    // (b) slot pending queue (PumpSlot with Lua not polling), fake transport
+    {
+        FakeTransport *fake = nullptr;
+        CloseAllSlots();
+        SetTransportFactory([&fake]() {
+            auto t = std::make_unique<FakeTransport>();
+            fake = t.get();
+            return t;
+        });
+        SetPendingLimitForTest(10);
+        SlotTransport(2);
+        if (!fake) {
+            Check(false, "fake transport not created");
+            return;
+        }
+        const uint64_t dropped0 = PendingDropped();
+        auto msg = [](uint8_t channel, uint8_t v) {
+            NetEvent e;
+            e.type = NetEvent::Type::Message;
+            e.peer = 1;
+            e.channel = channel;
+            e.data = {0xa1, v}; // msgpack fixstr, never the raw input tag
+            return e;
+        };
+        NetEvent c;
+        c.type = NetEvent::Type::Connected;
+        c.peer = 1;
+        fake->queued.push_back(c);
+        for (int round = 0; round < 5; ++round) { // five frames of the input hook, Lua not polling
+            for (int i = 0; i < 20; ++i)
+                fake->queued.push_back(msg(kChannelUnreliable, static_cast<uint8_t>(i)));
+            fake->queued.push_back(msg(kChannelReliable, static_cast<uint8_t>(round)));
+            PumpSlot(2);
+        }
+        NetEvent dc;
+        dc.type = NetEvent::Type::Disconnected;
+        dc.peer = 1;
+        fake->queued.push_back(dc);
+        std::vector<NetEvent> out;
+        TakeSlotEvents(2, out);
+        int rel = 0, unrel = 0;
+        bool ordered = true;
+        for (const auto &e : out) {
+            if (e.type != NetEvent::Type::Message)
+                continue;
+            if (e.channel == kChannelReliable) {
+                ordered = ordered && e.data[1] == rel;
+                ++rel;
+            } else {
+                ++unrel;
+            }
+        }
+        const bool ok = out.size() >= 2 && out.front().type == NetEvent::Type::Connected &&
+                        out.back().type == NetEvent::Type::Disconnected && rel == 5 && ordered && unrel <= 10 &&
+                        PendingDropped() - dropped0 == 100 - static_cast<uint64_t>(unrel);
+        Check(ok, "slot pending queue: control events and reliable kept, unreliable dropped when full");
+        ho::Logf("  %s: slot queue limit 10: connect first, %d/5 reliable in order, %d unreliable kept, %llu dropped, "
+                 "disconnect last",
+                 ok ? "ok" : "FAIL", rel, unrel, static_cast<unsigned long long>(PendingDropped() - dropped0));
+        CloseSlot(2);
+        CloseAllSlots();
+        SetPendingLimitForTest(0);
+        SetTransportFactory(nullptr);
+    }
+}
+
 void TestLuaSelfTest(const std::string &path) {
     ho::Logf("[3] mod SelfTest.lua (%s)", path.c_str());
     lua_State *L = luaL_newstate();
@@ -382,6 +522,7 @@ int main(int argc, char **argv) {
     TestShim();
     TestCodec();
     TestTransport();
+    TestQueuePolicy();
     TestLuaSelfTest(selfTest);
     ho::test::TestInput();
     ho::test::TestSession(std::string(HO_MOD_DIR) + "/scripts/net/Session.lua");

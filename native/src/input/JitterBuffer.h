@@ -16,7 +16,11 @@
 //   * an empty buffer repeats (holds) the last frame: held buttons stay held;
 //     while holding for a gap, the facing (decision 7) is taken from the
 //     newest buffered frame; skipped frames never overwrite a newer facing;
-//   * a seq far behind/ahead of the expected one (sender restarted) resets.
+//   * a seq far behind/ahead of the expected one (sender restarted) resets;
+//   * a burst (more than maxDepth + 30 frames queued at once: our main loop was
+//     paused while the peer kept sending, DESIGN.md 6.1 decision 8) jumps to the
+//     newest targetDepth frames; the stale frames' buttons are discarded, not
+//     merged, so no old input is replayed.
 #pragma once
 
 #include <cstdint>
@@ -36,6 +40,8 @@ struct JitterStats {
     uint64_t lost = 0;       // seqs skipped because they never arrived
     uint64_t skipped = 0;    // frames dropped to catch up (buttons merged)
     uint64_t resets = 0;
+    uint64_t bursts = 0;       // bursts after a pause (jumped to the newest frames)
+    uint64_t burstDropped = 0; // stale frames discarded by those jumps (also in skipped)
     uint32_t lastPlayedSeq = 0;
     uint32_t lastReceivedSeq = 0;
     size_t depth = 0;

@@ -17,9 +17,13 @@ std::array<Slot, kSlotCount> gSlots;
 RawSink gRawSink;
 std::function<std::unique_ptr<ITransport>()> gFactory;
 
-constexpr size_t kMaxPending = 65536;
+size_t gPendingLimit = kDefaultIncomingLimit;
+uint64_t gPendingDropped = 0;
 
 } // namespace
+
+void SetPendingLimitForTest(size_t limit) { gPendingLimit = limit ? limit : kDefaultIncomingLimit; }
+uint64_t PendingDropped() { return gPendingDropped; }
 
 bool ValidSlot(int slot) { return slot >= 1 && slot <= kSlotCount; }
 
@@ -46,8 +50,14 @@ void PumpSlot(int slot) {
                 gRawSink(slot, e.peer, e.data.data(), e.data.size());
             continue;
         }
-        if (s.pending.size() < kMaxPending)
-            s.pending.push_back(std::move(e));
+        // Same policy as the transport queue (net/ITransport.h DroppableWhenFull):
+        // the input hook pumps every frame, but Lua may not poll (main menu
+        // without native tick, loading), so only unreliable messages are dropped.
+        if (s.pending.size() >= gPendingLimit && DroppableWhenFull(e)) {
+            ++gPendingDropped;
+            continue;
+        }
+        s.pending.push_back(std::move(e));
     }
 }
 

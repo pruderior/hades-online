@@ -45,6 +45,12 @@ void SetRawSink(RawSink sink);
 // Test hook: replace the factory used for new slot transports.
 void SetTransportFactory(std::function<std::unique_ptr<ITransport>()> factory);
 
+// Pending (non-raw) events per slot are limited like the transport queue:
+// when full, only unreliable messages are dropped (ITransport.h). Test hook to
+// shrink the limit (0 = default), and the number dropped so far.
+void SetPendingLimitForTest(size_t limit);
+uint64_t PendingDropped();
+
 void CloseSlot(int slot);
 void CloseAllSlots();
 

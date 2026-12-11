@@ -20,6 +20,9 @@ Log: `<Documents>\Saved Games\Hades\HadesOnline.log` (on the dev PC
    powershell -NoProfile -ExecutionPolicy Bypass -File tools\deploy.ps1 [-Demo | -Echo -EchoDelayMs 150 [-EchoLossPct 10]] [-Calibrate]
    ```
    `deploy.ps1` without switches removes every `*.flag` again (end state).
+   `-NoLoadout` (with `-Demo`/`-Echo`): the offline test does not mirror the local
+   loadout, i.e. the puppet sees "no remote loadout yet" as on a real network
+   (0.2.1 regression check: no `puppet re-equipped` line at all).
 3. Start `x64\Hades.exe` (working directory `x64`). Expected startup lines:
    ```
    [shim] engine Lua API: all 33 symbols resolved from the engine PDB
@@ -151,7 +154,12 @@ Enable: `deploy.ps1 -Calibrate` (can be combined with `-Echo`).
 ## D. Two-PC session (exact steps; both PCs, about 30 minutes)
 
 PC 1 = host, PC 2 = guest. Both: Steam running, Hades V1.38290, no dev switches,
-the same package `dist\HadesOnline-0.2.0.zip` (`HadesOnline 0.2.0 loaded` in the log).
+the same package `dist\HadesOnline-0.2.1.zip` (`HadesOnline 0.2.1 loaded` in the log;
+0.2.0 and 0.2.1 refuse each other with `mod version mismatch`).
+Keep the Hades window of both PCs in the foreground while connecting: a window in
+the background stops the game's main loop (decision 8). A guest waiting more than
+3 s sees `Reached the host, waiting for its answer... The host's game window may be
+in the background`; it gives up after 60 s.
 Log lines below are from `Documents\Saved Games\Hades\HadesOnline.log`; note the
 clock time of every step.
 
@@ -179,9 +187,10 @@ clock time of every step.
    * `the host refused us`: reason in brackets.
 7. **Both: pick the agreed slot.** Expected after loading: `[session] restored: state
    Connected, role host|guest`, `[sync] remote input ON (source network, slot 3, player
-   id 1|2, hook true)`, `[sync] sent loadout <weapon>|...`, `[sync] received remote
-   loadout ...`, `[sync] puppet hero created with remote loadout ...` or `puppet
-   re-equipped`, then `[sync] puppet <id> auto-lock off: N properties changed: ...
+   id 1|2, hook true)`, `[sync] sent loadout <weapon>|...`, `[online] received remote
+   loadout ... (stashed)` (0.2.1: also while this PC is still on the save-slot screen),
+   `[sync] puppet hero created with remote loadout ...` or exactly one `puppet
+   re-equipped` per change, then `[sync] puppet <id> auto-lock off: N properties changed: ...
    puppet false hero ...`. Any `FATAL`, `FAULT`, `rejected input packet` = fail.
 8. **Courtyard (RoomPreRun), 5 minutes.** Each player moves, dashes, attacks, uses the
    special and casts in several directions; also stand still and walk in circles.
@@ -194,13 +203,21 @@ clock time of every step.
    only at direction changes) and `... puppet fires corrected: n (avg a, max m deg)`
    (pass: m < 5).
 9. **Weapon change:** PC 2 changes weapon at the weapon rack. Pass on PC 1 within ~1 s:
-   `[sync] received remote loadout ...`, `[sync] puppet re-equipped: A -> B`, followed by
+   `[online] received remote loadout ...`, `[sync] puppet re-equipped: A -> B`, followed by
    an `auto-lock off` line; the puppet uses the new weapon.
 10. **First chamber:** both leave the courtyard to the first chamber. Enemies are NOT
    synchronised (each sees their own). Pass: puppet takes no damage, no boon/shop menu
    opens for it (`[coop] puppet opened <fn>: skipped on this PC`), no crash.
-11. **Disconnect:** PC 2 closes the game. Pass on PC 1: `[session] Connected -> Lost
-   (peer disconnected)` (or `heartbeat timeout` after 20 s) and `[sync] remote input OFF`.
-12. **Collect:** both close Hades and send `HadesOnline.log` and `Hades.log` plus the
+11. **Background window (0.2.1):** PC 2 clicks another window for ~10 s, then back.
+   Pass on PC 1: `[session] peer stalled: no message for ... ms` after ~3 s, `[sync]
+   remote input not injected into the puppet: peer stalled` (the puppet stands still),
+   then `[session] peer resumed` and `remote input injected into the puppet again`;
+   the session stays Connected. On PC 2: `[session] own main loop paused for ... ms`,
+   and if PC 1 kept sending, `[input] burst of queued input ... jumped to the newest
+   frame` (no replay of old input).
+12. **Disconnect:** PC 2 closes the game. Pass on PC 1: `[session] Connected -> Lost
+   (peer disconnected)` (or `heartbeat timeout` after 120 s of silence) and `[sync]
+   remote input OFF`.
+13. **Collect:** both close Hades and send `HadesOnline.log` and `Hades.log` plus the
    noted times. Check the save backups; restore if anything looks wrong. Uninstall with
    `uninstall.cmd` if wanted.

@@ -458,6 +458,76 @@ void TestJitter() {
         ho::Logf("  ok: underrun holds the last frame; seq jump of 100000 resets (resets=%llu)",
                  static_cast<unsigned long long>(jb.Stats().resets));
     }
+    // Decision 8: our main loop was paused while the peer kept sending; every
+    // queued packet (3 frames each, oldest first) arrives in one tick. The
+    // buffer must jump to the newest frames and must not replay or merge the
+    // stale frames' buttons. Bursts of 300 (5 s, < resync distance) and 3000.
+    for (const uint32_t burst : {300u, 3000u}) {
+        JitterBuffer jb(2, 8, 2);
+        uint32_t seq = 0;
+        Frame hist[3];
+        int hc = 0;
+        auto send = [&](uint32_t buttons) {
+            Frame f;
+            f.seq = ++seq;
+            f.moveX = 0.25f;
+            f.buttons = buttons;
+            for (int i = 2; i > 0; --i)
+                hist[i] = hist[i - 1];
+            hist[0] = f;
+            hc = std::min(hc + 1, 3);
+            for (int k = hc - 1; k >= 0; --k)
+                jb.Push(hist[k]);
+        };
+        Frame out;
+        for (int t = 0; t < 100; ++t) { // steady state
+            send(0);
+            jb.Pop(out);
+        }
+        // the pause: every stale frame has a tap (dash), the last 5 are neutral
+        for (uint32_t i = 0; i < burst; ++i)
+            send(i + 5 < burst ? ButtonBit(PadA) : 0);
+        const uint32_t newest = seq;
+        const bool popped = jb.Pop(out);
+        const auto &s = jb.Stats();
+        const bool jumped = popped && out.seq >= newest - 1 && out.buttons == 0 && s.bursts == 1 && s.depth <= 2;
+        Frame next;
+        jb.Pop(next);
+        const bool continues = next.seq == out.seq + 1 || (next.seq == out.seq && s.held > 0);
+        send(0);
+        Frame after;
+        jb.Pop(after);
+        Check(jumped, "burst of " + std::to_string(burst) + " frames: first frame played is the newest (" +
+                          std::to_string(out.seq) + " of " + std::to_string(newest) + "), no stale buttons");
+        Check(continues && after.buttons == 0 && after.seq > out.seq, "after the burst playback continues in order");
+        ho::Logf("  %s: burst of %u queued frames (%u packets) after a pause: played seq %u (newest %u), buttons 0x%x, "
+                 "depth %zu, bursts %llu, stale frames discarded %llu, resets %llu; then %u, %u",
+                 (jumped && continues) ? "ok" : "FAIL", burst, burst, out.seq, newest, out.buttons, s.depth,
+                 static_cast<unsigned long long>(s.bursts), static_cast<unsigned long long>(s.burstDropped),
+                 static_cast<unsigned long long>(s.resets), next.seq, after.seq);
+    }
+    // Normal catch-up (a short hiccup well below a burst) still merges taps.
+    {
+        JitterBuffer jb(2, 8, 2);
+        Frame out;
+        uint32_t seq = 0;
+        for (int t = 0; t < 50; ++t) {
+            Frame f;
+            f.seq = ++seq;
+            jb.Push(f);
+            jb.Pop(out);
+        }
+        for (int i = 0; i < 20; ++i) { // 20 frames at once, one tap among the dropped ones
+            Frame f;
+            f.seq = ++seq;
+            f.buttons = (i == 3) ? ButtonBit(PadX) : 0;
+            jb.Push(f);
+        }
+        jb.Pop(out);
+        Check(jb.Stats().bursts == 0 && (out.buttons & ButtonBit(PadX)), "20-frame hiccup: no burst jump, tap kept");
+        ho::Logf("  ok: 20-frame hiccup handled by the normal limit (bursts %llu), the one tap survives",
+                 static_cast<unsigned long long>(jb.Stats().bursts));
+    }
 }
 
 void TestInjection() {
@@ -676,6 +746,76 @@ void TestSessionRouting() {
     CloseSlot(1);
 }
 
+// Decision 8, end to end: the receiving game's loop is paused (no Tick) while
+// the peer sends 3000 input packets over ENet; the first Tick afterwards must
+// inject the newest frame, not stale input.
+void TestPauseBurst() {
+    ho::Log::Write("  [4k] 3000 input packets queued during a paused game loop (slot 1 host <- slot 4 client)");
+    using namespace ho::net;
+    auto &m = InputModule::Instance();
+    m.ResetForTest();
+    m.SetSource(Source::Network);
+    SetRawSink([](int slot, uint32_t, const uint8_t *data, size_t size) {
+        if (slot == 1)
+            InputModule::Instance().OnRawPacket(slot, 0, data, size);
+    });
+    Check(SlotTransport(1).Host(27034, 2, "127.0.0.1"), "burst: slot 1 hosts");
+    Check(SlotTransport(4).Connect("127.0.0.1", 27034), "burst: slot 4 connects");
+    const ULONGLONG deadline = GetTickCount64() + 3000;
+    while (GetTickCount64() < deadline && (SlotTransport(1).GetState() != TransportState::Connected ||
+                                           SlotTransport(4).GetState() != TransportState::Connected))
+        Sleep(5);
+    std::vector<NetEvent> ev;
+    TakeSlotEvents(1, ev);
+    TakeSlotEvents(4, ev);
+    m.SetLocalPlayerId(1);
+    m.Enable(false, true);
+    auto st = std::make_unique<GamePadStateLayout>();
+    std::memset(st.get(), 0, sizeof(GamePadStateLayout));
+    Frame hist[3];
+    int hc = 0;
+    uint32_t seq = 0;
+    auto send = [&](uint32_t buttons) {
+        Frame f;
+        f.seq = ++seq;
+        f.moveY = 0.5f;
+        f.buttons = buttons;
+        for (int i = 2; i > 0; --i)
+            hist[i] = hist[i - 1];
+        hist[0] = f;
+        hc = std::min(hc + 1, 3);
+        SlotTransport(4).Send(kAllPeers, kChannelUnreliable, false, EncodePacket(2, hist, hc));
+    };
+    for (int t = 0; t < 30; ++t) { // both running
+        send(0);
+        Sleep(5);
+        m.Tick(st.get(), nullptr, GetTickCount64());
+    }
+    // host loop paused: 3000 packets, every stale frame with the dash button
+    for (int i = 0; i < 3000; ++i) {
+        send(i < 2990 ? ButtonBit(PadA) : 0);
+        if (i % 50 == 0)
+            Sleep(1);
+    }
+    Sleep(300);
+    m.Tick(st.get(), nullptr, GetTickCount64()); // first frame after the pause
+    Frame f;
+    const bool injected = m.LastInjected(f);
+    const auto s = m.GetStats();
+    const bool ok = injected && f.buttons == 0 && f.seq + 2 >= s.jitter.lastReceivedSeq && s.jitter.bursts >= 1 &&
+                    !st->mCurrent[3][PadA].mState;
+    Check(ok, "after 3000 queued packets the first injected frame is the newest, without stale buttons");
+    ho::Logf("  %s: received %llu packets in one tick; injected seq %u (newest received %u, sent %u), buttons 0x%x, "
+             "bursts %llu, stale frames discarded %llu",
+             ok ? "ok" : "FAIL", static_cast<unsigned long long>(s.packetsReceived), f.seq, s.jitter.lastReceivedSeq,
+             seq, f.buttons, static_cast<unsigned long long>(s.jitter.bursts),
+             static_cast<unsigned long long>(s.jitter.burstDropped));
+    m.ResetForTest();
+    SetRawSink(nullptr);
+    CloseSlot(4);
+    CloseSlot(1);
+}
+
 void TestBuildLocalFrame() {
     ho::Log::Write("  [4h] keyboard/mouse merge (synthesis inputs as the engine layer provides them)");
     auto &m = InputModule::Instance();
@@ -772,6 +912,7 @@ void TestInput() {
     TestBuildLocalFrame();
     TestEcho();
     TestSessionRouting();
+    TestPauseBurst();
 }
 
 } // namespace ho::test

@@ -50,7 +50,6 @@ void ReleaseEnet() {
 
 constexpr enet_uint32 kServiceTimeoutMs = 2;
 constexpr enet_uint32 kConnectTimeoutMs = 5000;
-constexpr size_t kMaxQueuedEvents = 65536; // drop instead of growing without bound
 
 struct Outgoing {
     uint32_t peer;
@@ -61,7 +60,10 @@ struct Outgoing {
 
 class EnetTransport final : public ITransport {
   public:
+    explicit EnetTransport(size_t incomingLimit) : m_incomingLimit(incomingLimit ? incomingLimit : 1) {}
     ~EnetTransport() override { Close(); }
+
+    uint64_t DroppedIncoming() const override { return m_droppedIncoming; }
 
     bool Host(uint16_t port, size_t maxPeers, const std::string &bindAddr) override {
         Close();
@@ -175,10 +177,23 @@ class EnetTransport final : public ITransport {
         m_thread = std::thread([this] { ThreadMain(); });
     }
 
+    // Network thread. Nobody polls while the game's main loop is paused (window
+    // in the background): when the queue is full, unreliable messages are
+    // dropped, reliable ones and connect/disconnect events are kept (decision 8).
     void Push(NetEvent &&e) {
-        std::lock_guard lock(m_queueMutex);
-        if (m_incoming.size() < kMaxQueuedEvents)
-            m_incoming.push_back(std::move(e));
+        uint64_t dropped = 0;
+        {
+            std::lock_guard lock(m_queueMutex);
+            if (m_incoming.size() >= m_incomingLimit && DroppableWhenFull(e)) {
+                dropped = ++m_droppedIncoming;
+            } else {
+                m_incoming.push_back(std::move(e));
+            }
+        }
+        if (dropped == 1 || (dropped && dropped % 10000 == 0))
+            Logf("[net] incoming queue full (%zu events, nobody polls: game loop paused?): dropped %llu unreliable "
+                 "message(s) so far; reliable messages are kept",
+                 m_incomingLimit, static_cast<unsigned long long>(dropped));
     }
 
     void SetErrorFromThread(const std::string &message) {
@@ -336,6 +351,8 @@ class EnetTransport final : public ITransport {
     std::mutex m_queueMutex;
     std::deque<Outgoing> m_outgoing;
     std::vector<NetEvent> m_incoming;
+    const size_t m_incomingLimit;
+    std::atomic<uint64_t> m_droppedIncoming{0};
 
     mutable std::mutex m_errorMutex;
     std::string m_lastError;
@@ -343,6 +360,8 @@ class EnetTransport final : public ITransport {
 
 } // namespace
 
-std::unique_ptr<ITransport> CreateEnetTransport() { return std::make_unique<EnetTransport>(); }
+std::unique_ptr<ITransport> CreateEnetTransport(size_t incomingLimit) {
+    return std::make_unique<EnetTransport>(incomingLimit);
+}
 
 } // namespace ho::net

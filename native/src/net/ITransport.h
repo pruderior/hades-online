@@ -39,6 +39,18 @@ struct NetEvent {
     std::vector<uint8_t> data;
 };
 
+// Queue policy for incoming events (DESIGN.md 6.1 decision 8). While the game's
+// main loop is paused (window in the background) nobody polls, and events pile
+// up. When a queue is full, only unreliable-channel messages are dropped;
+// reliable messages and connect/disconnect events are always kept (they may
+// take the queue past its limit; their rate is low).
+inline bool DroppableWhenFull(const NetEvent &e) {
+    return e.type == NetEvent::Type::Message && e.channel == kChannelUnreliable;
+}
+
+// Default limit of a transport's incoming queue (events).
+constexpr size_t kDefaultIncomingLimit = 65536;
+
 class ITransport {
   public:
     virtual ~ITransport() = default;
@@ -57,8 +69,12 @@ class ITransport {
 
     virtual TransportState GetState() const = 0;
     virtual std::string GetLastError() const = 0;
+
+    // Unreliable messages dropped because the incoming queue was full.
+    virtual uint64_t DroppedIncoming() const { return 0; }
 };
 
-std::unique_ptr<ITransport> CreateEnetTransport();
+// incomingLimit: see DroppableWhenFull (tests use a small limit).
+std::unique_ptr<ITransport> CreateEnetTransport(size_t incomingLimit = kDefaultIncomingLimit);
 
 } // namespace ho::net

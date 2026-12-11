@@ -55,16 +55,61 @@ local function dispatch(session, msgType, data)
 	end
 end
 
+-- The peer's loadout (weapon, aspect, keepsake, assist), as last received.
+-- Received in EVERY Lua state, the main menu's included (DESIGN.md 6.1 decision
+-- 8: the peer may enter a map while this PC is still on the save-slot screen,
+-- and loadouts are only re-sent on change), and kept in the native stash so the
+-- Lua state of the run finds it. Cleared when the session ends (Idle / Lost /
+-- Error), so a later peer never gets an earlier peer's loadout.
+local REMOTE_LOADOUT_STASH = "HadesOnline.RemoteLoadout"
+Online.REMOTE_LOADOUT_STASH = REMOTE_LOADOUT_STASH
+local remoteLoadout = OnlineUnstash(REMOTE_LOADOUT_STASH)
+
+function Online.RemoteLoadout()
+	return remoteLoadout
+end
+
+function Online.LoadoutKey(lo)
+	if type(lo) ~= "table" then return "none" end
+	return table.concat({ tostring(lo.weapon), tostring(lo.aspect), tostring(lo.keepsake), tostring(lo.assist) }, "|")
+end
+
+local function ClearRemoteLoadout(why)
+	if remoteLoadout == nil and OnlineUnstash(REMOTE_LOADOUT_STASH) == nil then return end
+	remoteLoadout = nil
+	OnlineStash(REMOTE_LOADOUT_STASH, nil)
+	OnlineLog("[online] remote loadout cleared (" .. tostring(why) .. ")")
+end
+
+Online.Handlers.Loadout = function(d, session)
+	if d.p ~= Online.RemotePlayerId() then return end
+	remoteLoadout = { weapon = d.weapon, aspect = d.aspect, keepsake = d.keepsake, assist = d.assist }
+	OnlineStash(REMOTE_LOADOUT_STASH, remoteLoadout)
+	OnlineLog("[online] received remote loadout " .. Online.LoadoutKey(remoteLoadout) .. " (stashed)")
+end
+
 Online.Session = Session.new {
 	slot = 1,
 	onMessage = dispatch,
 	onStateChanged = function(session, old, new)
+		if new == Session.State.Idle or new == Session.State.Lost or new == Session.State.Error then
+			ClearRemoteLoadout("session " .. tostring(old) .. " -> " .. tostring(new))
+		end
 		if Online.OnSessionState then
 			Online.OnSessionState(session, old, new)
 		end
 	end,
+	onPeerStall = function(session, stalled, silentMs)
+		if Online.OnPeerStall then
+			Online.OnPeerStall(session, stalled, silentMs)
+		end
+	end,
 }
 Online.Session:Restore()
+-- A stash left from a session that ended in an earlier Lua state.
+if Online.Session.state ~= Session.State.Connected and Online.Session.state ~= Session.State.Handshake then
+	ClearRemoteLoadout("no session after restore (" .. tostring(Online.Session.state) .. ")")
+end
 
 -- Network player ids: host = 1, guest = 2.
 function Online.LocalPlayerId()

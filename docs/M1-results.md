@@ -435,3 +435,80 @@ game folder: install 68 files, uninstall removes all of them, a foreign
 Deployed state: `deploy.ps1` without switches (67 files, no flags); slot 2 =
 God Mode, Bow-in-Lua save from 20:33; backups of the earlier slot-2 files in the
 session scratch only.
+
+## 0.2.1 (DESIGN 6.1 decision 8; 2026-12-10, 23:20-23:55, this PC)
+
+Fixes after the first two-PC test of 0.2.0. Save slot 2 only, x64, 4 game sessions,
+dev slot guard on in each; `Profile1.sav` / `Profile1_Temp.sav` equal to the 18:18
+backup after every session; `activeProfile` restored to `Profile1`.
+
+Changes:
+* A. `SyncHero.lua ApplyLoadoutToPuppet`: nothing happens without a sanitized remote
+  loadout that has a weapon; the key is written on the hero before the re-equip and
+  on every hero `HadesOnlineCreatePuppetHero` returns (also the fallback hero), so
+  each key is tried once; at most one re-equip per second; called under pcall.
+* B. `Online.lua`: `Handlers.Loadout` in every Lua state (main menu too), stored and
+  `OnlineStash`ed, read through `Online.RemoteLoadout()`; cleared on Idle / Lost /
+  Error and when a new Lua state starts without a session. No new message type,
+  protocol 2 unchanged.
+* C. `Session.lua`: `PeerStallMs` 3000 -> `peerStalled` (still Connected, logged and
+  `onPeerStall` once on enter / resume); `PeerTimeoutMs` 120000 or transport down ->
+  Lost; a gap > `OwnPauseMs` 2000 between our own ticks moves `lastRecv` and
+  `stateSince` forward; guest `HandshakeTimeoutMs` 60000, after 3 s the page says the
+  host's window may be in the background. A host whose loop resumes handles the
+  queued connect + Hello in one Tick. `SyncHero.lua`: capture and inject are separate;
+  no injection while the peer is stalled (puppet slot stays neutral).
+* D. `EnetTransport.cpp` / `Slots.cpp`: a full incoming queue drops only
+  unreliable-channel messages (`ITransport.h DroppableWhenFull`). `JitterBuffer.cpp`:
+  more than maxDepth + 30 queued frames = a burst -> jump to the newest targetDepth
+  frames, stale buttons discarded (0.2.0 OR-ed the buttons of every dropped frame
+  into one frame). Logged `[input] burst of queued input ...`.
+* E. `SyncHero.lua`: no injection without a HeroSnap or while its `map` differs from
+  this PC's map (logged once per change); own input and HeroSnaps are still sent.
+* F. Version 0.2.1 (`meta.sjson`, `native/CMakeLists.txt` -> `HO_VERSION`).
+* G. `deploy.ps1 -NoLoadout` -> `noloadout.flag` (git-ignored by `*.flag`, arms the
+  slot guard): the offline test does not mirror the local loadout.
+
+`net_selftest`: RESULT: PASS (50372 checks, 0 failed), was 50343. New: [2b] queue
+policy (ENet limit 20: 1 connect, 30/30 reliable in order, 17 unreliable kept, 283
+dropped, disconnect kept; slot queue limit 10 the same); [4c] bursts of 300 and 3000
+frames (plays seq newest-1, buttons 0) and a 20-frame hiccup (tap kept); [4k] 3000
+packets over ENet while the receiver does not tick (injected seq 3029 of 3030, no
+stale button); [5] 0.2.0 vs 0.2.1 rejected both ways, stall/resume/Lost (Connected at
+1200 ms of silence, Lost after 1500 ms with shortened timeouts), own pause of 1500 ms
+with PeerTimeoutMs 1000 (no Lost; control without the pause -> Lost), late Hello
+(host not ticked 1500 ms, one Tick: Hosting -> Connected); [5b] Online.lua in three
+Lua states: Loadout received in the menu state, found after the restore, cleared on
+Lost, on Leave, and a stale stash dropped by a new state.
+
+In game:
+* Reproduction with the 0.2.0 re-equip code temporarily restored, `-Echo -NoLoadout`:
+  416 lines `[sync] puppet re-equipped: SwordWeapon -> none` from 23:39:54 to
+  23:40:01.867 (one per frame, 13-20 ms apart); game closed with WM_CLOSE. No render
+  errors yet in that process's Hades.log (64,367 bytes; the window went inactive at
+  23:40:01, which stopped the loop). Note: slot 2 was selected at 23:39:53 by
+  somebody else (not by the test), and the Claude window came to the front at
+  23:40:01.
+* Fix, `-Echo -NoLoadout`, run 1 23:41:44-23:43:10 (86 s; the walk script went
+  through the courtyard/bedroom doors 7 times, a new puppet each time) and run 2
+  23:44:33-23:46:26 (113 s in RoomPreRun): `puppet re-equips 0`, no `puppet
+  re-equipped` line, Hades.log 92,649 and 62,987 bytes, no `per-batch descriptor`,
+  no `CmdList ran out`, no FATAL.
+* Window inactive (run 2, minimized 23:45:26.775 - 23:45:36.794): `[session] own main
+  loop paused for 10047 ms (state Connected): not counted as the peer's silence`; the
+  puppet did not move during or after the pause (drift line constant at d=49.1), the
+  first input after it moved hero and puppet alike (5740 -> 6058 / 5781 -> 6102); the
+  jitter buffer dropped 5 frames through the normal limit, no burst (in echo mode the
+  sender pauses too). The peer-stall flag and the burst path need a real peer: unit
+  tests only. After the restore the Chinese IME of this PC caught the keys (candidate
+  bar); Esc + Shift switched it to English.
+* `-Echo` (mirrored loadout): 23:47:11.258 `puppet re-equipped: SwordWeapon ->
+  BowWeapon|3|ShopDurationTrait|ThanatosAssistTrait (re-equip #1)`; sword taken from
+  the rack at 23:48:18 -> `puppet re-equipped: BowWeapon -> SwordWeapon|4|... (re-equip
+  #2)`, 2 in total. Fire log e.g. `hero SwordWeapon angle=198` / `puppet SwordWeapon
+  angle=198`, `hero RushWeapon angle=263` / `puppet RushWeapon angle=263`. Hades.log
+  63,172 bytes.
+
+Package `dist\HadesOnline-0.2.1.zip` (617,755 bytes, 68 files, no `*.flag`), SHA-256
+`2BAD9FF887AC291918B1A95A76F7D2390C1CC0C66EEA79E7B6F11CB77F54D3C5`. Deployed state:
+`deploy.ps1` without switches (64 files, no flags).

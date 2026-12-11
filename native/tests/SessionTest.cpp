@@ -2,8 +2,10 @@
 //
 // Session handshake between two in-process transports, running the mod's own
 // scripts/net/Session.lua: success, app messages, heartbeat RTT, restore after a
-// Lua state is recreated, peer loss, version mismatch, handshake timeout,
-// connect timeout.
+// Lua state is recreated, peer loss, version mismatch (incl. 0.2.0 vs 0.2.1),
+// handshake timeout, connect timeout; decision 8: peer stall / timeout, own
+// main-loop pause, late Hello, and the Loadout message in every Lua state
+// (scripts/net/Online.lua with a ModRequire stand-in).
 #include <windows.h>
 
 #include <lua.hpp>
@@ -184,6 +186,214 @@ const char *kConnectTimeout = R"LUA(
     return true, string.format("no host -> Error after %d ms (%s); page text '%s'", dt, err, text)
 )LUA";
 
+// 0.2.1 (decision 8): 0.2.0 and 0.2.1 reject each other through the mod-version
+// check, whichever side runs the older build.
+const char *kModVersion = R"LUA(
+    if OnlineModVersion() ~= "0.2.1" then return false, "OnlineModVersion() = " .. tostring(OnlineModVersion()) end
+    local out = {}
+    for _, case in ipairs({ { who = "guest", mod = "0.2.0" }, { who = "host", mod = "0.2.0" } }) do
+        local h = Session.new{ slot = 2, tag = "host", stashKey = false, info = case.who == "host" and silentInfo{ mod = case.mod } or nil }
+        local g = Session.new{ slot = 3, tag = "guest", stashKey = false, info = case.who == "guest" and silentInfo{ mod = case.mod } or nil }
+        h:Host(27024, "127.0.0.1")
+        g:Join("127.0.0.1", 27024)
+        pump({ h, g }, 4000, function() return h.state == "Error" and g.state == "Error" end)
+        local ok = h.state == "Error" and g.state == "Error" and tostring(h.error):find("mod version mismatch", 1, true)
+            and tostring(g.error):find("mod version mismatch", 1, true)
+        out[#out + 1] = string.format("%s %s: host '%s' guest '%s'", case.who, case.mod, tostring(h.error), tostring(g.error))
+        h:Leave() g:Leave()
+        if not ok then return false, table.concat(out, "; ") end
+    end
+    return true, "0.2.1 <-> 0.2.0 rejected both ways: " .. table.concat(out, "; ")
+)LUA";
+
+// Decision 8: peer silent > PeerStallMs = soft "stalled" flag (still Connected,
+// callback once on enter and once on resume); Lost only after PeerTimeoutMs.
+// The host's main loop "pauses" = it is simply not ticked (its ENet thread runs).
+const char *kStall = R"LUA(
+    local T = { PeerStallMs = 300, PeerTimeoutMs = 1500, HeartbeatIntervalMs = 100 }
+    local h = Session.new{ slot = 2, tag = "host", stashKey = false, timeouts = T }
+    local calls = {}
+    local g = Session.new{ slot = 3, tag = "guest", stashKey = false, timeouts = T,
+        onPeerStall = function(s, stalled, ms) calls[#calls + 1] = { stalled = stalled, ms = ms } end }
+    h:Host(27025, "127.0.0.1")
+    g:Join("127.0.0.1", 27025)
+    if not pump({ h, g }, 4000, function() return h:IsConnected() and g:IsConnected() end) then
+        return false, "not connected: " .. h.state .. "/" .. g.state
+    end
+    pump({ h, g }, 300)
+    if g.peerStalled then return false, "stalled while both tick" end
+    -- host paused 800 ms: guest stalled, still Connected
+    pump({ g }, 800)
+    if not g.peerStalled or g.state ~= "Connected" or #calls ~= 1 or calls[1].stalled ~= true then
+        return false, string.format("after 800 ms host pause: stalled %s state %s calls %d", tostring(g.peerStalled), g.state, #calls)
+    end
+    local text = g:StatusText()
+    if not text:find("not responding", 1, true) then return false, "status text while stalled: " .. text end
+    -- host resumes: guest un-stalls, exactly one more callback
+    pump({ h, g }, 400, function() return not g.peerStalled end)
+    if g.peerStalled or #calls ~= 2 or calls[2].stalled ~= false then
+        return false, "no resume: calls " .. #calls
+    end
+    pump({ h, g }, 200)
+    -- host paused again: no Lost before PeerTimeoutMs (1500), Lost after
+    local t0 = OnlineTimeMs()
+    pump({ g }, 1200)
+    local before = g.state
+    pump({ g }, 2000, function() return g.state == "Lost" end)
+    local dt = OnlineTimeMs() - t0
+    local err = g.error
+    h:Leave() g:Leave()
+    if before ~= "Connected" then return false, "state before PeerTimeoutMs: " .. before end
+    if g.state ~= "Idle" or not tostring(err):find("heartbeat timeout", 1, true) or dt < 1500 then
+        return false, string.format("expected Lost by heartbeat timeout after >= 1500 ms: %s after %d ms", tostring(err), dt)
+    end
+    return true, string.format("host not ticked: guest stalled (callback %d ms), still Connected; resumed (callback); "
+        .. "Connected at 1200 ms of silence, Lost (%s) after %d ms; stall callbacks: %d; status while stalled: '%s'",
+        calls[1].ms, err, dt, #calls, text)
+)LUA";
+
+// Decision 8: our own main-loop pause (no Tick for > OwnPauseMs) is not the
+// peer's silence. Both sides "paused" (not ticked) for 1500 ms with
+// PeerTimeoutMs = 1000: without the compensation both would be Lost at once.
+const char *kOwnPause = R"LUA(
+    local T = { PeerStallMs = 300, PeerTimeoutMs = 1000, OwnPauseMs = 500, HeartbeatIntervalMs = 100 }
+    local h = Session.new{ slot = 2, tag = "host", stashKey = false, timeouts = T }
+    local g = Session.new{ slot = 3, tag = "guest", stashKey = false, timeouts = T }
+    h:Host(27026, "127.0.0.1")
+    g:Join("127.0.0.1", 27026)
+    if not pump({ h, g }, 4000, function() return h:IsConnected() and g:IsConnected() end) then
+        return false, "not connected"
+    end
+    pump({ h, g }, 300)
+    OnlineSleep(1000) OnlineSleep(500) -- both main loops paused
+    h:Tick() g:Tick()
+    local ok1 = h.state == "Connected" and g.state == "Connected" and not g.peerStalled and not h.peerStalled
+        and g.ownPauses == 1 and h.ownPauses == 1
+    pump({ h, g }, 500)
+    local ok2 = h.state == "Connected" and g.state == "Connected" and not g.peerStalled
+    -- control: the same silence WITHOUT our own pause is the peer's (guest ticks alone)
+    pump({ g }, 1600, function() return g.state == "Lost" end)
+    local lostWithoutPause = g.state == "Lost"
+    local pauses = g.ownPauses
+    h:Leave() g:Leave()
+    if not (ok1 and ok2) then return false, string.format("after a 1500 ms own pause: host %s guest %s, own pauses %d/%d",
+        h.state, g.state, h.ownPauses, g.ownPauses) end
+    if not lostWithoutPause then return false, "control: guest ticking alone was not Lost" end
+    return true, string.format("1500 ms pause of both loops (PeerTimeoutMs 1000): both stay Connected, not stalled, "
+        .. "own pauses counted %d; control without own pause -> Lost", pauses)
+)LUA";
+
+// Decision 8: the host's main loop is paused while the guest joins. The guest
+// waits (HandshakeTimeoutMs, default 60 s; the page then says the host's window
+// may be in the background); when the host's loop runs again it finds connect
+// + Hello queued and answers in the same Tick.
+const char *kLateHello = R"LUA(
+    if Session.Defaults.HandshakeTimeoutMs ~= 60000 or Session.Defaults.PeerStallMs ~= 3000
+        or Session.Defaults.PeerTimeoutMs ~= 120000 or Session.Defaults.OwnPauseMs ~= 2000 then
+        return false, "defaults differ from decision 8"
+    end
+    local h = Session.new{ slot = 2, tag = "host", stashKey = false }
+    local g = Session.new{ slot = 3, tag = "guest", stashKey = false, timeouts = { HandshakeTimeoutMs = 6000, HandshakeHintMs = 300 } }
+    h:Host(27027, "127.0.0.1")
+    h:Tick()
+    g:Join("127.0.0.1", 27027)
+    -- host not ticked for 1500 ms (its window in the background)
+    pump({ g }, 1500)
+    if g.state ~= "Handshake" then return false, "guest state while host paused: " .. g.state .. " " .. tostring(g.error) end
+    local hint = g:StatusText()
+    if hint ~= Session.HandshakeWaitText or not hint:find("background", 1, true) then return false, "page text: " .. hint end
+    local before = h.state
+    h:Tick() -- one host tick: connect + Hello were queued
+    local after = h.state
+    pump({ h, g }, 2000, function() return g:IsConnected() end)
+    local ok = before == "Hosting" and after == "Connected" and g:IsConnected()
+    local gs = g.state
+    h:Leave() g:Leave()
+    if not ok then return false, string.format("host %s -> %s in one Tick, guest %s", before, after, gs) end
+    return true, "host paused 1500 ms during Join: guest waited in Handshake (page: '" .. hint
+        .. "'); one host Tick answered the queued connect + Hello (Hosting -> Connected), guest Connected"
+)LUA";
+
+// Online.lua (loaded with a ModRequire stand-in): the Loadout handler exists in
+// every Lua state, stashes the loadout, a new Lua state finds it, and it is
+// cleared when the session is lost or left (decision 8).
+const char *kModRequire = R"LUA(
+    local base = OnlineModDir() .. "/scripts/net/"
+    local cache = {}
+    function ModRequire(p)
+        if cache[p] == nil then
+            local f = assert(loadfile(base .. p))
+            cache[p] = f()
+        end
+        return cache[p]
+    end
+    return true, "ModRequire stand-in for " .. base
+)LUA";
+
+const char *kLoadoutMenu = R"LUA(
+    OnlineStash("HadesOnline.RemoteLoadout", nil)
+    Online = ModRequire "Online.lua"
+    local Session = ModRequire "Session.lua"
+    if type(Online.Handlers.Loadout) ~= "function" then return false, "no Loadout handler in the menu Lua state" end
+    host = Session.new{ slot = 2, tag = "peer", stashKey = false }
+    host:Host(27028, "127.0.0.1")
+    Online.Session:Join("127.0.0.1", 27028)
+    if not pump({ host, Online.Session }, 4000, function() return host:IsConnected() and Online.Session:IsConnected() end) then
+        return false, "not connected: " .. host.state .. "/" .. Online.Session.state
+    end
+    host:Send("Loadout", { weapon = "BowWeapon", aspect = 2, keepsake = "MaxHealthKeepsakeTrait", assist = "FuryAssistTrait" }, true)
+    pump({ host, Online.Session }, 2000, function() return Online.RemoteLoadout() ~= nil end)
+    local lo = Online.RemoteLoadout()
+    local st = OnlineUnstash("HadesOnline.RemoteLoadout")
+    if not lo or lo.weapon ~= "BowWeapon" or not st or st.aspect ~= 2 then return false, "loadout not stored/stashed" end
+    return true, "Loadout received while on the main menu (no SyncHero): stored and stashed, key " .. Online.LoadoutKey(lo)
+)LUA";
+
+const char *kLoadoutRestore = R"LUA(
+    -- the run's Lua state: Online.lua again, session restored from the stash
+    local Online = ModRequire "Online.lua"
+    local lo = Online.RemoteLoadout()
+    if Online.Session.state ~= "Connected" then return false, "session not restored: " .. Online.Session.state end
+    if not lo or Online.LoadoutKey(lo) ~= "BowWeapon|2|MaxHealthKeepsakeTrait|FuryAssistTrait" then
+        return false, "loadout after restore: " .. Online.LoadoutKey(lo)
+    end
+    RunOnline = Online
+    return true, "new Lua state: session Connected, Online.RemoteLoadout() = " .. Online.LoadoutKey(lo)
+        .. " (what SyncHero gives the puppet)"
+)LUA";
+
+const char *kLoadoutLost = R"LUA(
+    host:Leave("test over")
+    return true, "peer left"
+)LUA";
+
+const char *kLoadoutCleared = R"LUA(
+    local Online = RunOnline
+    pump({ Online.Session }, 3000, function() return Online.Session.state == "Lost" end)
+    if Online.Session.state ~= "Lost" then return false, "not Lost: " .. Online.Session.state end
+    if Online.RemoteLoadout() ~= nil or OnlineUnstash("HadesOnline.RemoteLoadout") ~= nil then
+        return false, "loadout not cleared on Lost"
+    end
+    -- again via Leave: a loadout received, then Leave
+    Online.Handlers.Loadout({ p = Online.RemotePlayerId(), weapon = "SpearWeapon", aspect = 1 })
+    if not Online.RemoteLoadout() or not OnlineUnstash("HadesOnline.RemoteLoadout") then return false, "handler did not store" end
+    Online.Session:Leave("test")
+    if Online.RemoteLoadout() ~= nil or OnlineUnstash("HadesOnline.RemoteLoadout") ~= nil then
+        return false, "loadout not cleared on Leave"
+    end
+    -- a stale stash without a session is dropped when the next Lua state starts
+    OnlineStash("HadesOnline.RemoteLoadout", { weapon = "FistWeapon" })
+    return true, "cleared on Lost and on Leave"
+)LUA";
+
+const char *kLoadoutStale = R"LUA(
+    local Online = ModRequire "Online.lua"
+    if Online.RemoteLoadout() ~= nil or OnlineUnstash("HadesOnline.RemoteLoadout") ~= nil then
+        return false, "stale stash survived into a Lua state without a session"
+    end
+    return true, "stale stash (no session) cleared when a new Lua state loads Online.lua"
+)LUA";
+
 } // namespace
 
 namespace ho::test {
@@ -206,9 +416,35 @@ void TestSession(const std::string &sessionLuaPath) {
     }
     RunChunk(A, "offline restore", kOfflineRestore);
     RunChunk(A, "version mismatch", kMismatch);
+    RunChunk(A, "mod version 0.2.0 vs 0.2.1", kModVersion);
     RunChunk(A, "handshake timeout", kHandshakeTimeout);
     RunChunk(A, "connect timeout", kConnectTimeout);
+    RunChunk(A, "peer stall (soft) and timeout", kStall);
+    RunChunk(A, "own main-loop pause", kOwnPause);
+    RunChunk(A, "late Hello (host loop paused)", kLateHello);
     lua_close(A);
+
+    // Online.lua in three Lua states (main menu, run, a later one), sharing the
+    // native stash and the slot-1 transport exactly like the game's states.
+    ho::Logf("[5b] Loadout in every Lua state (Online.lua)");
+    lua_State *M = NewStateWithSession(sessionLuaPath);
+    lua_State *R = NewStateWithSession(sessionLuaPath);
+    lua_State *S = NewStateWithSession(sessionLuaPath);
+    if (M && R && S) {
+        for (lua_State *L : {M, R, S}) {
+            RunChunk(L, "helpers", (std::string(kHelpers) + " return true, 'loaded'").c_str());
+            RunChunk(L, "ModRequire", kModRequire);
+        }
+        if (RunChunk(M, "loadout in the menu state", kLoadoutMenu) &&
+            RunChunk(R, "loadout after Lua-state restore", kLoadoutRestore)) {
+            RunChunk(M, "peer leaves", kLoadoutLost);
+            RunChunk(R, "loadout cleared on Lost / Leave", kLoadoutCleared);
+            RunChunk(S, "stale loadout dropped", kLoadoutStale);
+        }
+    }
+    for (lua_State *L : {M, R, S})
+        if (L)
+            lua_close(L);
     ho::lua::Shutdown();
 }
 

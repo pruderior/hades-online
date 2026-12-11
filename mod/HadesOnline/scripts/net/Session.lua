@@ -9,6 +9,18 @@
 --   any --version mismatch / timeout / transport failure--> Error
 --   any --Leave()--> Idle
 --
+-- Liveness (DESIGN.md 6.1 decision 8). A Hades window in the background stops
+-- the game's main loop (no Lua tick), while our network thread and ENet keep
+-- running. So, in Connected:
+--   * no Lua message from the peer for PeerStallMs -> "peer stalled" (soft:
+--     the session stays Connected, self.peerStalled = true, logged once on
+--     enter and once on resume, onPeerStall callback);
+--   * no Lua message for PeerTimeoutMs, or the transport disconnects -> Lost;
+--   * our own main-loop pause (gap between two Tick calls > OwnPauseMs) is not
+--     the peer's silence: lastRecv (and stateSince) move forward by the gap.
+-- The guest waits HandshakeTimeoutMs for the Welcome; the host answers a Hello
+-- whenever its loop runs again (connect + Hello are handled in one poll).
+--
 -- The transport (and so the connection) lives natively in HadesOnline.dll and
 -- survives the game recreating its Lua state when a save is loaded. The Lua side
 -- of the session is saved with OnlineStash on every change and restored with
@@ -41,11 +53,18 @@ Session.State = {
 -- Timeouts in milliseconds (named constants; tests shorten them per session).
 Session.Defaults = {
 	ConnectTimeoutMs = 10000,   -- guest: transport must connect within this
-	HandshakeTimeoutMs = 5000,  -- Hello -> Welcome
+	-- Hello -> Welcome. Long, because the host's game answers only while its main
+	-- loop runs (not while its window is in the background, decision 8).
+	HandshakeTimeoutMs = 60000,
+	HandshakeHintMs = 3000,     -- guest: after this, the page says the host's window may be in the background
 	HeartbeatIntervalMs = 1000,
-	-- Lua heartbeats pause while a peer loads a save (its Lua state is rebuilt),
-	-- so this is generous; ENet's own timeout catches dead peers sooner.
-	PeerTimeoutMs = 20000,
+	-- No Lua message from the peer for this long = "peer stalled" (soft state:
+	-- its window is in the background, it loads a save, ...).
+	PeerStallMs = 3000,
+	-- No Lua message for this long = Lost. ENet's own timeout (on the network
+	-- thread, independent of the main loop) catches dead peers sooner.
+	PeerTimeoutMs = 120000,
+	OwnPauseMs = 2000,          -- a gap between two of our own ticks longer than this is our pause
 	RejectCloseDelayMs = 300,   -- let the Reject message leave before closing
 }
 
@@ -66,7 +85,8 @@ end
 
 -- opts: { slot = 1, tag = "", info = {protocol, mod, build, variant}, timeouts = {...},
 --         stashKey = string|false, onMessage = fn(session, msgType, data, peer),
---         onStateChanged = fn(session, old, new), testSilent = bool }
+--         onStateChanged = fn(session, old, new), onPeerStall = fn(session, stalled, silentMs),
+--         testSilent = bool }
 function Session.new(opts)
 	opts = opts or {}
 	local self = setmetatable({}, Session)
@@ -80,7 +100,11 @@ function Session.new(opts)
 	if self.stashKey == nil then self.stashKey = STASH_KEY end
 	self.onMessage = opts.onMessage
 	self.onStateChanged = opts.onStateChanged
+	self.onPeerStall = opts.onPeerStall
 	self.testSilent = opts.testSilent -- test only: host never answers Hello
+	self.peerStalled = false
+	self.lastTickMs = nil
+	self.ownPauses = 0
 	self.state = Session.State.Idle
 	self.stateSince = now()
 	self.error = nil
@@ -132,6 +156,7 @@ function Session:SetState(newState, errorText)
 	self.stateSince = now()
 	if errorText then self.error = errorText end
 	if newState == Session.State.Idle then self.error = nil end
+	if newState ~= Session.State.Connected then self.peerStalled = false end
 	log(self, "%s -> %s%s", old, newState, errorText and (" (" .. errorText .. ")") or "")
 	self:Save()
 	if self.onStateChanged and old ~= newState then
@@ -289,9 +314,40 @@ function Session:HandleHandshake(msgType, data, peer)
 	end
 end
 
+-- Our own main loop did not run for gapMs (window in the background, loading,
+-- debugger, ...): that time is not the peer's silence, and it does not count
+-- towards our own connect/handshake timeouts either.
+function Session:CompensateOwnPause(gapMs)
+	self.ownPauses = self.ownPauses + 1
+	if self.lastRecv > 0 then self.lastRecv = self.lastRecv + gapMs end
+	if self.stateSince then self.stateSince = self.stateSince + gapMs end
+	log(self, "own main loop paused for %d ms (state %s): not counted as the peer's silence", gapMs, tostring(self.state))
+end
+
+function Session:SetPeerStalled(stalled, silentMs)
+	if stalled == self.peerStalled then return end
+	self.peerStalled = stalled
+	if stalled then
+		log(self, "peer stalled: no message for %d ms (its game window may be in the background); still Connected, "
+			.. "Lost after %d s", silentMs, math.floor(self.t.PeerTimeoutMs / 1000))
+	else
+		log(self, "peer resumed (silent for %d ms)", silentMs)
+	end
+	if self.onPeerStall then
+		local ok, err = pcall(self.onPeerStall, self, stalled, silentMs)
+		if not ok then log(self, "onPeerStall error: %s", tostring(err)) end
+	end
+end
+
 function Session:Tick()
 	local S = Session.State
 	local t = now()
+
+	-- Own pause first, before anything compares times (decision 8).
+	if self.lastTickMs and t - self.lastTickMs > self.t.OwnPauseMs then
+		self:CompensateOwnPause(t - self.lastTickMs)
+	end
+	self.lastTickMs = t
 
 	if self.closeAt and t >= self.closeAt then
 		self.closeAt = nil
@@ -302,6 +358,7 @@ function Session:Tick()
 		return
 	end
 
+	local silentBefore = t - self.lastRecv
 	for _, e in ipairs(OnlinePoll(self.slot)) do
 		if e.kind == "connected" then
 			self.lastRecv = t
@@ -368,17 +425,31 @@ function Session:Tick()
 	elseif self.state == S.Hosting then
 		if ts == "failed" then self:Fail("host socket failed: " .. tostring(terr)) end
 	elseif self.state == S.Connected then
+		local silent = t - self.lastRecv
 		if ts ~= "connected" then
 			self:SetState(S.Lost, "transport " .. tostring(ts))
-		elseif t - self.lastRecv > self.t.PeerTimeoutMs then
+		elseif silent > self.t.PeerTimeoutMs then
 			OnlineDisconnect(self.slot)
-			self:SetState(S.Lost, "heartbeat timeout")
-		elseif t - self.lastHeartbeat >= self.t.HeartbeatIntervalMs then
-			self.lastHeartbeat = t
-			OnlineSend(MSG.Heartbeat, false, { p = self.localPlayerId, ms = t }, self.slot)
+			self:SetState(S.Lost, string.format("heartbeat timeout (no message from the peer for %d s)",
+				math.floor(silent / 1000)))
+		else
+			if silent > self.t.PeerStallMs then
+				self:SetPeerStalled(true, silent)
+			elseif self.peerStalled then
+				self:SetPeerStalled(false, silentBefore)
+			end
+			if t - self.lastHeartbeat >= self.t.HeartbeatIntervalMs then
+				self.lastHeartbeat = t
+				OnlineSend(MSG.Heartbeat, false, { p = self.localPlayerId, ms = t }, self.slot)
+			end
 		end
 	end
 end
+
+-- Guest, still waiting for the Welcome after HandshakeHintMs (decision 8: the
+-- host's game only answers while its window is in the foreground).
+Session.HandshakeWaitText = "Reached the host, waiting for its answer... The host's game window may be in the "
+	.. "background: the host should click on the Hades window."
 
 -- One line for the menu.
 function Session:StatusText()
@@ -387,12 +458,18 @@ function Session:StatusText()
 	if st == S.Idle then return "Not connected." end
 	if st == S.Hosting then return string.format("Hosting on UDP port %s: waiting for peer...", tostring(self.port)) end
 	if st == S.Connecting then return string.format("Connecting to %s:%s ...", tostring(self.address), tostring(self.port)) end
-	if st == S.Handshake then return "Connected, checking versions (handshake)..." end
+	if st == S.Handshake then
+		if self.role == "guest" and now() - self.stateSince > self.t.HandshakeHintMs then
+			return Session.HandshakeWaitText
+		end
+		return "Connected, checking versions (handshake)..."
+	end
 	if st == S.Connected then
 		if self.offlineTest then return "Offline test (no peer): the puppet is driven locally." end
-		return string.format("Connected as player %s (%s). Peer: mod %s, %s.%s", tostring(self.localPlayerId),
+		return string.format("Connected as player %s (%s). Peer: mod %s, %s.%s%s", tostring(self.localPlayerId),
 			tostring(self.role), tostring(self.remoteInfo and self.remoteInfo.mod), tostring(self.remoteInfo and self.remoteInfo.variant),
-			self.rttMs and string.format(" RTT %d ms.", self.rttMs) or "")
+			self.rttMs and string.format(" RTT %d ms.", self.rttMs) or "",
+			self.peerStalled and " The peer is not responding: its game window may be in the background." or "")
 	end
 	if st == S.Lost then return "Connection lost: " .. tostring(self.error) end
 	if st == S.Error then return Session.ErrorText(self.error, self.address, self.port, self.info) end
@@ -426,7 +503,7 @@ function Session.ErrorText(err, address, port, info)
 	end
 	if err:find("handshake timeout", 1, true) then
 		return string.format("Error: reached %s, but it did not answer as a Hades Online host (handshake timeout). "
-			.. "Is the host on the Online page with Host pressed?", target)
+			.. "Is the host on the Online page with Host pressed, and its Hades window in the foreground?", target)
 	end
 	if err:find("cannot host", 1, true) then
 		return "Error: " .. err .. ". Another program may be using the port; change Host.Port in config.lua."

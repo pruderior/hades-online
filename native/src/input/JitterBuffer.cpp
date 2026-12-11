@@ -6,6 +6,7 @@ namespace ho::input {
 namespace {
 constexpr uint32_t kResyncDistance = 600; // ~10 s at 60 fps
 constexpr int kDrainTicks = 20;           // ~1/3 s above target before one frame is dropped
+constexpr int kBurstFrames = 30;          // more than maxDepth + this queued = a burst after a pause (~0.5 s)
 } // namespace
 
 JitterBuffer::JitterBuffer(int targetDepth, int maxDepth, int gapWaitTicks)
@@ -81,6 +82,29 @@ bool JitterBuffer::Pop(Frame &out) {
         m_frames.erase(it);
         ++m_stats.skipped;
     };
+    // A burst (decision 8): our main loop was paused (window in the background)
+    // while the peer kept sending, and every queued packet arrived at once.
+    // Jump straight to the newest frames: keep only targetDepth of them, and do
+    // NOT carry the buttons of the stale frames (seconds of old taps would fire
+    // together in one frame).
+    const int excess = static_cast<int>(m_frames.size()) - m_max;
+    if (excess > kBurstFrames) {
+        const size_t keep = static_cast<size_t>(m_target);
+        size_t dropped = 0;
+        while (m_frames.size() > keep) {
+            m_frames.erase(m_frames.begin());
+            ++dropped;
+        }
+        const uint32_t first = m_frames.begin()->first;
+        if (first > m_next)
+            m_next = first;
+        m_carryButtons = 0;
+        m_aboveTarget = 0;
+        m_waited = 0;
+        m_stats.skipped += dropped;
+        m_stats.burstDropped += dropped;
+        ++m_stats.bursts;
+    }
     while (static_cast<int>(m_frames.size()) > m_max)
         dropOldest();
     if (static_cast<int>(m_frames.size()) > m_target + 1) {
