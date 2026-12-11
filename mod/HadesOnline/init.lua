@@ -53,6 +53,8 @@ local function Load()
 	end
 	-- Disable the gamemode for the next Lua state (back to the main menu = vanilla).
 	SetTempRuntimeData("Gamemode", nil)
+	-- This Lua state plays a save: the host can send its current save from here.
+	Online.SaveShare.inRun = true
 	OnlineLog("Online gamemode: loading the coop fork (scripts/coop) and hero sync; session "
 		.. tostring(Online.Session.state))
 	-- Loaded as soon as the engine trigger functions it uses at top level exist

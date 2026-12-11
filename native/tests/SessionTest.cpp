@@ -116,7 +116,8 @@ const char *kMismatch = R"LUA(
     local results = {}
     local texts = {}
     -- protocol 1 = a build from before decision 7 (input frames without the facing)
-    for _, case in ipairs({ { protocol = 1 }, { protocol = 999 }, { mod = "9.9.9" }, { build = "scripts-0000000000000000" } }) do
+    -- protocol 2 = 0.2.x (each PC used its own save): rejected since 0.3.0 (decision 9)
+    for _, case in ipairs({ { protocol = 1 }, { protocol = 2 }, { protocol = 999 }, { mod = "9.9.9" }, { build = "scripts-0000000000000000" } }) do
         local h = Session.new{ slot = 2, tag = "host", stashKey = false }
         local g = Session.new{ slot = 3, tag = "guest", stashKey = false, info = silentInfo(case) }
         h:Host(27022, "127.0.0.1")
@@ -134,7 +135,7 @@ const char *kMismatch = R"LUA(
         texts[#texts + 1] = gt
         h:Leave() g:Leave()
     end
-    return true, "rejected 4 mismatches (incl. protocol 1 = pre-facing build); guest errors: " .. table.concat(results, " | ")
+    return true, "rejected 5 mismatches (incl. protocol 1 = pre-facing build, protocol 2 = 0.2.x without the host save); guest errors: " .. table.concat(results, " | ")
         .. "; guest page text e.g. '" .. texts[1] .. "'"
 )LUA";
 
@@ -186,24 +187,25 @@ const char *kConnectTimeout = R"LUA(
     return true, string.format("no host -> Error after %d ms (%s); page text '%s'", dt, err, text)
 )LUA";
 
-// 0.2.1 (decision 8): 0.2.0 and 0.2.1 reject each other through the mod-version
-// check, whichever side runs the older build.
+// 0.3.0 (decision 9): 0.2.1 and 0.3.0 reject each other (protocol 2 vs 3 and the
+// mod version), whichever side runs the older build.
 const char *kModVersion = R"LUA(
-    if OnlineModVersion() ~= "0.2.1" then return false, "OnlineModVersion() = " .. tostring(OnlineModVersion()) end
+    if OnlineModVersion() ~= "0.3.0" then return false, "OnlineModVersion() = " .. tostring(OnlineModVersion()) end
     local out = {}
-    for _, case in ipairs({ { who = "guest", mod = "0.2.0" }, { who = "host", mod = "0.2.0" } }) do
-        local h = Session.new{ slot = 2, tag = "host", stashKey = false, info = case.who == "host" and silentInfo{ mod = case.mod } or nil }
-        local g = Session.new{ slot = 3, tag = "guest", stashKey = false, info = case.who == "guest" and silentInfo{ mod = case.mod } or nil }
+    for _, case in ipairs({ { who = "guest", mod = "0.2.1" }, { who = "host", mod = "0.2.1" } }) do
+        local old = silentInfo{ mod = case.mod, protocol = 2 }
+        local h = Session.new{ slot = 2, tag = "host", stashKey = false, info = case.who == "host" and old or nil }
+        local g = Session.new{ slot = 3, tag = "guest", stashKey = false, info = case.who == "guest" and old or nil }
         h:Host(27024, "127.0.0.1")
         g:Join("127.0.0.1", 27024)
         pump({ h, g }, 4000, function() return h.state == "Error" and g.state == "Error" end)
-        local ok = h.state == "Error" and g.state == "Error" and tostring(h.error):find("mod version mismatch", 1, true)
-            and tostring(g.error):find("mod version mismatch", 1, true)
+        local ok = h.state == "Error" and g.state == "Error" and tostring(h.error):find("protocol mismatch", 1, true)
+            and tostring(g.error):find("protocol mismatch", 1, true) and g:StatusText():find("version mismatch", 1, true)
         out[#out + 1] = string.format("%s %s: host '%s' guest '%s'", case.who, case.mod, tostring(h.error), tostring(g.error))
         h:Leave() g:Leave()
         if not ok then return false, table.concat(out, "; ") end
     end
-    return true, "0.2.1 <-> 0.2.0 rejected both ways: " .. table.concat(out, "; ")
+    return true, "0.3.0 <-> 0.2.1 rejected both ways with the version-mismatch text: " .. table.concat(out, "; ")
 )LUA";
 
 // Decision 8: peer silent > PeerStallMs = soft "stalled" flag (still Connected,
@@ -252,6 +254,64 @@ const char *kStall = R"LUA(
         calls[1].ms, err, dt, #calls, text)
 )LUA";
 
+// Decision 10: PeerTimeoutMs = 0 (the default): a silent peer whose transport
+// stays connected is only "stalled", however long; Lost comes from the
+// transport (here: the host's game closes the connection without a Bye).
+const char *kNoPeerTimeout = R"LUA(
+    local T = { PeerStallMs = 300, HeartbeatIntervalMs = 100 } -- PeerTimeoutMs: default (0)
+    local h = Session.new{ slot = 2, tag = "host", stashKey = false, timeouts = T }
+    local g = Session.new{ slot = 3, tag = "guest", stashKey = false, timeouts = T }
+    if g.t.PeerTimeoutMs ~= 0 then return false, "default PeerTimeoutMs " .. tostring(g.t.PeerTimeoutMs) end
+    h:Host(27030, "127.0.0.1")
+    g:Join("127.0.0.1", 27030)
+    if not pump({ h, g }, 4000, function() return h:IsConnected() and g:IsConnected() end) then
+        return false, "not connected"
+    end
+    pump({ h, g }, 300)
+    -- host silent for 4 s (13x the stall time, 2.7x the old shortened timeout of the kStall test)
+    local t0 = OnlineTimeMs()
+    pump({ g }, 4000, function() return g.state ~= "Connected" end)
+    local silentMs = OnlineTimeMs() - t0
+    if g.state ~= "Connected" or not g.peerStalled then
+        return false, string.format("after %d ms of silence: %s stalled %s (%s)", silentMs, g.state, tostring(g.peerStalled), tostring(g.error))
+    end
+    pump({ h, g }, 600, function() return not g.peerStalled end)
+    if g.peerStalled then return false, "no resume" end
+    -- the host's transport closes without a Bye
+    OnlineDisconnect(2)
+    local t1 = OnlineTimeMs()
+    pump({ g }, 5000, function() return g.state == "Lost" end)
+    local err = g.error
+    g:Leave() h:Leave()
+    if not tostring(err):find("peer disconnected", 1, true) and not tostring(err):find("transport", 1, true) then
+        return false, "Lost reason: " .. tostring(err)
+    end
+    return true, string.format("PeerTimeoutMs 0: %d ms of silence -> still Connected (stalled), resumed; transport closed -> Lost "
+        .. "(%s) after %d ms", silentMs, tostring(err), OnlineTimeMs() - t1)
+)LUA";
+
+// 0.3.0: a host whose guest left (Lost) keeps listening; a guest that joins
+// again (late join while the host plays) gets a new handshake.
+const char *kRejoin = R"LUA(
+    local h = Session.new{ slot = 2, tag = "host", stashKey = false }
+    local g = Session.new{ slot = 3, tag = "guest", stashKey = false }
+    h:Host(27036, "127.0.0.1")
+    g:Join("127.0.0.1", 27036)
+    if not pump({ h, g }, 4000, function() return h:IsConnected() and g:IsConnected() end) then return false, "not connected" end
+    g:Leave("test")
+    pump({ h }, 3000, function() return h.state == "Lost" end)
+    if h.state ~= "Lost" then return false, "host state after guest left: " .. h.state end
+    local lostText = h:StatusText()
+    local g2 = Session.new{ slot = 4, tag = "guest2", stashKey = false }
+    g2:Join("127.0.0.1", 27036)
+    local ok = pump({ h, g2 }, 4000, function() return h:IsConnected() and g2:IsConnected() end)
+    local st = h.state .. "/" .. g2.state
+    h:Leave() g2:Leave()
+    if not ok then return false, "rejoin: " .. st end
+    if not lostText:find("can join again", 1, true) then return false, "host page while Lost: " .. lostText end
+    return true, "guest left -> host Lost ('" .. lostText .. "'), a guest joined again -> Connected"
+)LUA";
+
 // Decision 8: our own main-loop pause (no Tick for > OwnPauseMs) is not the
 // peer's silence. Both sides "paused" (not ticked) for 1500 ms with
 // PeerTimeoutMs = 1000: without the compensation both would be Lost at once.
@@ -289,8 +349,8 @@ const char *kOwnPause = R"LUA(
 // + Hello queued and answers in the same Tick.
 const char *kLateHello = R"LUA(
     if Session.Defaults.HandshakeTimeoutMs ~= 60000 or Session.Defaults.PeerStallMs ~= 3000
-        or Session.Defaults.PeerTimeoutMs ~= 120000 or Session.Defaults.OwnPauseMs ~= 2000 then
-        return false, "defaults differ from decision 8"
+        or Session.Defaults.PeerTimeoutMs ~= 0 or Session.Defaults.OwnPauseMs ~= 2000 then
+        return false, "defaults differ from decisions 8 and 10"
     end
     local h = Session.new{ slot = 2, tag = "host", stashKey = false }
     local g = Session.new{ slot = 3, tag = "guest", stashKey = false, timeouts = { HandshakeTimeoutMs = 6000, HandshakeHintMs = 300 } }
@@ -416,10 +476,12 @@ void TestSession(const std::string &sessionLuaPath) {
     }
     RunChunk(A, "offline restore", kOfflineRestore);
     RunChunk(A, "version mismatch", kMismatch);
-    RunChunk(A, "mod version 0.2.0 vs 0.2.1", kModVersion);
+    RunChunk(A, "0.3.0 vs 0.2.1", kModVersion);
     RunChunk(A, "handshake timeout", kHandshakeTimeout);
     RunChunk(A, "connect timeout", kConnectTimeout);
-    RunChunk(A, "peer stall (soft) and timeout", kStall);
+    RunChunk(A, "peer stall (soft) and timeout (PeerTimeoutMs non-zero)", kStall);
+    RunChunk(A, "no peer timeout (PeerTimeoutMs 0, decision 10)", kNoPeerTimeout);
+    RunChunk(A, "host Lost -> guest joins again", kRejoin);
     RunChunk(A, "own main-loop pause", kOwnPause);
     RunChunk(A, "late Hello (host loop paused)", kLateHello);
     lua_close(A);

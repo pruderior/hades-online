@@ -526,6 +526,7 @@ int main(int argc, char **argv) {
     TestLuaSelfTest(selfTest);
     ho::test::TestInput();
     ho::test::TestSession(std::string(HO_MOD_DIR) + "/scripts/net/Session.lua");
+    ho::test::TestSave();
 
     // [6] every Lua file of the mod must at least compile (Lua 5.2 syntax).
     {

@@ -5,17 +5,22 @@
 --
 --   Idle --Host()--> Hosting --peer connects--> Handshake --Hello ok--> Connected
 --   Idle --Join()--> Connecting --connected--> Handshake --Welcome ok--> Connected
---   Connected --peer gone / heartbeat timeout--> Lost
+--   Connected --transport disconnected / peer sent Bye--> Lost
+--   Lost (host) --a guest connects again--> Handshake  (the host's transport keeps listening)
 --   any --version mismatch / timeout / transport failure--> Error
 --   any --Leave()--> Idle
 --
--- Liveness (DESIGN.md 6.1 decision 8). A Hades window in the background stops
--- the game's main loop (no Lua tick), while our network thread and ENet keep
--- running. So, in Connected:
+-- Liveness (DESIGN.md 6.1 decisions 8 and 10). A Hades window in the background
+-- stops the game's main loop (no Lua tick), while our network thread and ENet
+-- keep running. So, in Connected:
 --   * no Lua message from the peer for PeerStallMs -> "peer stalled" (soft:
 --     the session stays Connected, self.peerStalled = true, logged once on
 --     enter and once on resume, onPeerStall callback);
---   * no Lua message for PeerTimeoutMs, or the transport disconnects -> Lost;
+--   * Lost only when the transport disconnects (ENet's own timeout on the
+--     network thread catches a dead peer) or the peer says Bye. Silence alone
+--     never ends the session: PeerTimeoutMs = 0 (default, config.lua
+--     Session.PeerTimeoutMs) = no limit; a non-zero value restores the old
+--     behaviour (no Lua message for that long -> Lost);
 --   * our own main-loop pause (gap between two Tick calls > OwnPauseMs) is not
 --     the peer's silence: lastRecv (and stateSince) move forward by the gap.
 -- The guest waits HandshakeTimeoutMs for the Welcome; the host answers a Hello
@@ -38,7 +43,10 @@ Session.__index = Session
 
 -- 2: input frames carry the owner's facing (native wire version 2, DESIGN.md 6.1
 -- decision 7); a version-1 peer is rejected at the handshake.
-Session.PROTOCOL_VERSION = 2
+-- 3: the host's save is the only save (decision 9): SaveRequest / SaveOffer /
+-- SaveChunk / SaveResult; the guest has no save-slot screen. Older peers are
+-- rejected at the handshake.
+Session.PROTOCOL_VERSION = 3
 
 Session.State = {
 	Idle = "Idle",
@@ -61,9 +69,11 @@ Session.Defaults = {
 	-- No Lua message from the peer for this long = "peer stalled" (soft state:
 	-- its window is in the background, it loads a save, ...).
 	PeerStallMs = 3000,
-	-- No Lua message for this long = Lost. ENet's own timeout (on the network
-	-- thread, independent of the main loop) catches dead peers sooner.
-	PeerTimeoutMs = 120000,
+	-- No Lua message for this long = Lost; 0 = never (decision 10, the default:
+	-- while the transport is connected the peer is only "stalled"). ENet's own
+	-- timeout (on the network thread, independent of the main loop) catches dead
+	-- peers. config.lua Session.PeerTimeoutMs overrides it.
+	PeerTimeoutMs = 0,
 	OwnPauseMs = 2000,          -- a gap between two of our own ticks longer than this is our pause
 	RejectCloseDelayMs = 300,   -- let the Reject message leave before closing
 }
@@ -328,8 +338,9 @@ function Session:SetPeerStalled(stalled, silentMs)
 	if stalled == self.peerStalled then return end
 	self.peerStalled = stalled
 	if stalled then
-		log(self, "peer stalled: no message for %d ms (its game window may be in the background); still Connected, "
-			.. "Lost after %d s", silentMs, math.floor(self.t.PeerTimeoutMs / 1000))
+		log(self, "peer stalled: no message for %d ms (its game window may be in the background); still Connected, %s",
+			silentMs, (self.t.PeerTimeoutMs or 0) > 0 and string.format("Lost after %d s", math.floor(self.t.PeerTimeoutMs / 1000))
+			or "no time limit while the connection stands")
 	else
 		log(self, "peer resumed (silent for %d ms)", silentMs)
 	end
@@ -368,7 +379,10 @@ function Session:Tick()
 					protocol = self.info.protocol, mod = self.info.mod, build = self.info.build, variant = self.info.variant,
 				}, self.slot)
 				self:SetState(S.Handshake)
-			elseif self.state == S.Hosting and self.role == "host" then
+			elseif (self.state == S.Hosting or self.state == S.Lost) and self.role == "host" then
+				-- Lost: the guest comes back (or a new one joins) while the host plays;
+				-- the host's transport kept listening.
+				if self.state == S.Lost then log(self, "a guest connects again after: %s", tostring(self.error)) end
 				self.peer = e.peer
 				self:SetState(S.Handshake)
 			end
@@ -428,7 +442,7 @@ function Session:Tick()
 		local silent = t - self.lastRecv
 		if ts ~= "connected" then
 			self:SetState(S.Lost, "transport " .. tostring(ts))
-		elseif silent > self.t.PeerTimeoutMs then
+		elseif (self.t.PeerTimeoutMs or 0) > 0 and silent > self.t.PeerTimeoutMs then
 			OnlineDisconnect(self.slot)
 			self:SetState(S.Lost, string.format("heartbeat timeout (no message from the peer for %d s)",
 				math.floor(silent / 1000)))
@@ -471,7 +485,10 @@ function Session:StatusText()
 			self.rttMs and string.format(" RTT %d ms.", self.rttMs) or "",
 			self.peerStalled and " The peer is not responding: its game window may be in the background." or "")
 	end
-	if st == S.Lost then return "Connection lost: " .. tostring(self.error) end
+	if st == S.Lost then
+		return "Connection lost: " .. tostring(self.error)
+			.. (self.role == "host" and OnlineState(self.slot) == "listening" and ". The guest can join again." or "")
+	end
 	if st == S.Error then return Session.ErrorText(self.error, self.address, self.port, self.info) end
 	return tostring(st)
 end

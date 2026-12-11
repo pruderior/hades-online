@@ -46,7 +46,13 @@ Log: `<Documents>\Saved Games\Hades\HadesOnline.log` (on the dev PC
    Unattended: `deploy.ps1 -MenuTest` opens the page 10 s after the main menu and
    presses Host, or "Offline test" when `-Demo`/`-Echo` is also given (then the
    profile screen opens; the slot is still chosen by hand).
-5. Tools for one-PC tests (dev only): `tools\dev\hd.ps1 start [-Vk] | capture
+5. One-PC session tests (dev only): `deploy.ps1 -Loopback guest` (this game is the
+   guest of an in-process host on 127.0.0.1 that sends `-LoopbackSource`, default
+   `Profile2.sav`, read only) or `-Loopback host` (an in-process guest verifies what
+   this game sends when it picks a slot); with `-MenuTest` the Online page and the
+   loopback button are pressed automatically. `-SaveTest -SaveTestCount 2` makes two
+   autosaves (door function) in the House/courtyard.
+6. Tools for one-PC tests (dev only): `tools\dev\hd.ps1 start [-Vk] | capture
    -Out x.jpg | script -File steps.txt | close` (SendInput only while Hades is the
    foreground window; DPI-aware capture). `tools\dev\echo-kbm.txt` is the
    keyboard/mouse sequence used for part B.
@@ -154,8 +160,12 @@ Enable: `deploy.ps1 -Calibrate` (can be combined with `-Echo`).
 ## D. Two-PC session (exact steps; both PCs, about 30 minutes)
 
 PC 1 = host, PC 2 = guest. Both: Steam running, Hades V1.38290, no dev switches,
-the same package `dist\HadesOnline-0.2.1.zip` (`HadesOnline 0.2.1 loaded` in the log;
-0.2.0 and 0.2.1 refuse each other with `mod version mismatch`).
+the same package `dist\HadesOnline-0.3.0.zip` (`HadesOnline 0.3.0 loaded` in the log;
+0.2.x and 0.3.0 refuse each other with `version mismatch: protocol mismatch`).
+0.3.0: only the HOST has a save (DESIGN 6.1 decision 9). The guest has no save-slot
+screen; its game plays a copy of the host's save, stored in
+`Documents\Saved Games\Hades\HadesOnline\Guest.sav`; the guest's own Profile1..4 files
+and `activeProfile` must not change.
 Keep the Hades window of both PCs in the foreground while connecting: a window in
 the background stops the game's main loop (decision 8). A guest waiting more than
 3 s sees `Reached the host, waiting for its answer... The host's game window may be
@@ -163,8 +173,10 @@ in the background`; it gives up after 60 s.
 Log lines below are from `Documents\Saved Games\Hades\HadesOnline.log`; note the
 clock time of every step.
 
-1. **Both: back up** `Documents\Saved Games\Hades` (whole folder). Decide which save
-   slot each player uses (a copy or an empty slot; never the only real save).
+1. **Both: back up** `Documents\Saved Games\Hades` (whole folder). The host decides
+   which save slot is played (a copy or an empty slot; never the only real save).
+   **PC 2 (guest): note the SHA-256** of every `Profile*` file and of `activeProfile`
+   (PowerShell: `Get-FileHash "C:\Users\89718\OneDrive\文档\Saved Games\Hades\*"`).
 2. **Both: install.** Unzip, double-click `install.cmd` (dev PC: `deploy.ps1` with no
    switches is equivalent). Pass: `deploy OK`. Fail: `refusing to overwrite` -> another
    mod loader is installed; stop.
@@ -176,8 +188,12 @@ clock time of every step.
    If Windows Firewall asks: allow Hades, **Private networks**.
 6. **PC 2: Join.** Start Hades -> Select gamemode -> Online; the button must read
    `Join <PC 1 IP>:27016`. Press it. Pass within ~1 s on both:
-   `[session] ... -> Handshake`, `-> Connected`, `[menu] session ready (connected) ...
-   opening profiles`, and both show the save-slot screen.
+   `[session] ... -> Handshake`, `-> Connected`. PC 1: `[menu] session ready (connected,
+   role host) ... opening profiles`, `[save] host: pick-time save sending ON`, the
+   save-slot screen opens. PC 2: `[menu] session ready (connected, role guest) ... guest:
+   no save-slot screen`, `[guard] guest protection ON`, `[save] guest: asked the host for
+   its save (connected, try 1)`; the page says `Connected. Waiting for the host's save...`
+   and NO save-slot screen opens.
    Fail texts on the page / log:
    * `Error: no answer from the host at ...` (`Connecting -> Error (connect timeout)` or
      `could not connect`): PC 1 not hosting, wrong IP, or firewall. Fix, Back, Host /
@@ -185,10 +201,21 @@ clock time of every step.
    * `version mismatch` (`protocol mismatch` / `mod version mismatch` / `game build
      mismatch`): different package or Hades version.
    * `the host refused us`: reason in brackets.
-7. **Both: pick the agreed slot.** Expected after loading: `[session] restored: state
-   Connected, role host|guest`, `[sync] remote input ON (source network, slot 3, player
-   id 1|2, hook true)`, `[sync] sent loadout <weapon>|...`, `[online] received remote
-   loadout ... (stashed)` (0.2.1: also while this PC is still on the save-slot screen),
+7. **PC 1 picks the slot** (first click marks it, second loads). PC 1: `[save] engine:
+   SetDoLoadName('ProfileN.sav')`, `[save] host: sent ProfileN.sav (<bytes>, SHA-256 <h>,
+   EasyMode <x>) ... (host picked a slot)`, later `[save] host: the guest verified save
+   transfer <id> ... and loads it`. PC 2, within a few seconds and without any input:
+   page `Receiving the host's save: N%` / `Loading the host's save...`; log `[save]
+   guest: transfer <id> complete: <bytes>, SHA-256 verified (<h>)` (same <h> as on PC 1),
+   `[save] guest: stored ... HadesOnline\Guest.sav`, `[save] engine: profile 'ProfileK'
+   -> 'HadesOnline\Guest' ...`, `[guard] guest: MarkAsLastLoaded(...) skipped`, `[online]
+   map <map> loaded; config option EasyMode (God Mode) = <same as the host's slot>`. Both
+   games show the same map; PC 2's House/courtyard shows the host's progress (darkness,
+   unlocks). Any `[guard] guest: REFUSED` line on PC 2 = report it (the guard blocked a
+   write that should not have been attempted). Also expected after loading: `[session]
+   restored: state Connected, role host|guest`, `[sync] remote input ON (source network,
+   slot 3, player id 1|2, hook true)`, `[sync] sent loadout <weapon>|...`, `[online]
+   received remote loadout ... (stashed)`,
    `[sync] puppet hero created with remote loadout ...` or exactly one `puppet
    re-equipped` per change, then `[sync] puppet <id> auto-lock off: N properties changed: ...
    puppet false hero ...`. Any `FATAL`, `FAULT`, `rejected input packet` = fail.
@@ -208,16 +235,29 @@ clock time of every step.
 10. **First chamber:** both leave the courtyard to the first chamber. Enemies are NOT
    synchronised (each sees their own). Pass: puppet takes no damage, no boon/shop menu
    opens for it (`[coop] puppet opened <fn>: skipped on this PC`), no crash.
-11. **Background window (0.2.1):** PC 2 clicks another window for ~10 s, then back.
+10b. **Autosave on PC 2:** walk through a House door and back (or enter a chamber).
+   `HadesOnline\Guest.sav` (and in a run `Guest_Temp.sav`) on PC 2 get a new time;
+   PC 2's own `Profile*` files and `activeProfile` keep their hashes from step 1.
+11. **Background window (0.2.1/0.3.0):** PC 2 clicks another window for ~10 s, then back.
    Pass on PC 1: `[session] peer stalled: no message for ... ms` after ~3 s, `[sync]
    remote input not injected into the puppet: peer stalled` (the puppet stands still),
    then `[session] peer resumed` and `remote input injected into the puppet again`;
-   the session stays Connected. On PC 2: `[session] own main loop paused for ... ms`,
+   the session stays Connected (0.3.0: also after minutes in the background; no time
+   limit unless config.lua `Session.PeerTimeoutMs` is set). On PC 2: `[session] own main loop paused for ... ms`,
    and if PC 1 kept sending, `[input] burst of queued input ... jumped to the newest
    frame` (no replay of old input).
-12. **Disconnect:** PC 2 closes the game. Pass on PC 1: `[session] Connected -> Lost
-   (peer disconnected)` (or `heartbeat timeout` after 120 s of silence) and `[sync]
-   remote input OFF`.
+12. **Quit to the main menu on PC 2** (pause -> Quit -> OK): main menu, still Connected;
+   Select gamemode -> Online on PC 2: `guest: already played the host's save in this
+   session: loading the copy again` and the copy loads (no slot screen).
+12b. **Disconnect:** PC 2 closes the game. Pass on PC 1: `[session] Connected -> Lost
+   (peer disconnected)` and `[sync] remote input OFF`; the page/log says the guest can
+   join again. **Late join:** PC 2 starts Hades again -> Online -> Join while PC 1 is in
+   the courtyard: PC 1 `[session] a guest connects again ...`, `-> Connected`, `[save]
+   host: sent the current save ProfileN.sav ... (guest asked: connected)`; PC 2 loads the
+   host's last save (the state of the host's last House visit / chamber entry).
 13. **Collect:** both close Hades and send `HadesOnline.log` and `Hades.log` plus the
-   noted times. Check the save backups; restore if anything looks wrong. Uninstall with
-   `uninstall.cmd` if wanted.
+   noted times. **PC 2:** compare the hashes of step 1 (all `Profile*` files and
+   `activeProfile` must be equal; `activeProfile.bak` may have a new time: the game
+   rewrites it with the same name at every start) and the Play screen must show the same
+   cards as before. Check the save backups; restore if anything looks wrong. Uninstall
+   with `uninstall.cmd` if wanted.

@@ -52,7 +52,19 @@ int SaveSlotOfName(const std::string &name) {
     return name.find(".sav", 8) != std::string::npos ? slot : 0;
 }
 
+bool OwnProfileName(const std::string &name) {
+    if (SlotPrefix(name))
+        return true;
+    static const char kActive[] = "activeprofile";
+    return name.size() >= 13 && name.compare(0, 13, kActive) == 0;
+}
+
 } // namespace
+
+bool IsOwnProfileFile(const wchar_t *path) { return OwnProfileName(LastComponentLower(path)); }
+bool IsOwnProfileFile(const char *path) {
+    return OwnProfileName(LastComponentLower(reinterpret_cast<const unsigned char *>(path)));
+}
 
 int SaveSlotOfPath(const wchar_t *path) { return SaveSlotOfName(LastComponentLower(path)); }
 int SaveSlotOfPath(const char *path) { return SaveSlotOfName(LastComponentLower(reinterpret_cast<const unsigned char *>(path))); }

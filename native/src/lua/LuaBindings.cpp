@@ -20,6 +20,8 @@
 #include "lua/LuaCodec.h"
 #include "net/ITransport.h"
 #include "net/Slots.h"
+#include "save/SaveBindings.h"
+#include "save/SaveShare.h"
 
 namespace ho::lua {
 
@@ -551,6 +553,7 @@ void SetInputHooked(bool hooked) { gConfig.inputHooked = hooked; }
 void Register(lua_State *L) {
     for (const auto &f : kFunctions)
         lua_register(L, f.name, f.fn);
+    save::RegisterSaveFunctions(L);
 }
 
 void Shutdown() {
@@ -561,6 +564,7 @@ void Shutdown() {
 void ResetForTest() {
     gSelfTestClaimed = false;
     gStash.clear();
+    save::ResetForTest();
 }
 
 } // namespace ho::lua

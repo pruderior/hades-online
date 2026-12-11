@@ -7,13 +7,19 @@
 -- the mod's config.lua (no text entry yet in M1).
 --
 -- When the session reaches Connected, we proceed like upstream's coop menu:
--- remember the gamemode and the control scheme in temp runtime data and open the
--- profile (save slot) screen. Engine player 1 = the local hero (this PC's
--- keyboard/mouse or gamepad), engine player 2 = the puppet, driven by the
--- remote player's input through the virtual gamepad slot.
+-- remember the gamemode and the control scheme in temp runtime data. Engine
+-- player 1 = the local hero (this PC's keyboard/mouse or gamepad), engine
+-- player 2 = the puppet, driven by the remote player's input through the
+-- virtual gamepad slot. Then (DESIGN.md 6.1 decision 9, the host's save is the
+-- only save):
+--   * host (and the offline test): the profile (save slot) screen opens; the
+--     slot the host picks is sent to the guest (SaveShare.lua / native);
+--   * guest: NO save-slot screen. The page stays and shows "waiting for the
+--     host's save" / "receiving N%" / "loading"; the copy loads by itself.
 --
 
 local Online = ModRequire "Online.lua"
+local DevLoopback = ModRequire "DevLoopback.lua" -- empty table without loopback.flag
 
 local Menu = {}
 Menu.screen = nil
@@ -29,6 +35,8 @@ local function LocalControl()
 	end
 	return { Device = "Gamepad", ControllerId = CoopGetPlayerGamepad(1) }
 end
+
+local CloseForLoad -- defined below (guest: close the page and the main menu for the load)
 
 local function SetStatus(text)
 	local s = Menu.screen
@@ -46,10 +54,13 @@ local function Proceed()
 		return
 	end
 	s.proceeded = true
+	local session = Online.Session
+	local guest = session.role == "guest"
 	local slot = Online.Config.Input.VirtualSlot or 3
 	local control = { LocalControl(), { Device = "Gamepad", ControllerId = slot } }
-	OnlineLog(string.format("[menu] session ready (%s): local hero uses %s, puppet uses virtual gamepad slot %d; opening profiles",
-		Online.Session.offlineTest and "offline test" or "connected", control[1].Device, slot))
+	OnlineLog(string.format("[menu] session ready (%s, role %s): local hero uses %s, puppet uses virtual gamepad slot %d; %s",
+		session.offlineTest and "offline test" or "connected", tostring(session.role), control[1].Device, slot,
+		guest and "guest: no save-slot screen, the host's save is used" or "opening profiles"))
 	SetTempRuntimeData("Gamemode", GAMEMODE_NAME)
 	SetTempRuntimeData("TN_Coop:control", control) -- read by coop/CoopControl.lua
 	-- Dev switches only: from here on, choosing save slot 1 terminates the game
@@ -57,11 +68,20 @@ local function Proceed()
 	if OnlineDevArmSlotGuard and OnlineDevArmSlotGuard() then
 		OnlineLog("[menu] dev save-slot guard armed (slot 1 must not be chosen)")
 	end
+	if guest then
+		-- The page stays: Menu.Tick shows the transfer and the copy loads by itself.
+		Online.SaveShare.GuestStart(session)
+		return
+	end
+	if session.role == "host" then
+		Online.SaveShare.HostArm(true)
+	end
 	-- Stop touching this page's components: the profile screen takes over and
 	-- may close it.
 	Menu.screen = nil
 	MainMenuOpenProfiles()
 end
+Menu.Proceed = Proceed
 
 -- Dev switch menutest.flag: once per process, a few seconds after the main menu
 -- opened, open the Online page and press Host without any keyboard/mouse input
@@ -94,14 +114,60 @@ end
 
 function Menu.Tick()
 	AutoTestTick()
+	if Menu.closeForLoadAt and OnlineTimeMs() >= Menu.closeForLoadAt then
+		CloseForLoad()
+	end
+	-- Diagnostics while the game should be loading the host's save (this Lua
+	-- state ends when the load starts).
+	local w = Menu.watchLoad
+	if w and OnlineTimeMs() < w.untilMs and OnlineTimeMs() >= w.nextMs then
+		w.nextMs = OnlineTimeMs() + 1000
+		local gi = OnlineGuestInfo()
+		OnlineLog(string.format("[menu] waiting for the load: %s; top screen %s", tostring(gi.engine),
+			type(GetTopScreenName) == "function" and tostring(GetTopScreenName()) or "?"))
+	end
 	if not Menu.screen then
 		return
 	end
 	local session = Online.Session
-	SetStatus(session:StatusText())
 	if session:IsConnected() then
 		Proceed()
 	end
+	if not Menu.screen then
+		return
+	end
+	if session.role == "guest" and Menu.screen.proceeded and session:IsConnected() then
+		SetStatus(Online.SaveShare.GuestStatusText())
+	else
+		SetStatus(session:StatusText())
+	end
+end
+
+-- Guest: the host's save was handed to the game (SaveShare.lua). The game loads
+-- it only after the main menu has gone, so close this page and the main menu
+-- the way the save-slot screen does (it exits MainMenuScreen after choosing).
+CloseForLoad = function()
+	local s = Menu.screen
+	Menu.screen = nil
+	Menu.closeForLoadAt = nil
+	if s and s.menu then
+		s.menu:ExitScreen()
+	end
+	if type(ExitMenu) == "function" then
+		ExitMenu({ Name = "MainMenuScreen" })
+	end
+	OnlineLog("[menu] guest: Online page and main menu closed, the game loads the host's save")
+	Menu.watchLoad = { untilMs = OnlineTimeMs() + 15000, nextMs = 0 }
+end
+
+Online.SaveShare.onLoadStarted = function()
+	if not Menu.screen then
+		CloseForLoad()
+		return
+	end
+	-- Show "Loading the host's save..." for a moment, then close (Menu.Tick).
+	SetStatus(Online.SaveShare.GuestStatusText())
+	Menu.closeForLoadAt = OnlineTimeMs() + 400
 end
 
 function Menu.OpenPage(name)
@@ -148,7 +214,19 @@ function Menu.OpenPage(name)
 
 	local dev = Online.DevMode()
 	Menu.PressOfflineTest = nil
-	if dev then
+	if DevLoopback.Start then
+		-- Dev switch loopback.flag: the test button starts the in-process peer.
+		local testBtn = CreateGUIComponentButton(menu)
+		testBtn:SetText(DevLoopback.ButtonText)
+		Menu.PressOfflineTest = function()
+			OnlineLog("[menu] Loopback test pressed (" .. tostring(DevLoopback.role) .. ")")
+			DevLoopback.Start()
+			Menu.Tick()
+		end
+		testBtn:AddActivationHandler(Menu.PressOfflineTest)
+		menu:AddReflection("mTestButton", testBtn)
+		dev = dev or "loopback"
+	elseif dev then
 		local testBtn = CreateGUIComponentButton(menu)
 		testBtn:SetText("Offline test (" .. dev .. ".flag)")
 		Menu.PressOfflineTest = function()

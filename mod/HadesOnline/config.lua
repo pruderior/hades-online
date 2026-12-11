@@ -17,6 +17,11 @@
 --   shown on the Online page and logged in
 --   Documents\Saved Games\Hades\HadesOnline.log.
 -- There is no address entry field in the menu yet (M1).
+-- ONE SAVE: only the host has a save. After connecting, the host picks a save
+--   slot; the guest has no save-slot screen: its game receives a copy of the
+--   host's save and loads it by itself. The guest's own saves are never used
+--   or changed and the guest keeps no progress (the copy is kept in
+--   Documents\Saved Games\Hades\HadesOnline\ and replaced next time).
 --
 -- 用户配置。用记事本编辑安装后的模组目录里的这个文件
 -- （<Hades>\Content\Mods\HadesOnline\config.lua），保存后重启游戏。地址两边的引号要保留。
@@ -31,6 +36,9 @@
 --   连接失败（无应答、版本不一致、被拒绝）会显示在 Online 页面上，并写入
 --   文档\Saved Games\Hades\HadesOnline.log。
 -- M1 菜单里还没有地址输入框。
+-- 只有一个存档：只有主机有存档。连接后由主机选择存档位；客机没有存档选择界面，
+--   客机的游戏会收到主机存档的副本并自动载入。客机自己的存档不会被使用或修改，
+--   客机也不保留任何进度（副本放在 文档\Saved Games\Hades\HadesOnline\，下次被替换）。
 --
 return {
 	-- The host listens here (UDP). BindAddress "" = all network interfaces.
@@ -60,6 +68,17 @@ return {
 		-- Facing sent to the other PC: "goal" (where the engine turns this hero
 		-- to; matches attack directions) or "current" (diagnostics only).
 		FacingSource = "goal",
+	},
+
+	-- Connection liveness. While the two games are connected, a peer whose game
+	-- window is in the background (or loading) is only shown as "not responding";
+	-- the session ends when the connection itself breaks or the other player
+	-- leaves. PeerTimeoutMs = 0 (default): no time limit. A number of
+	-- milliseconds (e.g. 120000) ends the session after that much silence.
+	-- 连接存活：对方窗口在后台或正在读档时只显示“没有响应”，连接本身断开或对方退出时会话才结束。
+	-- PeerTimeoutMs = 0（默认）：不限时；填毫秒数（如 120000）则静默这么久后断开。
+	Session = {
+		PeerTimeoutMs = 0,
 	},
 
 	-- Puppet position correction (HeroSnap). Distances are in game units.

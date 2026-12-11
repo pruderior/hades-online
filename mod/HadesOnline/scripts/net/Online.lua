@@ -43,7 +43,12 @@ config.Host = config.Host or { Port = 27016, BindAddress = "" }
 config.Join = config.Join or { Address = "127.0.0.1", Port = 27016 }
 config.Input = config.Input or {}
 config.Sync = config.Sync or {}
+config.Session = config.Session or {}
 Online.Config = config
+
+-- Decision 10: silence alone never ends a session; 0 = no limit (default).
+local peerTimeoutMs = tonumber(config.Session.PeerTimeoutMs) or 0
+if peerTimeoutMs < 0 then peerTimeoutMs = 0 end
 
 Online.Ticker = Ticker
 Online.Handlers = {} -- msgType -> function(data, session)
@@ -88,13 +93,20 @@ Online.Handlers.Loadout = function(d, session)
 	OnlineLog("[online] received remote loadout " .. Online.LoadoutKey(remoteLoadout) .. " (stashed)")
 end
 
+-- The host's save (decision 9), in every Lua state.
+local SaveShare = ModRequire "SaveShare.lua"
+Online.SaveShare = SaveShare
+SaveShare.Init(Online)
+
 Online.Session = Session.new {
 	slot = 1,
+	timeouts = { PeerTimeoutMs = peerTimeoutMs },
 	onMessage = dispatch,
 	onStateChanged = function(session, old, new)
 		if new == Session.State.Idle or new == Session.State.Lost or new == Session.State.Error then
 			ClearRemoteLoadout("session " .. tostring(old) .. " -> " .. tostring(new))
 		end
+		SaveShare.OnSessionState(session, old, new)
 		if Online.OnSessionState then
 			Online.OnSessionState(session, old, new)
 		end
@@ -109,7 +121,12 @@ Online.Session:Restore()
 -- A stash left from a session that ended in an earlier Lua state.
 if Online.Session.state ~= Session.State.Connected and Online.Session.state ~= Session.State.Handshake then
 	ClearRemoteLoadout("no session after restore (" .. tostring(Online.Session.state) .. ")")
+	if Online.Session.state ~= Session.State.Lost then SaveShare.Clear("no session after restore") end
 end
+OnlineLog(string.format("[online] session %s, role %s; liveness: peer stalled after %d ms of silence, %s",
+	tostring(Online.Session.state), tostring(Online.Session.role), Online.Session.t.PeerStallMs,
+	peerTimeoutMs > 0 and string.format("Lost after %d ms of silence (config.lua Session.PeerTimeoutMs)", peerTimeoutMs)
+	or "never Lost while the connection stands (Session.PeerTimeoutMs = 0)"))
 
 -- Network player ids: host = 1, guest = 2.
 function Online.LocalPlayerId()
@@ -130,6 +147,20 @@ end
 
 Ticker.Add("session", function()
 	Online.Session:Tick()
+	SaveShare.Tick(Online.Session)
+end)
+
+-- Back at the main menu without a session: the guest mode (if this PC played a
+-- host's save) ends; the game's profile is this PC's own again.
+Deferred.WhenDefined("guest mode end", { "OnMenuOpened" }, function()
+	OnMenuOpened {
+		"MainMenuScreen",
+		function(triggerArgs)
+			if not Online.Session:IsConnected() then
+				OnlineGuestEnd("main menu without a session")
+			end
+		end
+	}
 end)
 
 -- Difficulty audit: the mod never changes the God Mode option ("EasyMode"). The

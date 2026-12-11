@@ -35,6 +35,8 @@
 #include "input/InputModule.h"
 #include "lua/LuaBindings.h"
 #include "net/Slots.h"
+#include "save/EngineSave.h"
+#include "save/SaveShare.h"
 
 namespace {
 
@@ -214,14 +216,22 @@ void FirstLuaStateInit() {
     }
     if (ho::lua::ReadFlag("calibrate", content))
         input.SetCalibrate(true);
-    // Dev-only save-slot guard: whenever any dev switch is present (automated
-    // tests), slot 1 (the user's real save) must never be written or chosen.
-    for (const char *flag : {"demo", "echo", "calibrate", "menutest", "slotguard", "goto", "savetest", "noloadout"}) {
+    // Save-file guard (dev/SlotGuard.cpp): always installed for the guest
+    // protection of DESIGN.md 6.1 decision 9 (inactive until this PC plays a
+    // host's save). Whenever any dev switch is present (automated tests), slot 1
+    // (the user's real save) must also never be written or chosen.
+    bool devKill = false;
+    for (const char *flag : {"demo", "echo", "calibrate", "menutest", "slotguard", "goto", "savetest", "noloadout",
+                             "loopback"}) {
         if (ho::lua::ReadFlag(flag, content)) {
-            ho::dev::InstallSlotGuard(&Resolve);
+            devKill = true;
             break;
         }
     }
+    ho::dev::InstallFileGuard(&Resolve, devKill);
+    // Save transfer: the guest's copy lives next to the game's own saves.
+    ho::save::SetSaveDir(ho::Log::DefaultPath().parent_path());
+    ho::save::engine::Install(&Resolve);
     ho::net::SetRawSink([](int slot, uint32_t peer, const uint8_t *data, size_t size) {
         ho::input::InputModule::Instance().OnRawPacket(slot, peer, data, size);
     });

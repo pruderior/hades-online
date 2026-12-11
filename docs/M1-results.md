@@ -512,3 +512,168 @@ In game:
 Package `dist\HadesOnline-0.2.1.zip` (617,755 bytes, 68 files, no `*.flag`), SHA-256
 `2BAD9FF887AC291918B1A95A76F7D2390C1CC0C66EEA79E7B6F11CB77F54D3C5`. Deployed state:
 `deploy.ps1` without switches (64 files, no flags).
+
+## 0.3.0 (DESIGN 6.1 decisions 9 and 10; 2026-12-11, 00:13-00:55, this PC)
+
+The host's save is the only save; peer silence never ends a session. Save slot 2
+only, x64, 6 game sessions, dev slot guard on in each; `Profile1.sav` /
+`Profile1_Temp.sav` equal to the 18:18 backup after every session. Backup of the
+whole save folder before the first experiment: `Saved Games\Hades.backup-20261211-003545`.
+
+### Phase 1: how the engine picks the files (static: PDB + dumpbin, dynamic: logs)
+
+* **Profile name.** `sgg::ProfileManager::ACTIVE_PROFILE` (eastl::string, 24 bytes,
+  in place up to 23 chars) is the base name of everything profile-related:
+  `ScriptAction::SaveCheckpoint` saves `ACTIVE_PROFILE + NEXT_SAVE_NAME` (`SaveName`
+  from Lua: "" = `ProfileN.sav`, "_Temp" = `ProfileN_Temp.sav`, RoomManager.lua 4819/5094);
+  `SaveValidCheckpoint` writes `ACTIVE_PROFILE + ".v.sav"`; `ProfileManager::SaveProfile`
+  writes `ACTIVE_PROFILE.sjson` (+ `.ctrls`); `App::Reset` (every save load) calls
+  `LoadDefault(GetActiveProfile())` -> `ProfileManager::Load(ACTIVE_PROFILE)` (reads the
+  `.sjson` options) and `MarkAsLastLoaded`, which writes ACTIVE_PROFILE into
+  `activeProfile` (local and remote device; "Writing 16 bytes" in Hades.log). At boot
+  `LoadDefault("")` reads `activeProfile` (`getLastLoaded`). `activeProfile` =
+  `SGB1` + u32 length + name.
+* **Loading.** The slot screen (`RemoteProfileScreen::StartOrContinueGame`) sets
+  `ConfigOptions::ValidCheckpoint`, calls `ScriptManager::SetDoLoadName(name)` and then
+  exits `MainMenuScreen`; `GameplayScreen::Update` sees `DO_LOAD_NAME`, appends ".sav",
+  calls `ProgressManager::LoadAsync(ACTIVE_PROFILE, name, DefaultLoadDevice)` + `App::Reset`
+  + `Restore(BinaryLoadData*)` (Restore reads the header and the next map from the
+  in-memory data; it does not touch file names). `LoadAsync` silently does nothing
+  without `ProgressManager::DefaultLoadDevice`, which only the slot screen sets.
+* **Which file is authoritative.** `ProfileN.sav` = last House save, `ProfileN_Temp.sav`
+  = room checkpoint in a run, `ProfileN.v.sav` (9 bytes: `SGB1`, u32 16, bool) = "the
+  _Temp checkpoint is valid" (`VALID_TEMP_SAVE_EXTENSION` ".v.sav";
+  `ValidateCheckpoint{Value=true}` after a room save, false at the end of a run,
+  RunManager.lua 5628). "Getting Preferred Save" (`ProgressManager::GetPreferredSave`)
+  on the slot screen chooses between the two; the screen passes the chosen file to
+  SetDoLoadName. Slot 1: `.v.sav` = 0 -> `Profile1.sav`. The host sends exactly the file
+  the engine is told to load (detour on SetDoLoadName: `SetDoLoadName('Profile2.sav')`).
+* **Enumeration.** `ProgressManager::SAVE_PATTERN` = "*.sav" (dynamic initializer) is
+  used by the dev LoadSaveScreen and the Epic cloud dialogs; the slot screen showed
+  "Total saves :5" = the `Profile*` files in the save folder itself and fills only the
+  four `ProfileN` cards. A sub-folder is never enumerated.
+* **Option A works** (in game, below): `ACTIVE_PROFILE = "HadesOnline\Guest"` +
+  `DefaultLoadDevice = LocalSaveDevice` + `SetDoLoadName("HadesOnline\Guest.sav")` +
+  `ExitMenu{Name="MainMenuScreen"}` loads `<save folder>\HadesOnline\Guest.sav`, reads
+  `HadesOnline\Guest.sjson`, and every later save of that game goes to
+  `HadesOnline\Guest.sav` / `.sav.bak` (and in a run `Guest_Temp.sav`, `Guest.v.sav`).
+  The only remaining write to this PC's own files would be `MarkAsLastLoaded`, which the
+  guard skips in guest mode. Option B (a marked slot) was not needed.
+* **Steam Cloud.** Steam's app info for 1145360 (read from `appcache\appinfo.vdf`)
+  has one Auto-Cloud rule: root `WinMyDocuments`, path `Saved Games/Hades`, pattern
+  `Profile*.sav` (Mac: `MacAppSupport` / `Supergiant Games/Hades`). `remotecache.vdf`
+  lists only `Profile1.sav`, `Profile1.v.sav`, `Profile1_Temp.sav` (2023 times, synced);
+  nothing of slot 2 (written since 2026-12-09) is listed, so on this PC nothing was
+  uploaded since 2023 (the game is started directly, not through Steam; Steam's
+  LastPlayed is 2023-06-02). `HadesOnline\Guest.sav` does not match `Profile*.sav`
+  (and is in a sub-folder), so it would not be uploaded even by a Steam launch. NOT
+  known: whether the rule is recursive (irrelevant for the name), and what the game's
+  own cloud code (Epic cross-save: `EOSSaveDevice`, `PlatformService::RemoteSaveDevice`)
+  would do on a guest that has Epic cloud saves connected: `Save` also writes to the
+  remote device under ACTIVE_PROFILE, so the copy could be uploaded there as
+  "HadesOnline\Guest". Not active here (no RemoteDevice lines in Hades.log).
+* **Per-PC gameplay options.** `ProfileN.sjson` holds `EasyMode` (God Mode, used by
+  Combat.lua 764 and DeathLoop.lua 64 through `ConfigOptionCache`) - it travels with the
+  save (`options.EasyMode` in the offer, written into `Guest.sjson`). `HardMode` is read
+  only when a new game starts (RunManager.lua 199) and then lives in the save
+  (`GameState.Flags.HardMode`). The other options there are display/audio/input.
+
+### Phase 2: implementation
+
+* Protocol 3 (`Session.lua`): `SaveRequest` (guest), `SaveOffer` / `SaveChunk` (host),
+  `SaveResult` (guest). 0.2.x (protocol 2) is refused with the usual "version mismatch"
+  text. Mod version 0.3.0 (`meta.sjson`, `native/CMakeLists.txt`).
+* Wire (reliable channel 0, msgpack like every message; `native/src/save/SaveTransfer.*`):
+  `SaveOffer {p, id, size, sha256 (hex), chunks, chunkSize = 32768, source, options =
+  {EasyMode}}`, then `SaveChunk {p, id, i, data (bin)}` in order. ENet here allows 32 MiB
+  per packet; 32 KiB chunks give progress steps and stay far below the 1 MiB codec limit.
+  The guest checks order, chunk sizes, total length and SHA-256 (own implementation,
+  FIPS vectors in the self-test) before anything is stored; it stores, reads the file
+  back and compares the hash again before the engine loads it. A failed transfer is
+  answered with `SaveResult{ok=false}` and a new `SaveRequest` (3 tries).
+* Host: `SaveShare.lua` arms the pick-time send when the session is Connected;
+  `save/EngineSave.cpp HSetDoLoadName` -> `SaveShare.cpp OnEngineLoadName` reads that
+  exact file and queues the transfer. A `SaveRequest` in a run (late join) sends the
+  newer of `<profile>.sav` / `<profile>_Temp.sav` (retried every 2 s, e.g. a new game
+  without a file yet); at the menu it waits for the pick. `Session.lua`: a host whose
+  guest left (Lost) keeps listening and accepts a new guest (handshake again).
+* Guest: no save-slot screen (`Menu.lua Proceed`); page texts "Connected. Waiting for
+  the host's save... (the host picks a save slot; your own saves are not used)",
+  "Receiving the host's save: N%", "Loading the host's save...", errors in words. The
+  copy: `<Saved Games>\Hades\HadesOnline\Guest.sav` + `Guest.sjson` (this PC's own
+  active `ProfileN.sjson` + the host's EasyMode). Quit to the main menu keeps the
+  session; opening Online again continues the copy (its latest autosave). Back/Leave
+  at the menu or the main menu without a session ends the guest mode and puts the
+  engine profile name back.
+* Guest protection (`dev/SlotGuard.cpp`, now installed in release too, inactive until
+  guest mode): while this PC is the guest, any write/delete/move/replace/copy-onto a
+  file named `Profile1..4*` or `activeProfile*` is refused with ERROR_ACCESS_DENIED and
+  logged (`[guard] guest: REFUSED ...`), the game keeps running; `MarkAsLastLoaded` is
+  skipped. `EngineSave.cpp Load` refuses to start if the guard is not fully installed.
+* Decision 10: `config.lua Session.PeerTimeoutMs` (default 0 = no limit); with 0 silence
+  only sets "peer stalled"; Lost comes from the transport or Bye.
+* Dev: `deploy.ps1 -Loopback guest|host [-LoopbackSource Profile2.sav]`
+  (`loopback.flag`, arms the slot guard; `DevLoopback.lua`): an in-process peer on
+  transport slot 2 over 127.0.0.1. `-SaveTestCount n`.
+
+`net_selftest`: RESULT: PASS (50427 checks, 0 failed), was 50372. New: [8a] SHA-256
+vectors, 621273-byte save in 19 chunks, flipped bit / missing / truncated / foreign /
+lying-hash transfers rejected, 5 malformed offers refused, edge sizes, options merge,
+own-file name rules; [8b] the messages decode through LuaCodec; [8c] transfer over
+ENet, store + load with a fake engine (Guest.sav == Profile2.sav, Guest.sjson = own
+options + EasyMode), late-join "newest of", pick-time send, own files unchanged;
+[8d] Online.lua + SaveShare.lua + Menu.lua with stubbed game functions: guest never
+opens the slot screen, damaged transfer -> asks again -> loads, Leave ends guest
+mode; host opens the slot screen, sends only after the pick; [5] protocol 2 and
+0.2.1 rejected both ways, PeerTimeoutMs 0 (4 s silence: still Connected, stalled;
+transport closed -> Lost), non-zero keeps the old timeout, host Lost -> guest
+joins again.
+
+### In game (loopback, one PC)
+
+Guest (`-Loopback guest -MenuTest -SaveTest -SaveTestCount 2`, pid 35176):
+```
+00:47:58.373 [session] Handshake -> Connected ... guest: no save-slot screen
+00:47:58.373 [guard] guest protection ON
+00:47:58.409 [save] host: sent Profile2.sav (621273 bytes, SHA-256 bf2116ab...db8b, EasyMode true) ... in 20 messages on slot 2
+00:47:58.441 [save] guest: transfer 7445505 complete: 621273 bytes, SHA-256 verified
+00:47:58.450 [save] guest: stored ... as ...\Saved Games\Hades\HadesOnline\Guest.sav; options ...\Guest.sjson (this PC's Profile1 options + host EasyMode true)
+00:47:58.450 [save] engine: profile 'Profile1' -> 'HadesOnline\Guest', ValidCheckpoint = true, DefaultLoadDevice 0000000000000000 -> local ..., SetDoLoadName('HadesOnline\Guest.sav')
+00:47:58.616 [guard] guest: MarkAsLastLoaded('HadesOnline\Guest') skipped
+00:47:59.190 [online] map RoomPreRun loaded; config option EasyMode (God Mode) = true
+00:47:59.338 [sync] sent loadout SwordWeapon|4|ShopDurationTrait|ThanatosAssistTrait   (then BowWeapon|3, as slot 2 itself)
+00:48:10.530 / 00:48:22.094 [online] Save(): ... (two autosaves, savetest 1/2 and 2/2)
+Hades.log: ProgressManager.load HadesOnline\Guest.sav / Opening save file for reading: HadesOnline\Guest.sav /
+           ProfileManager::Load(): HadesOnline\Guest.sjson / World::Begin() -> RoomPreRun
+```
+Courtyard with darkness 9,919,359 unspent and the HUD of slot 2 (`evidence/m1-030/guest-courtyard.jpg`).
+`HadesOnline\Guest.sav` 621273 -> 621009 bytes (00:48:22), `Guest.sav.bak` 629377 (00:48:10).
+Own files: SHA-256 before (00:35:51) = after (00:49:5x) for Profile1.sav (228274EE...),
+Profile1_Temp.sav (68D6F2BC...), Profile2.sav (BF2116AB...), Profile2_Temp.sav
+(68D6F2BC...), activeProfile (4429...; "Profile1"), Profile1/2.sjson, all Profile2.sav.bak*.
+Only `activeProfile.bak` changed: the game rewrites `activeProfile` (same content) and its
+`.bak` once at every start (boot `MarkAsLastLoaded`, before any session; vanilla).
+No `REFUSED` line in any session. Quit to main menu (pause -> Quit -> OK): main menu,
+session stays Connected, guest mode stays; Play showed the same four cards as before
+(`slots-during-guest-mode.jpg` = `slots-before.jpg`); Select gamemode -> Online ->
+"already played the host's save in this session: loading the copy again" -> courtyard.
+
+Host (`-Loopback host -MenuTest`, pid 31708): Online -> Host -> the in-process guest
+connects -> slot screen -> slot 2:
+`00:50:52.764 [save] engine: SetDoLoadName('Profile2.sav') (ACTIVE_PROFILE 'Profile2')`,
+`00:50:52.766 [save] host: sent Profile2.sav (621273 bytes, ...) ... (host picked a slot)`,
+`00:50:53.657 [loopback] guest peer: received and verified Profile2.sav ... EasyMode true`,
+host in RoomPreRun (`host-courtyard.jpg`).
+
+Echo (`-Echo -NoLoadout -MenuTest`): offline test -> slot 2 -> courtyard; `puppet
+re-equips 0` for 60 s, `hero RushWeapon angle=29` / `puppet RushWeapon angle=29`,
+`own main loop paused for 6172 ms (state Connected)`, no render errors in Hades.log.
+
+Not verifiable on one PC: a real second PC (two processes), Steam/Epic cloud uploads,
+a guest whose own active profile differs from slot 1, the stall/burst paths with a
+real peer (unit tests only), a host that starts a new game (no file at pick time).
+
+Package `dist\HadesOnline-0.3.0.zip` (667,893 bytes, 70 files, no `*.flag`), SHA-256
+`388BAE11D1F468752BF6F8E4404CC83012BC5908768C11609CF968985D7A06C9`. Deployed state: `deploy.ps1`
+without switches (no flags); `activeProfile` = Profile1; the loopback guest copy is left in
+`Saved Games\Hades\HadesOnline\` (Guest.sav 621009, Guest.sav.bak 629377, Guest.sjson 237, Guest.sjson.bak 237 bytes).

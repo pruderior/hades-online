@@ -1,0 +1,268 @@
+--
+-- Hades Online - MIT License, Copyright (c) Hades Online contributors
+--
+-- "The host's save is the only save" (DESIGN.md 6.1 decision 9).
+--
+-- Host: picks a save slot as usual. The moment the game is told to load that
+-- slot, HadesOnline.dll reads the slot's save file and sends it (SaveOffer +
+-- SaveChunk messages, native save/SaveTransfer.h) - armed here when the session
+-- is Connected. A guest that joins while the host already plays gets the newest
+-- save of the host's slot (the state of the last room entry / House visit) when
+-- it asks (SaveRequest).
+--
+-- Guest: no save-slot screen. On Connected it asks for the host's save, shows
+-- "waiting" / "receiving N%" / "loading" on the Online page, checks length and
+-- SHA-256 natively, stores the copy in <Saved Games>\Hades\HadesOnline\Guest.sav
+-- and makes the game load it. While the guest plays, the game's profile is
+-- "HadesOnline\Guest": every autosave goes to that folder; this PC's own
+-- Profile1..4 files and activeProfile are never written (native guard).
+-- The guest keeps no progress of its own.
+--
+-- Loaded by Online.lua in every Lua state; state that must survive a Lua state
+-- rebuild is kept in the native stash.
+--
+
+local SaveShare = {}
+
+local SLOT = 1          -- the session's transport slot
+local MAX_RETRIES = 3   -- guest: re-ask after a damaged transfer
+local STASH = "HadesOnline.SaveShare"
+
+local function log(fmt, ...)
+	OnlineLog("[save] " .. string.format(fmt, ...))
+end
+
+-- Survives Lua state rebuilds (cleared when the session ends).
+--   guest: phase ("waiting" | "receiving" | "loading" | "loaded" | "failed"), tries, loadedId, error
+--   host:  requested (a guest asked and has not been sent a save since), sentAtRequest
+local s = OnlineUnstash(STASH) or {}
+
+local function Save()
+	OnlineStash(STASH, s)
+end
+
+function SaveShare.Clear(why)
+	if next(s) == nil then return end
+	s = {}
+	OnlineStash(STASH, nil)
+	OnlineSaveReset(SLOT)
+	log("save transfer state cleared (%s)", tostring(why))
+end
+
+-- Set by init.lua in the Lua state of a run (Online gamemode), where the host
+-- can send its current save at any time.
+SaveShare.inRun = false
+
+---------------------------------------------------------------- guest
+
+local function GuestFail(session, text)
+	s.phase = "failed"
+	s.error = text
+	Save()
+	log("guest: %s", text)
+end
+
+local function Request(session, reason)
+	s.tries = (s.tries or 0) + 1
+	Save()
+	session:Send("SaveRequest", { reason = reason, try = s.tries }, true)
+	log("guest: asked the host for its save (%s, try %d)", reason, s.tries)
+end
+
+-- Menu.lua, when the session is Connected and this PC is the guest. Never opens
+-- the save-slot screen.
+function SaveShare.GuestStart(session)
+	OnlineGuestBegin()
+	if s.phase == "loaded" then
+		-- Back on the Online page in the same session (quit to the main menu from
+		-- the host's save): continue with the copy, which has this game's latest
+		-- autosave.
+		log("guest: already played the host's save in this session: loading the copy again")
+		SaveShare.GuestLoad(session)
+		return
+	end
+	if s.phase == "waiting" or s.phase == "receiving" or s.phase == "loading" then
+		return
+	end
+	s.phase = "waiting"
+	s.tries = 0
+	s.error = nil
+	Save()
+	Request(session, "connected")
+end
+
+function SaveShare.GuestLoad(session)
+	s.phase = "loading"
+	Save()
+	local ok, err = OnlineGuestLoad()
+	if not ok then
+		GuestFail(session, "could not load the host's save: " .. tostring(err))
+		return false
+	end
+	s.phase = "loaded"
+	Save()
+	-- The game starts loading once the main menu is gone (as after the save-slot
+	-- screen: RemoteProfileScreen exits MainMenuScreen); Menu.lua closes it.
+	if SaveShare.onLoadStarted then
+		local okHook, hookErr = pcall(SaveShare.onLoadStarted)
+		if not okHook then log("guest: closing the menus failed: %s", tostring(hookErr)) end
+	end
+	return true
+end
+
+local function OnTransferStatus(session, st, d)
+	if st.state == "receiving" then
+		if s.phase ~= "receiving" then
+			s.phase = "receiving"
+			Save()
+		end
+		s.percent = st.percent
+	elseif st.state == "complete" then
+		local stored, err = OnlineGuestStore(SLOT)
+		if not stored then
+			session:Send("SaveResult", { id = st.id, ok = false, error = "store: " .. tostring(err) }, true)
+			GuestFail(session, "could not store the host's save: " .. tostring(err))
+			return
+		end
+		session:Send("SaveResult", { id = st.id, ok = true, sha256 = st.sha256 }, true)
+		s.loadedId = st.id
+		if SaveShare.GuestLoad(session) then
+			log("guest: loading the host's save %s (%d bytes, SHA-256 %s, EasyMode %s) from %s", tostring(st.source),
+				st.size, st.sha256, tostring(st.easyMode), tostring(stored.file))
+		end
+	elseif st.state == "failed" then
+		session:Send("SaveResult", { id = st.id, ok = false, error = st.error }, true)
+		if (s.tries or 0) < MAX_RETRIES then
+			s.phase = "waiting"
+			s.error = st.error
+			Save()
+			Request(session, "the last transfer was damaged: " .. tostring(st.error))
+		else
+			GuestFail(session, "the host's save arrived damaged " .. tostring(s.tries) .. " times: " .. tostring(st.error))
+		end
+	end
+end
+
+local function GuestReceive(msgType, d, session)
+	if session.role ~= "guest" or d.p ~= 1 then return end
+	if s.phase == "loading" or s.phase == "loaded" then
+		if msgType == "SaveOffer" then
+			log("guest: ignored save offer %s from the host (this PC already plays the host's save; 0.3.0 takes it once "
+				.. "per session)", tostring(d.id))
+		end
+		return
+	end
+	if SaveShare.inRun then return end -- only the main menu's Lua state loads a save
+	local st, err = OnlineSaveReceive(SLOT, msgType, d)
+	if not st then
+		log("guest: %s rejected: %s", msgType, tostring(err))
+		return
+	end
+	OnTransferStatus(session, st, d)
+end
+
+-- One line for the Online page while this PC is the guest.
+function SaveShare.GuestStatusText()
+	local p = s.phase
+	if p == "receiving" then
+		local st = OnlineSaveStatus(SLOT)
+		return string.format("Receiving the host's save: %d%%", st and st.percent or s.percent or 0)
+	elseif p == "loading" or p == "loaded" then
+		return "Loading the host's save..."
+	elseif p == "failed" then
+		return "Error: " .. tostring(s.error) .. ". Press Back and Join again."
+	end
+	if s.error then
+		return "The host's save arrived damaged; asking the host again..."
+	end
+	return "Connected. Waiting for the host's save... (the host picks a save slot; your own saves are not used)"
+end
+
+function SaveShare.GuestPhase()
+	return s.phase
+end
+
+---------------------------------------------------------------- host
+
+local function HostSendCurrent(session, reason)
+	local info, err = OnlineSaveSendCurrent(SLOT, reason)
+	if info then
+		s.requested = nil
+		Save()
+		log("host: sent the current save %s (%d bytes) to the guest (%s)", info.source, info.size, reason)
+		return true
+	end
+	log("host: cannot send the current save yet: %s", tostring(err))
+	return false
+end
+
+local function HostRequest(d, session)
+	if session.role ~= "host" or d.p ~= 2 then return end
+	s.requested = true
+	s.sentAtRequest = OnlineSaveHostInfo().sent
+	s.retryAt = nil
+	Save()
+	if SaveShare.inRun then
+		HostSendCurrent(session, "guest asked: " .. tostring(d.reason))
+	else
+		log("host: the guest asked for the save (%s): it is sent when you pick a save slot", tostring(d.reason))
+	end
+end
+
+local function HostResult(d, session)
+	if session.role ~= "host" then return end
+	if d.ok then
+		log("host: the guest verified save transfer %s (SHA-256 %s) and loads it", tostring(d.id), tostring(d.sha256))
+	else
+		log("host: the guest could not use save transfer %s: %s", tostring(d.id), tostring(d.error))
+	end
+end
+
+function SaveShare.HostArm(on)
+	OnlineSaveHostArm(on and true or false, SLOT)
+end
+
+---------------------------------------------------------------- wiring
+
+function SaveShare.Init(Online)
+	Online.Handlers.SaveOffer = function(d, session) GuestReceive("SaveOffer", d, session) end
+	Online.Handlers.SaveChunk = function(d, session) GuestReceive("SaveChunk", d, session) end
+	Online.Handlers.SaveRequest = HostRequest
+	Online.Handlers.SaveResult = HostResult
+end
+
+-- Session state changes (all Lua states).
+function SaveShare.OnSessionState(session, old, new)
+	if new == "Connected" and session.role == "host" then
+		SaveShare.HostArm(true)
+	elseif new == "Idle" or new == "Error" then
+		SaveShare.HostArm(false)
+		SaveShare.Clear("session " .. tostring(old) .. " -> " .. tostring(new))
+		-- Leaving the session at the main menu ends the guest mode (back to this
+		-- PC's own profile; nothing of the host's save is kept in use).
+		if new == "Idle" and not SaveShare.inRun then OnlineGuestEnd("left the session") end
+	elseif new == "Lost" and session.role == "guest" then
+		-- The copy stays in use until the main menu (see Online.lua); a new
+		-- session starts from scratch.
+		s.phase = s.phase == "loaded" and "loaded" or nil
+		Save()
+	end
+end
+
+-- Ticker (all Lua states): the host in a run retries a requested save every
+-- 2 s (e.g. a new game whose first save does not exist yet).
+function SaveShare.Tick(session)
+	if session.role ~= "host" or not s.requested or not session:IsConnected() then return end
+	if OnlineSaveHostInfo().sent > (s.sentAtRequest or 0) then
+		s.requested = nil -- a pick-time send happened since the request
+		Save()
+		return
+	end
+	if not SaveShare.inRun then return end
+	local t = OnlineTimeMs()
+	if s.retryAt and t < s.retryAt then return end
+	s.retryAt = t + 2000
+	HostSendCurrent(session, "guest asked, retry")
+end
+
+return SaveShare

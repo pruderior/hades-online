@@ -530,12 +530,18 @@ end
 -- (DeathArea*, RoomPreRun) loaded in the Online gamemode, go through the door
 -- function into the same map (DeathLoop.lua DeathAreaSwitchRoom: SaveCheckpoint
 -- + load), so a test can check what the save header records (God Mode).
+-- Content "count=N" (0.3.0): do it N times (one per map load), e.g. to produce
+-- several autosaves of a guest's copy.
 local SAVETEST_STASH = "HadesOnline.devSaveTestDone"
 function SyncHero.DevSaveTest(map)
-	if not OnlineFlag("savetest") or OnlineUnstash(SAVETEST_STASH) or not map or not map:find("^DeathArea")
-		and map ~= "RoomPreRun" then return end
-	OnlineStash(SAVETEST_STASH, true)
-	local delay = tonumber((OnlineFlag("savetest") or ""):match("delay_s=(%d+)")) or 8
+	local flag = OnlineFlag("savetest")
+	if not flag or not map or not map:find("^DeathArea") and map ~= "RoomPreRun" then return end
+	local count = tonumber(flag:match("count=(%d+)")) or 1
+	local done = OnlineUnstash(SAVETEST_STASH)
+	done = type(done) == "number" and done or (done and 1 or 0)
+	if done >= count then return end
+	OnlineStash(SAVETEST_STASH, done + 1)
+	local delay = tonumber(flag:match("delay_s=(%d+)")) or 8
 	thread(function()
 		wait(delay)
 		-- A queued SaveCheckpoint is only written when the next map loads, so
@@ -544,8 +550,8 @@ function SyncHero.DevSaveTest(map)
 		if not (hero and hero.ObjectId) then log("dev savetest.flag: no hero") return end
 		local args = { Name = map }
 		if map == "RoomPreRun" then args.HeroStartPoint, args.HeroEndPoint = 40009, 40012 end
-		log("dev savetest.flag: DeathAreaSwitchRoom %s -> %s (save + reload; EasyMode %s)", tostring(map), tostring(map),
-			Online.EasyModeText())
+		log("dev savetest.flag %d/%d: DeathAreaSwitchRoom %s -> %s (save + reload; EasyMode %s)", done + 1, count,
+			tostring(map), tostring(map), Online.EasyModeText())
 		DeathAreaSwitchRoom({ ObjectId = hero.ObjectId }, args)
 	end)
 end

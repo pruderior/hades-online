@@ -22,9 +22,17 @@ Uninstall
   Close Hades, double-click uninstall.cmd. Only the files the installer copied
   are removed. Note: reinstalling resets Content\Mods\HadesOnline\config.lua.
 
+Only the host's save is used
+  A session has ONE save: the host's. The host picks a save slot as usual; the
+  guest has no save-slot screen. The guest's game receives a copy of the host's
+  save and plays that copy, so both start in the same place with the same
+  progress. The guest's own saves are never used or changed, and the guest keeps
+  no progress from an online session (the copy is replaced the next time).
+  The copy lives in  Documents\Saved Games\Hades\HadesOnline\  on the guest's PC.
+
 Before playing: back up your saves
   Copy the whole folder  Documents\Saved Games\Hades  somewhere safe (on some PCs
-  "Documents" is inside OneDrive). Pick a save slot you do not mind
+  "Documents" is inside OneDrive). HOST: pick a save slot you do not mind
   experimenting with (an empty slot, or a copy of your save): the mod stores the
   other player's hero in that slot's save.
 
@@ -42,14 +50,23 @@ Play
       Address = "192.168.1.23",
     save, start Hades -> "Select gamemode" -> "Online" -> "Join <address>".
     The Join button shows the address it uses.
-  * Within about a second both pages say Connected and the save-slot screen
-    opens on both PCs. Each player picks a slot on their own PC.
+  * Within about a second both pages say Connected. The HOST's save-slot screen
+    opens: the host picks the slot to play. The GUEST's page shows
+    "Waiting for the host's save...", then "Receiving the host's save: N%" and
+    "Loading the host's save...", and the guest's game loads that save by itself.
+    If the guest joins while the host already plays, the guest gets the host's
+    latest save (the last chamber or House visit).
+  * A player whose game window is in the background is shown as "not
+    responding"; the session only ends when the connection breaks or a player
+    leaves (config.lua Session.PeerTimeoutMs can set a time limit).
   * Errors shown on the Online page:
       "no answer from the host"  -> host not on the Online page / Host not
                                     pressed / wrong address / firewall blocks.
       "version mismatch"         -> different Hades Online or Hades versions.
       "the host refused us"      -> the host rejected the connection (reason
                                     shown).
+      "the host's save arrived damaged" -> the guest asks again by itself; after
+                                    3 tries: Back, then Join again.
     Press Back and try again; the host presses Host again after an error.
 
 What this version (M1) does and does NOT do
@@ -89,10 +106,17 @@ Logs (please send these back after a test)
   关闭 Hades，双击 uninstall.cmd，只删除安装程序复制过去的文件。
   注意：重新安装会把 Content\Mods\HadesOnline\config.lua 恢复成默认值。
 
+只使用主机的存档
+  一次联机只有一个存档：主机的。主机照常选择存档位；客机没有存档选择界面。
+  客机的游戏会收到主机存档的副本并在副本上游玩，所以两边从同一个地点、同样的
+  进度开始。客机自己的存档不会被使用或修改，客机也不会从联机中保留任何进度
+  （下次联机时副本会被替换）。副本保存在客机电脑的
+  「文档\Saved Games\Hades\HadesOnline\」里。
+
 开始之前：备份存档
   把整个「文档\Saved Games\Hades」文件夹复制到安全的位置（有些电脑的「文档」在
-  OneDrive 里）。选择一个可以随便试验的存档位（空存档位或存档副本）：模组会把
-  对方的角色写进这个存档位。
+  OneDrive 里）。主机：选择一个可以随便试验的存档位（空存档位或存档副本）：
+  模组会把对方的角色写进这个存档位。
 
 游戏
   * 主机（等待的一方）：启动游戏，主菜单 ->「Select gamemode」->「Online」->
@@ -106,13 +130,20 @@ Logs (please send these back after a test)
       Address = "192.168.1.23",
     保存后启动游戏 ->「Select gamemode」->「Online」->「Join <地址>」。
     Join 按钮上显示的就是将要连接的地址。
-  * 大约一秒内两边页面都显示 Connected，两台电脑都会打开存档选择界面，
-    各自在自己的电脑上选择存档位。
+  * 大约一秒内两边页面都显示 Connected。主机会打开存档选择界面，由主机选择要玩的
+    存档位。客机页面依次显示 "Waiting for the host's save..."（等待主机存档）、
+    "Receiving the host's save: N%"（接收中）、"Loading the host's save..."（载入中），
+    然后客机自动载入这个存档。如果主机已经在游戏中客机才加入，客机会收到主机最新的
+    存档（最近一次进入房间或回到冥府时的状态）。
+  * 游戏窗口在后台的一方会显示为 "not responding"（没有响应）；只有连接断开或有人
+    退出时会话才结束（可在 config.lua 的 Session.PeerTimeoutMs 设置时间上限）。
   * Online 页面上的错误：
       "no answer from the host"  -> 主机没有在 Online 页面按 Host / 地址错误 /
                                     防火墙阻止。
       "version mismatch"         -> 两边的 Hades Online 或 Hades 版本不同。
       "the host refused us"      -> 主机拒绝了连接（会显示原因）。
+      "the host's save arrived damaged" -> 客机会自动重新请求；3 次失败后按返回
+                                    再重新 Join。
     按返回后重试；出错后主机需要重新按 Host。
 
 本版本（M1）能做什么、不能做什么

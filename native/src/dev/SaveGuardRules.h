@@ -21,6 +21,15 @@ int SaveSlotOfPath(const char *path);
 // ("Profile2", "Profile2.sav", a full path ...), or 0.
 int ProfileSlotOfName(const std::string &name);
 
+// Guest protection (DESIGN.md 6.1 decision 9): a file of one of this PC's own
+// four profiles or the active-profile marker, i.e. the last path component is
+// "Profile<1-4>" followed by anything but a digit (Profile2.sav, Profile2.sav.bak3,
+// Profile2_Temp.sav, Profile2.v.sav, Profile2.sjson, Profile2.ctrls, ...) or
+// starts with "activeProfile" (activeProfile, activeProfile.bak). Case-insensitive.
+// The guest's copy ("HadesOnline\Guest.*") is not protected.
+bool IsOwnProfileFile(const wchar_t *path);
+bool IsOwnProfileFile(const char *path);
+
 // CreateFile access/disposition that can modify or delete the file.
 bool IsWriteOpen(uint32_t desiredAccess, uint32_t creationDisposition, uint32_t flags);
 

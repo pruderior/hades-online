@@ -1,23 +1,33 @@
 // Hades Online - MIT License, Copyright (c) Hades Online contributors
 //
-// Dev-only save-slot guard. Active only when a dev switch file is present
-// (demo/echo/calibrate/menutest/slotguard .flag). Automated tests on the dev PC
-// may use save slot 2 only; slot 1 holds the user's real save.
+// Save-file guard. Detours on the kernelbase file functions the game's save code
+// uses (CreateFile*, DeleteFile*, MoveFile*, ReplaceFileW, CopyFileExW) and on
+// sgg::ProfileManager::MarkAsLastLoaded (the function that writes the
+// "activeProfile" file with sgg::ProfileManager::ACTIVE_PROFILE).
 //
-//  * Every file operation on a save file (Profile<N>*.sav*) is logged
-//    ("[guard] ..."), which also documents what the game writes into slot 2.
-//  * Any operation that could modify or delete a slot-1 save file (CreateFile with
-//    write access, DeleteFile, MoveFile*, ReplaceFile, CopyFile onto it) terminates
-//    the game BEFORE the call reaches the OS.
-//  * sgg::ProfileManager::MarkAsLastLoaded("Profile1") (= slot 1 chosen) also
-//    terminates the game once Lua armed the guard (OnlineDevArmSlotGuard(), called
-//    when the Online offline test opens the profile screen).
+// Release (always installed, inactive until needed): guest protection, DESIGN.md
+// 6.1 decision 9. While this PC plays the host's save as the guest
+// (SetGuestProtection(true)):
+//   * any operation that could modify or delete one of this PC's own profile
+//     files (Profile1..4*, see dev/SaveGuardRules.h IsOwnProfileFile) or
+//     activeProfile is REFUSED before it reaches the file system: the call fails
+//     with ERROR_ACCESS_DENIED and a "[guard] guest: REFUSED ..." line is logged.
+//     The game is not stopped; the engine treats it like any failed write.
+//   * MarkAsLastLoaded is skipped (activeProfile keeps the guest's own profile).
+// With Option A (docs/M1-results.md 0.3.0) nothing should ever hit these refusals:
+// the guest's engine profile is "HadesOnline\Guest". They are the safety net.
+//
+// Dev (a dev switch file is present, devKill): additionally every save-file
+// operation is logged ("[guard] ..."), any write to a slot-1 save file
+// terminates the game BEFORE the call reaches the OS, and MarkAsLastLoaded with
+// ACTIVE_PROFILE = Profile1 terminates the game once Lua armed the guard.
 #include "dev/SlotGuard.h"
 
 #include <windows.h>
 
 #include <detours.h>
 
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -31,9 +41,13 @@ namespace {
 
 constexpr UINT kKillCode = 0x5107D1E;
 bool gInstalled = false;
+bool gDevKill = false;
 volatile bool gArmed = false;
+std::atomic<bool> gGuest{false};
+std::atomic<uint64_t> gRefusals{0};
 int gProtectedSlot = 1;
 thread_local int tDepth = 0;
+std::function<std::string()> gActiveProfile;
 
 using CreateFileWFn = HANDLE(WINAPI *)(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
 using CreateFileAFn = HANDLE(WINAPI *)(LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
@@ -68,8 +82,27 @@ std::string Narrow(LPCWSTR w) { return w ? ToUtf8(std::filesystem::path(w)) : st
         Sleep(1000);
 }
 
-// true = go on with the call
+// Guest protection: true = refuse the call.
+template <typename C> bool Refuse(const char *op, const C *path) {
+    if (!gGuest.load() || !path || !IsOwnProfileFile(path))
+        return false;
+    const uint64_t n = ++gRefusals;
+    if (n <= 50 || n % 1000 == 0) {
+        std::string p;
+        if constexpr (sizeof(C) == sizeof(wchar_t))
+            p = Narrow(path);
+        else
+            p = path;
+        Logf("[guard] guest: REFUSED %s %s (this PC plays the host's save: its own profile files and activeProfile "
+             "are never written; refusal #%llu)",
+             op, p.c_str(), static_cast<unsigned long long>(n));
+    }
+    return true;
+}
+
 void CheckW(const char *op, LPCWSTR path, bool write) {
+    if (!gDevKill)
+        return;
     const int slot = SaveSlotOfPath(path);
     if (!slot)
         return;
@@ -79,6 +112,8 @@ void CheckW(const char *op, LPCWSTR path, bool write) {
 }
 
 void CheckA(const char *op, LPCSTR path, bool write) {
+    if (!gDevKill)
+        return;
     const int slot = SaveSlotOfPath(path);
     if (!slot)
         return;
@@ -93,39 +128,68 @@ struct Depth {
     ~Depth() { --tDepth; }
 };
 
+HANDLE Denied() {
+    SetLastError(ERROR_ACCESS_DENIED);
+    return INVALID_HANDLE_VALUE;
+}
+BOOL DeniedBool() {
+    SetLastError(ERROR_ACCESS_DENIED);
+    return FALSE;
+}
+
 HANDLE WINAPI HCreateFileW(LPCWSTR p, DWORD a, DWORD s, LPSECURITY_ATTRIBUTES sa, DWORD d, DWORD f, HANDLE t) {
     Depth g;
-    if (g.outer)
-        CheckW("CreateFileW", p, IsWriteOpen(a, d, f));
+    if (g.outer) {
+        const bool write = IsWriteOpen(a, d, f);
+        if (write && Refuse("CreateFileW", p))
+            return Denied();
+        CheckW("CreateFileW", p, write);
+    }
     return oCreateFileW(p, a, s, sa, d, f, t);
 }
 HANDLE WINAPI HCreateFileA(LPCSTR p, DWORD a, DWORD s, LPSECURITY_ATTRIBUTES sa, DWORD d, DWORD f, HANDLE t) {
     Depth g;
-    if (g.outer)
-        CheckA("CreateFileA", p, IsWriteOpen(a, d, f));
+    if (g.outer) {
+        const bool write = IsWriteOpen(a, d, f);
+        if (write && Refuse("CreateFileA", p))
+            return Denied();
+        CheckA("CreateFileA", p, write);
+    }
     return oCreateFileA(p, a, s, sa, d, f, t);
 }
 HANDLE WINAPI HCreateFile2(LPCWSTR p, DWORD a, DWORD s, DWORD d, LPCREATEFILE2_EXTENDED_PARAMETERS x) {
     Depth g;
-    if (g.outer)
-        CheckW("CreateFile2", p, IsWriteOpen(a, d, x ? x->dwFileFlags : 0));
+    if (g.outer) {
+        const bool write = IsWriteOpen(a, d, x ? x->dwFileFlags : 0);
+        if (write && Refuse("CreateFile2", p))
+            return Denied();
+        CheckW("CreateFile2", p, write);
+    }
     return oCreateFile2(p, a, s, d, x);
 }
 BOOL WINAPI HDeleteFileW(LPCWSTR p) {
     Depth g;
-    if (g.outer)
+    if (g.outer) {
+        if (Refuse("DeleteFileW", p))
+            return DeniedBool();
         CheckW("DeleteFileW", p, true);
+    }
     return oDeleteFileW(p);
 }
 BOOL WINAPI HDeleteFileA(LPCSTR p) {
     Depth g;
-    if (g.outer)
+    if (g.outer) {
+        if (Refuse("DeleteFileA", p))
+            return DeniedBool();
         CheckA("DeleteFileA", p, true);
+    }
     return oDeleteFileA(p);
 }
 BOOL WINAPI HMoveFileExW(LPCWSTR a, LPCWSTR b, DWORD f) {
     Depth g;
     if (g.outer) {
+        if (Refuse("MoveFileExW(from)", a) || Refuse("MoveFileExW(to)", b))
+            return DeniedBool();
         CheckW("MoveFileExW(from)", a, true);
         CheckW("MoveFileExW(to)", b, true);
     }
@@ -134,6 +198,8 @@ BOOL WINAPI HMoveFileExW(LPCWSTR a, LPCWSTR b, DWORD f) {
 BOOL WINAPI HMoveFileWithProgressW(LPCWSTR a, LPCWSTR b, LPPROGRESS_ROUTINE r, LPVOID d, DWORD f) {
     Depth g;
     if (g.outer) {
+        if (Refuse("MoveFileWithProgressW(from)", a) || Refuse("MoveFileWithProgressW(to)", b))
+            return DeniedBool();
         CheckW("MoveFileWithProgressW(from)", a, true);
         CheckW("MoveFileWithProgressW(to)", b, true);
     }
@@ -142,6 +208,9 @@ BOOL WINAPI HMoveFileWithProgressW(LPCWSTR a, LPCWSTR b, LPPROGRESS_ROUTINE r, L
 BOOL WINAPI HReplaceFileW(LPCWSTR a, LPCWSTR b, LPCWSTR c, DWORD f, LPVOID x, LPVOID y) {
     Depth g;
     if (g.outer) {
+        if (Refuse("ReplaceFileW(replaced)", a) || Refuse("ReplaceFileW(replacement)", b) ||
+            Refuse("ReplaceFileW(backup)", c))
+            return DeniedBool();
         CheckW("ReplaceFileW(replaced)", a, true);
         CheckW("ReplaceFileW(replacement)", b, true);
         CheckW("ReplaceFileW(backup)", c, true);
@@ -151,47 +220,33 @@ BOOL WINAPI HReplaceFileW(LPCWSTR a, LPCWSTR b, LPCWSTR c, DWORD f, LPVOID x, LP
 BOOL WINAPI HCopyFileExW(LPCWSTR a, LPCWSTR b, LPPROGRESS_ROUTINE r, LPVOID d, LPBOOL c, DWORD f) {
     Depth g;
     if (g.outer) {
+        if (Refuse("CopyFileExW(to)", b))
+            return DeniedBool();
         CheckW("CopyFileExW(from)", a, false);
         CheckW("CopyFileExW(to)", b, true);
     }
     return oCopyFileExW(a, b, r, d, c, f);
 }
 
-bool SafeReadName(void *name, std::string &out) {
-    __try {
-        return ReadEastlString(name, out);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
-void SafeCopy(void *dst, const void *src, size_t n) {
-    __try {
-        std::memcpy(dst, src, n);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-    }
-}
-
+// MarkAsLastLoaded writes sgg::ProfileManager::ACTIVE_PROFILE into the
+// "activeProfile" file (local and remote save device). The PDB gives it a
+// parameter, but its only caller (ProfileManager::LoadDefault) passes nothing
+// usable (rdx was 0x17 in game, M1); the name it writes is ACTIVE_PROFILE.
 void __fastcall HMark(void *self, void *name) {
-    std::string s;
-    // The PDB says (this, eastl::string*), but in game the second register held
-    // 0x17: the function may be static (string in rcx). Try both.
-    bool ok = SafeReadName(name, s) && ProfileSlotOfName(s) != 0;
-    if (!ok)
-        ok = SafeReadName(self, s);
-    const int slot = ok ? ProfileSlotOfName(s) : 0;
-    if (!ok) {
-        uint8_t raw[32]{};
-        SafeCopy(raw, name, sizeof(raw));
-        char hex[3 * 32 + 1]{};
-        for (int i = 0; i < 32; ++i)
-            snprintf(hex + 3 * i, 4, "%02x ", raw[i]);
-        Logf("[guard] MarkAsLastLoaded: unreadable name argument %p: %s", name, hex);
+    const std::string active = gActiveProfile ? gActiveProfile() : std::string("?");
+    if (gGuest.load()) {
+        Logf("[guard] guest: MarkAsLastLoaded('%s') skipped: activeProfile is not written while this PC plays the host's "
+             "save",
+             active.c_str());
+        return;
     }
-    Logf("[guard] sgg::ProfileManager::MarkAsLastLoaded('%s') slot %d%s", ok ? s.c_str() : "?", slot,
-         gArmed ? " (guard armed)" : "");
-    if (gArmed && slot == gProtectedSlot)
-        Kill("MarkAsLastLoaded('" + s + "')");
+    if (gDevKill) {
+        const int slot = ProfileSlotOfName(active);
+        Logf("[guard] sgg::ProfileManager::MarkAsLastLoaded: ACTIVE_PROFILE '%s' slot %d%s", active.c_str(), slot,
+             gArmed ? " (guard armed)" : "");
+        if (gArmed && slot == gProtectedSlot)
+            Kill("MarkAsLastLoaded('" + active + "')");
+    }
     oMark(self, name);
 }
 
@@ -223,12 +278,13 @@ template <typename F> void HookExport(HMODULE m, F &orig, void *hook, const char
 
 } // namespace
 
-bool InstallSlotGuard(uint64_t (*resolve)(const char *)) {
+bool InstallFileGuard(uint64_t (*resolve)(const char *), bool devKill) {
     if (gInstalled)
         return true;
+    gDevKill = devKill;
     HMODULE kb = GetModuleHandleW(L"kernelbase.dll");
     if (!kb) {
-        Logf("[guard] kernelbase.dll not found; slot guard NOT active");
+        Logf("[guard] kernelbase.dll not found; save-file guard NOT active");
         return false;
     }
     int n = 0;
@@ -243,12 +299,28 @@ bool InstallSlotGuard(uint64_t (*resolve)(const char *)) {
     HookExport(kb, oCopyFileExW, reinterpret_cast<void *>(&HCopyFileExW), "CopyFileExW", n);
     oMark = resolve ? reinterpret_cast<MarkFn>(resolve("sgg::ProfileManager::MarkAsLastLoaded")) : nullptr;
     const bool mark = Attach(oMark, reinterpret_cast<void *>(&HMark), "sgg::ProfileManager::MarkAsLastLoaded");
-    gInstalled = n > 0;
-    Logf("[guard] DEV slot guard %s: %d kernelbase file functions hooked, MarkAsLastLoaded %s; any write to a "
-         "Profile%d*.sav* file terminates the game",
-         gInstalled ? "ACTIVE" : "NOT active", n, mark ? "hooked" : "NOT hooked", gProtectedSlot);
+    gInstalled = n == 9 && mark;
+    Logf("[guard] save-file guard %s: %d/9 kernelbase file functions hooked, MarkAsLastLoaded %s; guest protection "
+         "off until this PC loads a host's save%s",
+         gInstalled ? "installed" : "INCOMPLETE", n, mark ? "hooked" : "NOT hooked",
+         devKill ? "; DEV: every save-file operation is logged and any write to a Profile1*.sav* file terminates the "
+                   "game"
+                 : "");
     return gInstalled;
 }
+
+void SetActiveProfileReader(std::function<std::string()> reader) { gActiveProfile = std::move(reader); }
+
+void SetGuestProtection(bool on) {
+    if (on != gGuest.load())
+        Logf("[guard] guest protection %s%s", on ? "ON" : "OFF",
+             gInstalled ? "" : " (WARNING: the save-file guard is not fully installed)");
+    gGuest = on;
+}
+
+bool GuestProtection() { return gGuest.load(); }
+bool FileGuardInstalled() { return gInstalled; }
+uint64_t GuestRefusals() { return gRefusals.load(); }
 
 void ArmSlotGuard() {
     if (!gArmed)
@@ -256,6 +328,6 @@ void ArmSlotGuard() {
     gArmed = true;
 }
 
-bool SlotGuardActive() { return gInstalled; }
+bool SlotGuardActive() { return gInstalled && gDevKill; }
 
 } // namespace ho::dev

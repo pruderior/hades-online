@@ -7,8 +7,11 @@
 #              [-NoLoadout]   (with -Demo or -Echo: the offline test does not mirror the local loadout to the
 #                            puppet, i.e. the "no remote loadout yet" path of a real network session)
 #              [-SlotGuard] [-Goto RoomPreRun]   (goto: in the Online gamemode, switch from the House to that map once)
-#              [-SaveTest [-SaveTestDelayS 8]]   (savetest: in the Online gamemode, once, N s after a House map loaded,
-#                            re-enter it through the door function = the game's own save + load)
+#              [-SaveTest [-SaveTestDelayS 8] [-SaveTestCount 1]]   (savetest: in the Online gamemode, N s after a House map
+#                            loaded, re-enter it through the door function = the game's own save + load; count times)
+#              [-Loopback guest|host [-LoopbackSource Profile2.sav]]   (loopback: this game plays a session against an
+#                            in-process peer on 127.0.0.1; guest = receive, verify, store and load the peer host's copy of
+#                            LoopbackSource (read only); host = the peer guest verifies the save this game sends at slot pick)
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\deploy.ps1 -Uninstall [-GameDir <dir>]
 #
 # The same script is shipped as install.ps1 inside the zip made by
@@ -24,7 +27,7 @@
 #   <Game>\Content\Mods\TN_MainMenuAPI\*                          (HadesMainMenuAPI bin)
 #   <Game>\Content\Mods\HadesOnline\HadesOnline.dll + mod\HadesOnline\** (init.lua, config.lua,
 #                                                                  meta.sjson, scripts\coop\**, scripts\net\**)
-#   <Game>\Content\Mods\HadesOnline\{selftest,demo,echo,noloadout,calibrate,menutest,slotguard,goto,savetest}.flag
+#   <Game>\Content\Mods\HadesOnline\{selftest,demo,echo,noloadout,calibrate,menutest,slotguard,goto,savetest,loopback}.flag
 #                                                                  (dev switches, only if asked)
 #   Every dev switch except selftest also turns on the native save-slot guard (slot 1 is never written).
 #   <Game>\Content\Mods\HadesOnline.deploy-manifest.json           (what we installed; used by -Uninstall)
@@ -55,6 +58,11 @@ param(
     [switch]$MenuTest,
     [switch]$SaveTest,
     [int]$SaveTestDelayS = 8,
+    [int]$SaveTestCount = 1,
+    [ValidateSet('', 'guest', 'host')]
+    [string]$Loopback = '',
+    [ValidatePattern('^Profile[1-4](_Temp)?\.sav$')]
+    [string]$LoopbackSource = 'Profile2.sav',
     [string]$SourceDir = '',
     [ValidateSet('Release', 'Debug', 'RelWithDebInfo')]
     [string]$Config = 'Release'
@@ -188,7 +196,7 @@ foreach ($variant in 'x64', 'x64Vk') {
 Add-Tree $menuApiDir 'Content\Mods\TN_MainMenuAPI'
 Add-File $onlineDll 'Content\Mods\HadesOnline\HadesOnline.dll'
 # The mod tree; *.flag files are dev switches and only come from the switches below.
-Add-Tree $onlineDir 'Content\Mods\HadesOnline' @('selftest.flag', 'demo.flag', 'echo.flag', 'calibrate.flag', 'menutest.flag', 'slotguard.flag', 'goto.flag', 'savetest.flag', 'noloadout.flag')
+Add-Tree $onlineDir 'Content\Mods\HadesOnline' @('selftest.flag', 'demo.flag', 'echo.flag', 'calibrate.flag', 'menutest.flag', 'slotguard.flag', 'goto.flag', 'savetest.flag', 'noloadout.flag', 'loopback.flag')
 
 $flags = [ordered]@{}
 if ($SelfTest) { $flags['selftest'] = 'run the HadesOnline loopback self-test once per game start' }
@@ -198,7 +206,12 @@ if ($NoLoadout) { $flags['noloadout'] = 'offline test: the puppet does NOT mirro
 if ($Goto) { $flags['goto'] = $Goto }
 if ($SlotGuard) { $flags['slotguard'] = 'dev save-slot guard only (also implied by every other dev switch)' }
 if ($Calibrate) { $flags['calibrate'] = 'log slot 0 gamepad changes and synthesized frames (dev switch)' }
-if ($SaveTest) { $flags['savetest'] = "delay_s=$SaveTestDelayS (dev switch: re-enter the House map once through the door function = save + load)" }
+if ($SaveTest) { $flags['savetest'] = "delay_s=$SaveTestDelayS count=$SaveTestCount (dev switch: re-enter the House map through the door function = save + load)" }
+if ($Loopback) {
+    if ($Loopback -eq 'guest' -and $LoopbackSource -match '^Profile1') { throw 'slot 1 is the real save: -LoopbackSource must not be Profile1*' }
+    $port = if ($Loopback -eq 'guest') { 27018 } else { 27016 }
+    $flags['loopback'] = "role=$Loopback port=$port source=$LoopbackSource"
+}
 if ($MenuTest) { $flags['menutest'] = 'open the Online page and press Host once, without input (dev switch)' }
 
 # ---------------------------------------------------------------- pre-flight
