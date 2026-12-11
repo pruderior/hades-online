@@ -389,9 +389,12 @@ function Menu.OpenPage(name)
 	menu:SetLowerInputBlock(true)
 
 	menu:CreateCancelButton(function()
-		-- Back: drop a half-open session (0.5.0: also "Hosting (0 guests)", which
-		-- leaves the Steam lobby), forget the gamemode.
-		if not Online.Session:IsConnected() then
+		-- Back: leave the session, whatever its state (0.5.0: also "Hosting (0
+		-- guests)", which leaves the Steam lobby), forget the gamemode.
+		-- 0.5.1: also when Connected. A guest waiting for the host's save (or
+		-- looking at a save-transfer error that says "Press Back and Join again")
+		-- stayed connected after Back and asked for the save again (two-PC test).
+		if Online.Session.state ~= "Idle" then
 			Online.Session:Leave("back")
 		end
 		SteamJoin.Clear()

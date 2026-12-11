@@ -1402,3 +1402,50 @@ PCs, RTT), friends-only visibility, the friends-hosting buttons with a real frie
 starting a not-running game for "Join Game", lobby full / joinable flag at 4 members, the lobby
 version mismatch with another build, rich presence, 0.4.1 <-> 0.5.0 between two real games
 (offline only, with the real 0.4.1 Session.lua), Vulkan (x64Vk) with Steam.
+
+## 0.5.1 and 0.5.2: first test between two PCs over Steam (2026-12-11, 10:00-10:50)
+
+pc1 (host, this PC) and pc2 (guest, a second Steam account that is a Steam friend of pc1's), both started
+through Steam, both on DirectX x64. pc2 was driven by its own session; the numbers of pc2 are the ones it
+reported from its log. Friends-only lobby. Steam "Join Game" and invitations were **not** tested (they need a
+person at the Steam UI); the "friends hosting" button on the Online page was.
+
+### Defects found, and what was done
+
+| # | Defect | Cause | Fixed in |
+|---|---|---|---|
+| 1 | 0.5.0: the save never arrived over Steam; the guest reported "chunk 19 arrived, expected chunk 15" on every retry | Steam's send buffer per connection is 512 KB. The 628,033-byte save went out as 21 reliable messages in one frame; `SendMessageToConnection` returned EResult 25 (limit exceeded) for chunks 15-18 and they were dropped. The one-PC test did not show it: a connection to the own account does not have this limit in practice. | 0.5.1: `SteamTransport` keeps a backlog per connection, in order, and sends it as the buffer drains |
+| 2 | 0.5.0: Back on the waiting page did not leave a session that was already connected | the callback only left when not connected | 0.5.1 |
+| 3 | The first 0.5.1 package did not load (no "game mode" entry on the main menu) | packaged from a checkout with `core.autocrlf=true`: `init.lua` and 60 other files had CRLF, and the mod loader does not run such a file | repo: `core.autocrlf=false`, `.gitattributes` `* -text`; package replaced |
+| 4 | 0.5.1: a host that is alone and minimised cannot be joined: the guest enters the lobby, the connection times out after 10 s (reason 5003), nothing in the host's log | the game calls `SteamAPI_RunCallbacks` from `HadesMainApp::Update`, which the main loop skips while minimised; the friend's P2P connection request is delivered by that call. A full-screen game minimises itself when the host switches to another window. | 0.5.2: while in a lobby or session and minimised, the `handleMessages` hook calls `SteamAPI_RunCallbacks` every 50 ms |
+| 5 | 0.5.1: after Back and a second join in the same process, "send of 76 bytes (unreliable) failed: EResult 8" once per frame (5000 in a minute) on the guest; play was not affected | `Close()` did not clear the id table, so "send to all" also went to the closed handle | 0.5.2 |
+
+Open (go into 0.6.0): a guest who is in the game gets no text when the host quits (the session goes to
+`Lost` and the puppet and bar are removed, but nothing is shown); player names are cut at 20 bytes (6 CJK
+characters); the second line of long error texts overlaps the line below; a guest that exits before the
+save has loaded leaves a `Profile2xxxx.tmp` of the engine behind (the guard refuses the rename, not the
+temp write); on pc2 the Steam overlay was "NOT enabled" when the game was started with
+`steam://rungameid/...`.
+
+### Results
+
+| Check | Version | Result |
+|---|---|---|
+| Steam available, relay status current | 0.5.0 | pc1 and pc2: yes, relay current after about 7 s |
+| Host page with 0 guests, lobby created | 0.5.0-0.5.2 | yes every time |
+| "Friends hosting" button on pc2 | 0.5.0 | appeared 2.07 s after the page opened |
+| Click to Connected | 0.5.0 / 0.5.1 | 1.17 s / 0.63 s, 0.75 s, 0.80 s |
+| Save over Steam (628,033 bytes) | 0.5.0 | **failed** (defect 1) |
+| Save over Steam | 0.5.1 | 3 of 3: 2.45 s, 2.52 s, 2.50 s; SHA-256 verified; the host log shows "send buffer is full" then "backlog drained" each time |
+| Save over IP (same session, 0.5.0) | 0.5.0 | 0.57 s |
+| Bars | 0.5.0 / 0.5.1 | green bar with the name on both PCs; "PAUSED" while the other PC's pause menu was open |
+| Bow, 10 held shots each way, over IP | 0.5.0 | 10 of 10 paired both ways, 0 forced, 0 extra |
+| Bow over Steam | 0.5.1 | pc1 to pc2: 10 of 10 paired (avg 14 ms, max 22), 0 extra; pc2 to pc1: 5 of 5 paired (avg 10 ms, max 16) |
+| RTT | 0.5.1, Steam relay | 15-47 ms |
+| Pause menu 20 s on either PC | 0.5.0 | 1821 and 1838 frames under it; no "peer stalled" |
+| Back on the waiting page | 0.5.1 | host: "player 2 left (back)", `Connected -> Hosting`, lobby 2 -> 1; guest: `Idle`, protection off |
+| Guest closes the game | 0.5.1 | host: "left (the game was closed)", `Connected -> Hosting`, twice |
+| Guest joins while the host is alone with the pause menu open | 0.5.1 | host woke up 4 ms after the connection (own loop had been paused 43.7 s), Connected 33 ms later, save verified 2.5 s later |
+| Guest joins while the host is alone and minimised | 0.5.1 | **failed** (defect 4) |
+| Host quits while the guest is in its game | 0.5.1 | host: Bye sent, lobby left; guest: `Connected -> Lost (peer left: the game was closed)`, lobby left, puppet and bar removed; **no text on screen** |
+| Slot 1 of pc1 | all | `Profile1.sav`, `Profile1_Temp.sav`, `Profile1.v.sav` equal to the backup after the session |

@@ -24,6 +24,8 @@
 
 #include "Log.h"
 #include "app/Focus.h"
+#include "net/SteamApi.h"
+#include "net/SteamLobby.h"
 
 namespace ho::app::engine {
 
@@ -287,12 +289,76 @@ bool CallAppUpdate(float dtSeconds) {
     }
 }
 
+// 0.5.2: Steam callbacks while minimised. The game calls SteamAPI_RunCallbacks from
+// HadesMainApp::Update, which WindowsMain skips while the window is minimised. A
+// friend's Steam connection request (P2P signalling) is delivered through that call:
+// with the host alone and minimised it never arrived and the friend's join timed out
+// after 10 s (two-PC test, 2026-12-11; a full-screen game minimises itself as soon as
+// the host switches to another window, e.g. to Steam). So while this PC is in a Steam
+// lobby or an online session and minimised, this hook (main thread, like the game's
+// own call) runs the callbacks every 50 ms.
+using SteamRunCallbacksFn = void(__cdecl *)();
+SteamRunCallbacksFn gSteamRunCallbacks = nullptr;
+bool gSteamLookupDone = false;
+bool gSteamPumping = false;
+uint64_t gLastSteamPumpMs = 0;
+uint64_t gSteamPumps = 0;
+constexpr uint64_t kSteamPumpMs = 50;
+
+bool CallSteamRunCallbacks() {
+    __try {
+        gSteamRunCallbacks();
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+void PumpSteamWhileMinimised(uint64_t now) {
+    if (now - gLastSteamPumpMs < kSteamPumpMs)
+        return;
+    gLastSteamPumpMs = now;
+    if (!steam::Get())
+        return;
+    if (!SessionActive() && steam::Status().state == "none") {
+        gSteamPumping = false;
+        return;
+    }
+    if (!gSteamLookupDone) {
+        gSteamLookupDone = true;
+        HMODULE m = GetModuleHandleW(L"steam_api64.dll");
+        gSteamRunCallbacks = m ? reinterpret_cast<SteamRunCallbacksFn>(GetProcAddress(m, "SteamAPI_RunCallbacks")) : nullptr;
+        if (!gSteamRunCallbacks)
+            Logf("[focus] SteamAPI_RunCallbacks not found: while minimised, a friend's Steam connection request waits "
+                 "until the window is restored");
+    }
+    if (!gSteamRunCallbacks)
+        return;
+    if (!CallSteamRunCallbacks()) {
+        gSteamRunCallbacks = nullptr;
+        Logf("[focus] FAULT in SteamAPI_RunCallbacks while minimised; not called again");
+        return;
+    }
+    ++gSteamPumps;
+    if (!gSteamPumping) {
+        gSteamPumping = true;
+        Logf("[focus] minimised with a Steam lobby or an online session: SteamAPI_RunCallbacks runs every %llu ms from "
+             "here (the game's loop skips it while minimised), so a friend's connection request still arrives (%llu "
+             "calls so far)",
+             static_cast<unsigned long long>(kSteamPumpMs), static_cast<unsigned long long>(gSteamPumps));
+    }
+}
+
 bool __cdecl HookedHandleMessages() {
     const bool quit = gOrigHandleMessages();
     if (quit || gMinFaulted)
         return quit;
     const int minimized = ReadMinimized();
     const uint64_t now = NowMs(); // QueryPerformanceCounter: GetTickCount64 ticks in ~15.6 ms steps
+    if (minimized == 1)
+        PumpSteamWhileMinimised(now);
+    else
+        gSteamPumping = false;
     if (minimized == 1 && SessionActive()) {
         if (!gWasMinimized) {
             gWasMinimized = true;
