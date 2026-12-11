@@ -1,0 +1,52 @@
+﻿2026-12-11 05:59:01.907 [26904] HadesOnline 0.5.0: HadesModInit (mod API v2)
+2026-12-11 05:59:01.936 [26904] HadesOnline 0.5.0 loaded; game variant DirectX (x64); game build scripts-44c2fcda06dee8ac; pid 8464; mod dir C:\Program Files (x86)\Steam\steamapps\common\Hades\Content\Mods\HadesOnline
+2026-12-11 05:59:02.066 [26904] [steam] command line has +connect_lobby: join request (handled when the main menu is shown)
+2026-12-11 05:59:02.066 [26904] [steam] lobbyprivate.flag present (dev switch): lobbies are created PRIVATE (invite only, invisible to friends), no rich presence
+2026-12-11 05:59:02.066 [26904] [steam] SteamAPI_Shutdown hooked: Bye, Steam connections closed and lobby left before Steam shuts down
+2026-12-11 05:59:02.066 [26904] [lua] init.lua executed: HadesOnline 0.5.0, game variant DirectX (x64), Lua 5.2
+2026-12-11 05:59:02.070 [26904] [lua] [menu] gamemode 'Online' registered with MainMenuAPIAddGamemode
+2026-12-11 05:59:02.070 [26904] [lua] [deferred] steam join: main menu: waiting for OnMenuOpened
+2026-12-11 05:59:02.070 [26904] [lua] [deferred] steam join: map: waiting for OnAnyLoad
+2026-12-11 05:59:03.036 [26904] [lua] init.lua executed: HadesOnline 0.5.0, game variant DirectX (x64), Lua 5.2
+2026-12-11 05:59:03.038 [26904] [lua] [menu] gamemode 'Online' registered with MainMenuAPIAddGamemode
+2026-12-11 05:59:03.163 [26904] [steam] lobby tick running (every frame from the input hook, throttled to 50 ms)
+2026-12-11 05:59:04.111 [26904] [steam] Steam API available: app 1145360, local account known (persona logged by the session), interfaces SteamFriends017 SteamMatchMaking009 SteamUser021 SteamUtils010 SteamNetworkingSockets012 SteamNetworkingUtils004
+2026-12-11 05:59:04.112 [26904] [steam] callbacks registered (GameLobbyJoinRequested_t, GameRichPresenceJoinRequested_t, GameOverlayActivated_t; dispatched by the game's SteamAPI_RunCallbacks); persona 'pruderior'; overlay enabled; lobbies PRIVATE (dev switch lobbyprivate.flag)
+2026-12-11 05:59:04.112 [26904] [steam] relay network: waiting
+2026-12-11 05:59:05.150 [26904] [steam] relay network: attempting
+2026-12-11 05:59:07.934 [26904] [lua] [steamjoin] join request (command line) at the main menu: opening the Online page
+2026-12-11 05:59:07.935 [26904] [lua] [menu] buttons: 'Host (Steam + IP)' / 'Join 127.0.0.1:27016 (IP)' (idle)
+2026-12-11 05:59:07.936 [26904] [steam] friends list: 0 friend(s) in Hades, 0 hosting Hades Online (names not logged)
+2026-12-11 05:59:07.936 [26904] [lua] [menu] friends-hosting buttons: 0 (names not logged)
+2026-12-11 05:59:07.936 [26904] [lua] [menu] status: Not connected.
+2026-12-11 05:59:07.937 [26904] [lua] [menu] players: 
+2026-12-11 05:59:07.937 [26904] [lua] [menu] Online page opened (Steam join (command line)), dev switch: nil
+2026-12-11 05:59:07.937 [26904] [lua] [online] player name: pruderior (config Player.Name, else the Steam persona name)
+2026-12-11 05:59:07.937 [26904] [steam] joining a lobby (request from command line)
+2026-12-11 05:59:07.937 [26904] [lua] [steamjoin] join request (command line): entering the host's lobby
+2026-12-11 05:59:07.937 [26904] [lua] [menu] buttons: '' / '' (guest)
+2026-12-11 05:59:07.937 [26904] [lua] [menu] status: Joining the host's Steam lobby...
+2026-12-11 05:59:08.149 [26904] [steam] relay network: current
+2026-12-11 05:59:08.149 [26904] [steam] could not enter the lobby (gone, response 2) (request from command line)
+2026-12-11 05:59:08.150 [26904] [lua] [steamjoin] could not enter the lobby: could not enter the lobby (gone, response 2)
+2026-12-11 05:59:08.183 [26904] [lua] [menu] buttons: 'Host (Steam + IP)' / 'Join 127.0.0.1:27016 (IP)' (idle)
+2026-12-11 05:59:08.183 [26904] [lua] [menu] status: Error: that Steam lobby is gone.
+2026-12-11 05:59:19.768 [26904] [steam-net] listening for Steam P2P connections (virtual port 0); only members of our lobby are accepted
+2026-12-11 05:59:19.768 [26904] [net] hosting on: enet + steam
+2026-12-11 05:59:19.768 [26904] [lua] [session] Idle -> Hosting
+2026-12-11 05:59:19.768 [26904] [lua] [menu] Host pressed
+2026-12-11 05:59:19.768 [26904] [steam] creating a PRIVATE lobby (up to 4 members)
+2026-12-11 05:59:19.769 [26904] [lua] [menu] buttons: 'Invite friends (lobby not ready)' / 'Start game' (host)
+2026-12-11 05:59:19.769 [26904] [lua] [menu] status: Hosting (0 guests), up to 4 players.
+Creating the Steam lobby...
+2026-12-11 05:59:19.769 [26904] [lua] [menu] players: 1 pruderior (host, you)
+2026-12-11 05:59:19.951 [26904] [steam] lobby 109775242834495907 created (PRIVATE: invite only, invisible to friends, up to 4 members; data ho_ver=0.5.0 ho_proto=5); members 1
+2026-12-11 05:59:19.968 [26904] [lua] [menu] buttons: 'Invite friends' / 'Start game' (host)
+2026-12-11 05:59:19.968 [26904] [lua] [menu] status: Hosting (0 guests), up to 4 players.
+Steam lobby ready (IP: UDP 27016).
+2026-12-11 05:59:30.122 [26904] [steam-net] closed (0 connection(s), listen socket)
+2026-12-11 05:59:30.122 [26904] [lua] [session] Hosting -> Idle
+2026-12-11 05:59:30.122 [26904] [steam] left lobby 109775242834495907 (session Hosting -> Idle); members visible to us afterwards: 1 (0 = no longer a member)
+2026-12-11 05:59:33.150 [26904] [steam] 3 s after leaving: members visible 1, this account not a member (left)
+2026-12-11 05:59:34.772 [26904] [net] process exit: no connected session (nothing to say Bye on)
+2026-12-11 05:59:34.772 [26904] [steam] SteamAPI_Shutdown: session closed and lobby left before Steam shuts down

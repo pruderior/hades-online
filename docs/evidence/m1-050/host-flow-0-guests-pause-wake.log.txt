@@ -1,0 +1,146 @@
+﻿2026-12-11 05:42:08.156 [27068] HadesOnline 0.5.0: HadesModInit (mod API v2)
+2026-12-11 05:42:08.184 [27068] HadesOnline 0.5.0 loaded; game variant DirectX (x64); game build scripts-44c2fcda06dee8ac; pid 25672; mod dir C:\Program Files (x86)\Steam\steamapps\common\Hades\Content\Mods\HadesOnline
+2026-12-11 05:42:08.312 [27068] [steam] lobbyprivate.flag present (dev switch): lobbies are created PRIVATE (invite only, invisible to friends), no rich presence
+2026-12-11 05:42:08.312 [27068] [steam] Steam not available: the game did not initialise the Steam API (started without Steam?) (Steam lobby and Steam join are off; IP join still works)
+2026-12-11 05:42:08.312 [27068] [focus] detour on sgg::ScreenManager::Update; RequireFocusToUpdate = true, window active = -1: while an online session exists the game keeps running in the background
+2026-12-11 05:42:08.313 [27068] [focus] detours on World::Stop and Player::HandleInput: during an online session the pause menu does not stop the world (decision 19); without a session it pauses as shipped
+2026-12-11 05:42:08.313 [27068] [focus] detour on handleMessages (The Forge main loop); minimised now = -1: while an online session exists a minimised game keeps simulating without drawing
+2026-12-11 05:42:08.313 [27068] [net] exit hook installed: a normal quit sends Bye to the other players
+2026-12-11 05:42:08.313 [27068] [steam] SteamAPI_Shutdown hooked: Bye, Steam connections closed and lobby left before Steam shuts down
+2026-12-11 05:42:08.313 [27068] [lua] init.lua executed: HadesOnline 0.5.0, game variant DirectX (x64), Lua 5.2
+2026-12-11 05:42:08.315 [27068] [lua] [loopback] loopback.flag present (role=host port=27016 source=Profile2.sav peers=1 hz=60,144,90 weapons=BowWeapon patterns=circle,eight,line taps=0,900,0 tapbuttons=52,52,52 holds=0,0,0 stills=0,0,0 events=join:A@25;leave:A@45;join:A@55;leave:A@65;joinlater:A@80=12000;leave:A@110;joinlater:A@120=10000 autojoin=0): role host, port 27016, 1 fake player(s), source Profile2.sav
+2026-12-11 05:42:08.316 [27068] [lua] [menu] gamemode 'Online' registered with MainMenuAPIAddGamemode
+2026-12-11 05:42:08.316 [27068] [lua] [deferred] steam join: main menu: waiting for OnMenuOpened
+2026-12-11 05:42:08.316 [27068] [lua] [deferred] steam join: map: waiting for OnAnyLoad
+2026-12-11 05:42:09.258 [27068] [lua] init.lua executed: HadesOnline 0.5.0, game variant DirectX (x64), Lua 5.2
+2026-12-11 05:42:09.260 [27068] [lua] [loopback] loopback.flag present (role=host port=27016 source=Profile2.sav peers=1 hz=60,144,90 weapons=BowWeapon patterns=circle,eight,line taps=0,900,0 tapbuttons=52,52,52 holds=0,0,0 stills=0,0,0 events=join:A@25;leave:A@45;join:A@55;leave:A@65;joinlater:A@80=12000;leave:A@110;joinlater:A@120=10000 autojoin=0): role host, port 27016, 1 fake player(s), source Profile2.sav
+2026-12-11 05:42:09.261 [27068] [lua] [menu] gamemode 'Online' registered with MainMenuAPIAddGamemode
+2026-12-11 05:42:09.384 [27068] [steam] lobby tick running (every frame from the input hook, throttled to 50 ms)
+2026-12-11 05:42:10.321 [27068] [steam] Steam API available: app 1145360, local account known (persona logged by the session), interfaces SteamFriends017 SteamMatchMaking009 SteamUser021 SteamUtils010 SteamNetworkingSockets012 SteamNetworkingUtils004
+2026-12-11 05:42:10.321 [27068] [steam] callbacks registered (GameLobbyJoinRequested_t, GameRichPresenceJoinRequested_t, GameOverlayActivated_t; dispatched by the game's SteamAPI_RunCallbacks); persona 'pruderior'; overlay enabled; lobbies PRIVATE (dev switch lobbyprivate.flag)
+2026-12-11 05:42:10.321 [27068] [steam] relay network: waiting
+2026-12-11 05:42:11.318 [27068] [steam] relay network: attempting
+2026-12-11 05:42:14.318 [27068] [steam] relay network: current
+2026-12-11 05:42:35.154 [27068] [lua] [menu] buttons: 'Host (Steam + IP)' / 'Join 127.0.0.1:27016 (IP)' (idle)
+2026-12-11 05:42:35.155 [27068] [steam] friends list: 0 friend(s) in Hades, 0 hosting Hades Online (names not logged)
+2026-12-11 05:42:35.155 [27068] [lua] [menu] friends-hosting buttons: 0 (names not logged)
+2026-12-11 05:42:35.155 [27068] [lua] [menu] status: Not connected.
+2026-12-11 05:42:35.155 [27068] [lua] [menu] players: 
+2026-12-11 05:42:35.155 [27068] [lua] [menu] Online page opened (Online), dev switch: loopback
+2026-12-11 05:42:52.271 [27068] [net] hosting on *:27016 (max 8 peers)
+2026-12-11 05:42:52.271 [27068] [steam-net] listening for Steam P2P connections (virtual port 0); only members of our lobby are accepted
+2026-12-11 05:42:52.271 [27068] [net] hosting on: enet + steam
+2026-12-11 05:42:52.271 [27068] [lua] [session] Idle -> Hosting
+2026-12-11 05:42:52.271 [27068] [lua] [menu] Host pressed
+2026-12-11 05:42:52.271 [27068] [steam] creating a PRIVATE lobby (up to 4 members)
+2026-12-11 05:42:52.272 [27068] [lua] [menu] buttons: 'Invite friends (lobby not ready)' / 'Start game' (host)
+2026-12-11 05:42:52.272 [27068] [lua] [menu] status: Hosting (0 guests), up to 4 players.
+Creating the Steam lobby...
+2026-12-11 05:42:52.272 [27068] [lua] [menu] players: 1 Player 1 (host, you)
+2026-12-11 05:42:52.470 [27068] [steam] lobby 109775242832847998 created (PRIVATE: invite only, invisible to friends, up to 4 members; data ho_ver=0.5.0 ho_proto=5); members 1
+2026-12-11 05:42:52.488 [27068] [lua] [menu] buttons: 'Invite friends' / 'Start game' (host)
+2026-12-11 05:42:52.488 [27068] [lua] [menu] status: Hosting (0 guests), up to 4 players.
+Steam lobby ready: Invite friends (IP: UDP 27016).
+2026-12-11 05:43:11.955 [27068] [lua] [menu] Start game pressed (Hosting, 0 guest(s))
+2026-12-11 05:43:11.955 [27068] [lua] [menu] session ready (connected, role host): local hero uses Keyboard; puppets use virtual gamepad slots 3/2/1 (coop players 2/3/4); opening profiles
+2026-12-11 05:43:11.955 [27068] [lua] [menu] dev save-slot guard armed (slot 1 must not be chosen)
+2026-12-11 05:43:11.955 [27068] [save] host: pick-time save sending ON (transport slot 1)
+2026-12-11 05:43:22.923 [27068] [save] host: picked Profile2.sav but could not send it: not connected
+2026-12-11 05:43:22.987 [27068] [lua] init.lua executed: HadesOnline 0.5.0, game variant DirectX (x64), Lua 5.2
+2026-12-11 05:43:22.989 [27068] [lua] [session] restored: state Hosting, role host, player 1, 1 player(s), transport listening
+2026-12-11 05:43:22.990 [27068] [lua] [loopback] loopback.flag present (role=host port=27016 source=Profile2.sav peers=1 hz=60,144,90 weapons=BowWeapon patterns=circle,eight,line taps=0,900,0 tapbuttons=52,52,52 holds=0,0,0 stills=0,0,0 events=join:A@25;leave:A@45;join:A@55;leave:A@65;joinlater:A@80=12000;leave:A@110;joinlater:A@120=10000 autojoin=0): role host, port 27016, 1 fake player(s), source Profile2.sav
+2026-12-11 05:43:22.990 [27068] [lua] [menu] gamemode 'Online' registered with MainMenuAPIAddGamemode
+2026-12-11 05:43:23.670 [27068] [lua] [loopback] event clock starts: courtyard loaded (events: join:A@25;leave:A@45;join:A@55;leave:A@65;joinlater:A@80=12000;leave:A@110;joinlater:A@120=10000)
+2026-12-11 05:43:27.305 [27068] [focus] pause menu opened without an online session: the game pauses as shipped
+2026-12-11 05:43:35.555 [27068] [focus] pause menu closed (no session: the game was paused as shipped)
+2026-12-11 05:43:35.557 [27068] [lua] [session] own main loop paused for 8265 ms (state Hosting): not counted as the peers' silence
+2026-12-11 05:43:35.557 [27068] [lua] [session fake A] own main loop paused for 8265 ms (state Idle): not counted as the peers' silence
+2026-12-11 05:43:48.673 [27068] [lua] [loopback] event: fake A joins
+2026-12-11 05:43:48.673 [27068] [net] connecting to 127.0.0.1:27016
+2026-12-11 05:43:48.677 [26100] [net] peer 1 connected from 127.0.0.1:27016
+2026-12-11 05:43:48.677 [ 8188] [net] peer 1 connected from 127.0.0.1:64853
+2026-12-11 05:43:48.687 [27068] [focus] session slot has a transport-level connection (Lua session not Connected yet): the game keeps running under the pause menu and in the background so the handshake and the save transfer go on
+2026-12-11 05:43:48.687 [27068] [lua] [session] peer 1 connected: handshake
+2026-12-11 05:43:48.688 [27068] [lua] [session] Hosting -> Handshake
+2026-12-11 05:43:48.706 [27068] [lua] [session] player 2 'Fake A' joined (peer 1, mod 0.5.0, DirectX (x64)); 2 player(s) in the session
+2026-12-11 05:43:48.707 [27068] [lua] [session] Handshake -> Connected
+2026-12-11 05:43:48.707 [27068] [focus] online session active (session Handshake -> Connected): the game keeps running while its window is in the background
+2026-12-11 05:43:48.707 [27068] [lua] [sync] roster: player 2 (Fake A) joined (joined)
+2026-12-11 05:43:48.724 [27068] [save] host: sent Profile2.sav (628033 bytes, SHA-256 a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f, EasyMode true) as transfer 4899841 in 21 messages on slot 1 to peer 1 (player 2 asked: connected)
+2026-12-11 05:43:48.724 [27068] [lua] [save] host: sent the current save Profile2.sav (628033 bytes) to player 2 (peer 1) only (player 2 asked: connected)
+2026-12-11 05:43:48.750 [27068] [lua] [save] host: player 2 verified save transfer 4899841 (SHA-256 a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f) and loads it
+2026-12-11 05:44:08.673 [27068] [lua] [loopback] event: fake A (player 2) leaves
+2026-12-11 05:44:08.698 [ 8188] [net] peer 1 disconnected
+2026-12-11 05:44:08.698 [27068] [focus] session slot no longer has a transport-level connection
+2026-12-11 05:44:08.699 [27068] [lua] [session] player 2 'Fake A' left (loopback test leave); 1 player(s) in the session
+2026-12-11 05:44:08.699 [27068] [lua] [session] Connected -> Hosting
+2026-12-11 05:44:08.699 [27068] [focus] online session over (session Connected -> Hosting): the game pauses as shipped while its window is in the background
+2026-12-11 05:44:08.699 [27068] [lua] [sync] roster: player 2 left (left (loopback test leave))
+2026-12-11 05:44:18.674 [27068] [lua] [loopback] event: fake A joins again
+2026-12-11 05:44:18.674 [27068] [net] connecting to 127.0.0.1:27016
+2026-12-11 05:44:18.675 [34016] [net] peer 2 connected from 127.0.0.1:27016
+2026-12-11 05:44:18.675 [ 8188] [net] peer 2 connected from 127.0.0.1:61892
+2026-12-11 05:44:18.689 [27068] [focus] session slot has a transport-level connection (Lua session not Connected yet): the game keeps running under the pause menu and in the background so the handshake and the save transfer go on
+2026-12-11 05:44:18.689 [27068] [lua] [session] peer 2 connected: handshake
+2026-12-11 05:44:18.689 [27068] [lua] [session] Hosting -> Handshake
+2026-12-11 05:44:18.707 [27068] [lua] [session] player 2 'Fake A' joined (peer 2, mod 0.5.0, DirectX (x64)); 2 player(s) in the session
+2026-12-11 05:44:18.707 [27068] [lua] [session] Handshake -> Connected
+2026-12-11 05:44:18.707 [27068] [focus] online session active (session Handshake -> Connected): the game keeps running while its window is in the background
+2026-12-11 05:44:18.708 [27068] [lua] [sync] roster: player 2 (Fake A) joined (joined)
+2026-12-11 05:44:18.725 [27068] [save] host: sent Profile2.sav (628033 bytes, SHA-256 a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f, EasyMode true) as transfer 4899842 in 21 messages on slot 1 to peer 2 (player 2 asked: connected)
+2026-12-11 05:44:18.725 [27068] [lua] [save] host: sent the current save Profile2.sav (628033 bytes) to player 2 (peer 2) only (player 2 asked: connected)
+2026-12-11 05:44:18.755 [27068] [lua] [save] host: player 2 verified save transfer 4899842 (SHA-256 a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f) and loads it
+2026-12-11 05:44:28.675 [27068] [lua] [loopback] event: fake A (player 2) leaves
+2026-12-11 05:44:28.699 [ 8188] [net] peer 2 disconnected
+2026-12-11 05:44:28.699 [27068] [focus] session slot no longer has a transport-level connection
+2026-12-11 05:44:28.700 [27068] [lua] [session] player 2 'Fake A' left (loopback test leave); 1 player(s) in the session
+2026-12-11 05:44:28.700 [27068] [lua] [session] Connected -> Hosting
+2026-12-11 05:44:28.700 [27068] [focus] online session over (session Connected -> Hosting): the game pauses as shipped while its window is in the background
+2026-12-11 05:44:28.700 [27068] [lua] [sync] roster: player 2 left (left (loopback test leave))
+2026-12-11 05:44:43.675 [27068] [lua] [loopback] event: fake A joins in 12000 ms (native connect: arrives even while this game is paused)
+2026-12-11 05:44:48.091 [27068] [focus] pause menu opened without an online session: the game pauses as shipped
+2026-12-11 05:44:55.675 [27068] [net] connecting to 127.0.0.1:27016
+2026-12-11 05:44:55.675 [15812] [net] peer 3 connected from 127.0.0.1:27016
+2026-12-11 05:44:55.675 [ 8188] [net] peer 3 connected from 127.0.0.1:55750
+2026-12-11 05:44:55.690 [27068] [focus] session slot has a transport-level connection (Lua session not Connected yet): the game keeps running under the pause menu and in the background so the handshake and the save transfer go on
+2026-12-11 05:44:55.690 [27068] [focus] session active while the pause menu is open: the world runs again from now on
+2026-12-11 05:44:55.690 [27068] [lua] [session] own main loop paused for 7609 ms (state Hosting): not counted as the peers' silence
+2026-12-11 05:44:55.690 [27068] [lua] [session] peer 3 connected: handshake
+2026-12-11 05:44:55.690 [27068] [lua] [session] Hosting -> Handshake
+2026-12-11 05:44:55.690 [27068] [lua] [session fake A] own main loop paused for 7609 ms (state Connecting): not counted as the peers' silence
+2026-12-11 05:44:55.708 [27068] [lua] [session] player 2 'Fake A' joined (peer 3, mod 0.5.0, DirectX (x64)); 2 player(s) in the session
+2026-12-11 05:44:55.708 [27068] [lua] [session] Handshake -> Connected
+2026-12-11 05:44:55.708 [27068] [focus] online session active (session Handshake -> Connected): the game keeps running while its window is in the background
+2026-12-11 05:44:55.708 [27068] [lua] [sync] roster: player 2 (Fake A) joined (joined)
+2026-12-11 05:44:55.726 [27068] [save] host: sent Profile2.sav (628033 bytes, SHA-256 a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f, EasyMode true) as transfer 4899843 in 21 messages on slot 1 to peer 3 (player 2 asked: connected)
+2026-12-11 05:44:55.726 [27068] [lua] [save] host: sent the current save Profile2.sav (628033 bytes) to player 2 (peer 3) only (player 2 asked: connected)
+2026-12-11 05:44:55.757 [27068] [lua] [save] host: player 2 verified save transfer 4899843 (SHA-256 a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f) and loads it
+2026-12-11 05:45:12.359 [27068] [focus] pause menu closed after 24266 ms: the world ran 1501 frames under it (decision 19)
+2026-12-11 05:45:13.676 [27068] [lua] [loopback] event: fake A (player 2) leaves
+2026-12-11 05:45:13.700 [ 8188] [net] peer 3 disconnected
+2026-12-11 05:45:13.700 [27068] [focus] session slot no longer has a transport-level connection
+2026-12-11 05:45:13.701 [27068] [lua] [session] player 2 'Fake A' left (loopback test leave); 1 player(s) in the session
+2026-12-11 05:45:13.701 [27068] [lua] [session] Connected -> Hosting
+2026-12-11 05:45:13.701 [27068] [focus] online session over (session Connected -> Hosting): the game pauses as shipped while its window is in the background
+2026-12-11 05:45:13.701 [27068] [lua] [sync] roster: player 2 left (left (loopback test leave))
+2026-12-11 05:45:23.676 [27068] [lua] [loopback] event: fake A joins in 10000 ms (native connect: arrives even while this game is paused)
+2026-12-11 05:46:14.664 [27068] [net] connecting to 127.0.0.1:27016
+2026-12-11 05:46:14.664 [23144] [net] peer 4 connected from 127.0.0.1:27016
+2026-12-11 05:46:14.664 [ 8188] [net] peer 4 connected from 127.0.0.1:55752
+2026-12-11 05:46:14.665 [27068] [lua] [session] own main loop paused for 50328 ms (state Hosting): not counted as the peers' silence
+2026-12-11 05:46:14.665 [27068] [lua] [session] peer 4 connected: handshake
+2026-12-11 05:46:14.665 [27068] [lua] [session] Hosting -> Handshake
+2026-12-11 05:46:14.665 [27068] [lua] [session fake A] own main loop paused for 50328 ms (state Connecting): not counted as the peers' silence
+2026-12-11 05:46:14.665 [27068] [focus] session slot has a transport-level connection (Lua session not Connected yet): the game keeps running under the pause menu and in the background so the handshake and the save transfer go on
+2026-12-11 05:46:14.669 [27068] [lua] [session] player 2 'Fake A' joined (peer 4, mod 0.5.0, DirectX (x64)); 2 player(s) in the session
+2026-12-11 05:46:14.669 [27068] [lua] [session] Handshake -> Connected
+2026-12-11 05:46:14.669 [27068] [focus] online session active (session Handshake -> Connected): the game keeps running while its window is in the background
+2026-12-11 05:46:14.669 [27068] [lua] [sync] roster: player 2 (Fake A) joined (joined)
+2026-12-11 05:46:14.712 [27068] [save] host: sent Profile2.sav (628033 bytes, SHA-256 a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f, EasyMode true) as transfer 4899844 in 21 messages on slot 1 to peer 4 (player 2 asked: connected)
+2026-12-11 05:46:14.712 [27068] [lua] [save] host: sent the current save Profile2.sav (628033 bytes) to player 2 (peer 4) only (player 2 asked: connected)
+2026-12-11 05:46:14.743 [27068] [lua] [save] host: player 2 verified save transfer 4899844 (SHA-256 a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f) and loads it
+2026-12-11 05:46:20.425 [23144] [net] peer 4 disconnected
+2026-12-11 05:46:20.426 [27068] [steam-net] closed (0 connection(s), listen socket)
+2026-12-11 05:46:20.426 [27068] [net] process exit: Bye sent on the session, connection closed
+2026-12-11 05:46:20.427 [27068] [steam] left lobby 109775242832847998 (the game exits); members visible to us afterwards: 1 (0 = no longer a member)
+2026-12-11 05:46:20.428 [27068] [steam] SteamAPI_Shutdown: session closed and lobby left before Steam shuts down

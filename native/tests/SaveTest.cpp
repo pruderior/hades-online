@@ -525,15 +525,15 @@ const char *kWrapText = R"LUA(
     local long = "Connected. Waiting for the host's save... (the host picks a save slot; your own saves are not used)"
     local w = W(long)
     local n, max = lines(w)
-    if n < 2 or max > 52 or w:gsub("\n", " ") ~= long then return false, "long line: " .. w end
-    local two = "Hosting on UDP port 27016 (up to 4 players).\nWaiting for players..."
+    if n < 2 or max > 38 or w:gsub("\n", " ") ~= long then return false, "long line: " .. w end
+    local two = "Hosting (0 guests), up to 4 players.\nJoin via Steam or IP (UDP 27016)."
     if W(two) ~= two then return false, "short lines changed: " .. W(two) end
     if W("1  Anna (host) - connected") ~= "1 Anna (host) - connected" then return false, "double space kept" end
     if W("") ~= "" or W("a\n\nb") ~= "a\n\nb" then return false, "empty lines: '" .. W("a\n\nb") .. "'" end
     local word = string.rep("x", 60)
     if W(word) ~= word then return false, "a word longer than the line is kept whole" end
     if W(nil) ~= "nil" then return false, "nil" end
-    return true, string.format("100-character status -> %d lines of <= 52; short lines, empty lines and long words unchanged", n)
+    return true, string.format("100-character status -> %d lines of <= 38 (0.5.0); short lines, empty lines and long words unchanged", n)
 )LUA";
 
 const char *kGuestMenu = R"LUA(
@@ -581,11 +581,11 @@ const char *kGuestMenu = R"LUA(
 )LUA";
 
 // [8e] after OnEngineLoadName("Profile2.sav") in guest mode (native): the host
-// got the Bye (Lost, keeps listening), this Lua state notices and goes Idle.
+// got the Bye (0.5.0: back to Hosting, keeps listening), this Lua state notices and goes Idle.
 const char *kGuestOwnSave = R"LUA(
-    pump({ fakeHost }, 3000, function() return fakeHost.state == "Lost" end)
-    local hostState, hostErr, listening = fakeHost.state, tostring(fakeHost.error), OnlineState(2)
-    if hostState ~= "Lost" or not hostErr:find("the guest loads its own save", 1, true) then
+    pump({ fakeHost }, 3000, function() return fakeHost.state == "Hosting" end)
+    local hostState, hostErr, listening = fakeHost.state, tostring(fakeHost.lastLeft), OnlineState(2)
+    if hostState ~= "Hosting" or not hostErr:find("the guest loads its own save", 1, true) then
         return false, "host: " .. hostState .. " (" .. hostErr .. ")"
     end
     if listening ~= "listening" then return false, "host transport " .. tostring(listening) end
@@ -597,7 +597,7 @@ const char *kGuestOwnSave = R"LUA(
             tostring(gi.mode), tostring(gi.leftWhy))
     end
     if OnlineState(1) ~= "idle" then return false, "guest transport " .. OnlineState(1) end
-    return true, string.format("host: Lost ('%s'), still listening; guest: Lua session %s -> Idle after one tick, "
+    return true, string.format("host: Hosting again (last player %s), still listening; guest: Lua session %s -> Idle after one tick, "
         .. "transport idle, guest mode off", hostErr, before)
 )LUA";
 

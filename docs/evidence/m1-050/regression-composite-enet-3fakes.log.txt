@@ -1,0 +1,152 @@
+﻿2026-12-11 05:37:35.230 [19580] HadesOnline 0.5.0: HadesModInit (mod API v2)
+2026-12-11 05:37:35.245 [19580] HadesOnline 0.5.0 loaded; game variant DirectX (x64); game build scripts-44c2fcda06dee8ac; pid 3476; mod dir C:\Program Files (x86)\Steam\steamapps\common\Hades\Content\Mods\HadesOnline
+2026-12-11 05:37:35.372 [19580] [steam] Steam not available: the game did not initialise the Steam API (started without Steam?) (Steam lobby and Steam join are off; IP join still works)
+2026-12-11 05:37:35.373 [19580] [focus] detour on sgg::ScreenManager::Update; RequireFocusToUpdate = true, window active = -1: while an online session exists the game keeps running in the background
+2026-12-11 05:37:35.373 [19580] [focus] detours on World::Stop and Player::HandleInput: during an online session the pause menu does not stop the world (decision 19); without a session it pauses as shipped
+2026-12-11 05:37:35.373 [19580] [focus] detour on handleMessages (The Forge main loop); minimised now = -1: while an online session exists a minimised game keeps simulating without drawing
+2026-12-11 05:37:35.373 [19580] [net] exit hook installed: a normal quit sends Bye to the other players
+2026-12-11 05:37:35.373 [19580] [steam] SteamAPI_Shutdown hooked: Bye, Steam connections closed and lobby left before Steam shuts down
+2026-12-11 05:37:35.373 [19580] [lua] init.lua executed: HadesOnline 0.5.0, game variant DirectX (x64), Lua 5.2
+2026-12-11 05:37:35.376 [19580] [lua] [loopback] loopback.flag present (role=host port=27016 source=Profile2.sav peers=3 hz=60,90,144 weapons=BowWeapon,BowWeapon,BowWeapon patterns=circle,eight,line taps=900,900,900 tapbuttons=52,52,52 holds=300,120,120 stills=1,1,1 herofire=1 events=leave:B@40;join:B@50): role host, port 27016, 3 fake player(s), source Profile2.sav
+2026-12-11 05:37:35.376 [19580] [lua] [menu] gamemode 'Online' registered with MainMenuAPIAddGamemode
+2026-12-11 05:37:36.233 [19580] [lua] init.lua executed: HadesOnline 0.5.0, game variant DirectX (x64), Lua 5.2
+2026-12-11 05:37:36.235 [19580] [lua] [loopback] loopback.flag present (role=host port=27016 source=Profile2.sav peers=3 hz=60,90,144 weapons=BowWeapon,BowWeapon,BowWeapon patterns=circle,eight,line taps=900,900,900 tapbuttons=52,52,52 holds=300,120,120 stills=1,1,1 herofire=1 events=leave:B@40;join:B@50): role host, port 27016, 3 fake player(s), source Profile2.sav
+2026-12-11 05:37:36.235 [19580] [lua] [menu] gamemode 'Online' registered with MainMenuAPIAddGamemode
+2026-12-11 05:37:36.236 [19580] [lua] [menu] menutest.flag present: the Online page opens and Host is pressed in about 10 s (dev switch)
+2026-12-11 05:37:36.360 [19580] [steam] lobby tick running (every frame from the input hook, throttled to 50 ms)
+2026-12-11 05:37:46.261 [19580] [lua] [menu] menutest: opening the Online page
+2026-12-11 05:37:46.262 [19580] [lua] [menu] buttons: 'Host (IP, UDP 27016)' / 'Join 127.0.0.1:27016 (IP)' (idle)
+2026-12-11 05:37:46.262 [19580] [lua] [menu] friends-hosting buttons: 0 (names not logged)
+2026-12-11 05:37:46.262 [19580] [lua] [menu] status: Not connected.
+2026-12-11 05:37:46.262 [19580] [lua] [menu] players: 
+2026-12-11 05:37:46.262 [19580] [lua] [menu] Online page opened (Online (menutest)), dev switch: loopback
+2026-12-11 05:37:49.262 [19580] [lua] [menu] menutest: pressing Offline test
+2026-12-11 05:37:49.262 [19580] [lua] [menu] Loopback test pressed (host)
+2026-12-11 05:37:49.262 [19580] [net] hosting on 127.0.0.1:27016 (max 8 peers)
+2026-12-11 05:37:49.263 [19580] [net] hosting on: enet
+2026-12-11 05:37:49.263 [19580] [lua] [session] Idle -> Hosting
+2026-12-11 05:37:49.263 [19580] [lua] [menu] buttons: 'Invite friends (no Steam lobby)' / 'Start game' (host)
+2026-12-11 05:37:49.263 [19580] [lua] [menu] status: Hosting (0 guests), up to 4 players.
+2026-12-11 05:37:49.263 [19580] [lua] [menu] players: 1 Player 1 (host, you)
+2026-12-11 05:37:49.561 [19580] [net] connecting to 127.0.0.1:27016
+2026-12-11 05:37:49.566 [33468] [net] peer 1 connected from 127.0.0.1:27016
+2026-12-11 05:37:49.566 [ 2060] [net] peer 1 connected from 127.0.0.1:60859
+2026-12-11 05:37:49.577 [19580] [focus] session slot has a transport-level connection (Lua session not Connected yet): the game keeps running under the pause menu and in the background so the handshake and the save transfer go on
+2026-12-11 05:37:49.595 [19580] [lua] [session] peer 1 connected: handshake
+2026-12-11 05:37:49.595 [19580] [lua] [session] Hosting -> Handshake
+2026-12-11 05:37:49.595 [19580] [lua] [menu] status: Connected, checking versions (handshake)...
+2026-12-11 05:37:49.628 [19580] [lua] [session] player 2 'Fake A' joined (peer 1, mod 0.5.0, DirectX (x64)); 2 player(s) in the session
+2026-12-11 05:37:49.628 [19580] [lua] [session] Handshake -> Connected
+2026-12-11 05:37:49.628 [19580] [focus] online session active (session Handshake -> Connected): the game keeps running while its window is in the background
+2026-12-11 05:37:49.628 [19580] [save] host: pick-time save sending ON (transport slot 1)
+2026-12-11 05:37:49.628 [19580] [lua] [menu] session ready (connected, role host): local hero uses Keyboard; puppets use virtual gamepad slots 3/2/1 (coop players 2/3/4); opening profiles
+2026-12-11 05:37:49.628 [19580] [lua] [menu] dev save-slot guard armed (slot 1 must not be chosen)
+2026-12-11 05:37:49.695 [19580] [lua] [save] host: player 2 asked for the save (connected): it is sent when you pick a save slot
+2026-12-11 05:37:50.261 [19580] [net] connecting to 127.0.0.1:27016
+2026-12-11 05:37:50.263 [ 5596] [net] peer 1 connected from 127.0.0.1:27016
+2026-12-11 05:37:50.263 [ 2060] [net] peer 2 connected from 127.0.0.1:60860
+2026-12-11 05:37:50.279 [19580] [lua] [session] peer 2 connected: handshake
+2026-12-11 05:37:50.310 [19580] [lua] [session] player 3 'Fake B' joined (peer 2, mod 0.5.0, DirectX (x64)); 3 player(s) in the session
+2026-12-11 05:37:50.344 [19580] [lua] [session fake A] roster: 3 player(s); joined {3}, gone {}
+2026-12-11 05:37:50.377 [19580] [lua] [save] host: player 3 asked for the save (connected): it is sent when you pick a save slot
+2026-12-11 05:37:50.977 [19580] [net] connecting to 127.0.0.1:27016
+2026-12-11 05:37:50.977 [16920] [net] peer 1 connected from 127.0.0.1:27016
+2026-12-11 05:37:50.977 [ 2060] [net] peer 3 connected from 127.0.0.1:60861
+2026-12-11 05:37:51.010 [19580] [lua] [session] peer 3 connected: handshake
+2026-12-11 05:37:51.028 [19580] [lua] [session] player 4 'Fake C' joined (peer 3, mod 0.5.0, DirectX (x64)); 4 player(s) in the session
+2026-12-11 05:37:51.061 [19580] [lua] [session fake A] roster: 4 player(s); joined {4}, gone {}
+2026-12-11 05:37:51.061 [19580] [lua] [session fake B] roster: 4 player(s); joined {4}, gone {}
+2026-12-11 05:37:51.095 [19580] [lua] [save] host: player 4 asked for the save (connected): it is sent when you pick a save slot
+2026-12-11 05:37:55.262 [19580] [lua] [menu] menutest: pressing Start game (session Connected)
+2026-12-11 05:37:55.262 [19580] [lua] [menu] Start game pressed (Connected, 3 guest(s))
+2026-12-11 05:38:13.846 [19580] [save] host: sent Profile2.sav (628033 bytes, SHA-256 a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f, EasyMode true) as transfer 3057921 in 21 messages on slot 1 to every peer (host picked a slot)
+2026-12-11 05:38:13.902 [19580] [lua] init.lua executed: HadesOnline 0.5.0, game variant DirectX (x64), Lua 5.2
+2026-12-11 05:38:13.904 [19580] [lua] [session] restored: state Connected, role host, player 1, 4 player(s), transport connected
+2026-12-11 05:38:13.925 [19580] [lua] [loopback] loopback.flag present (role=host port=27016 source=Profile2.sav peers=3 hz=60,90,144 weapons=BowWeapon,BowWeapon,BowWeapon patterns=circle,eight,line taps=900,900,900 tapbuttons=52,52,52 holds=300,120,120 stills=1,1,1 herofire=1 events=leave:B@40;join:B@50): role host, port 27016, 3 fake player(s), source Profile2.sav
+2026-12-11 05:38:13.925 [19580] [lua] [menu] gamemode 'Online' registered with MainMenuAPIAddGamemode
+2026-12-11 05:38:14.628 [19580] [lua] [loopback] event clock starts: courtyard loaded (events: leave:B@40;join:B@50)
+2026-12-11 05:38:14.836 [19580] [lua] [sync] map RoomPreRun; 3 remote player(s), puppets 0; HeroSnap sent 1; HeroFire sent 0; input sent 0; RTT nil ms; relayed input 14093 msgs 2357, spoofed dropped 0; frame time avg 11.11 ms p95 16.80 max 52.81
+2026-12-11 05:38:14.836 [19580] [lua] [sync]   player 2 Fake A: HeroFire received 0: paired 0 (avg 0 ms, max 0), forced 0, not forced 0, stale 0, duplicates 0; puppet fires 0, extra 0; waiting 0/0
+2026-12-11 05:38:14.836 [19580] [lua] [sync]   player 3 Fake B: HeroFire received 0: paired 0 (avg 0 ms, max 0), forced 0, not forced 0, stale 0, duplicates 0; puppet fires 0, extra 0; waiting 0/0
+2026-12-11 05:38:14.836 [19580] [lua] [sync]   player 4 Fake C: HeroFire received 0: paired 0 (avg 0 ms, max 0), forced 0, not forced 0, stale 0, duplicates 0; puppet fires 0, extra 0; waiting 0/0
+2026-12-11 05:38:14.844 [19580] [lua] [save] host: player 2 verified save transfer 3057921 (SHA-256 a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f) and loads it
+2026-12-11 05:38:14.844 [19580] [lua] [save] host: player 4 verified save transfer 3057921 (SHA-256 a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f) and loads it
+2026-12-11 05:38:14.844 [19580] [lua] [save] host: player 3 verified save transfer 3057921 (SHA-256 a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f) and loads it
+2026-12-11 05:38:19.830 [19580] [lua] [sync] map RoomPreRun; 3 remote player(s), puppets 3; HeroSnap sent 81; HeroFire sent 0; input sent 359; RTT 31 ms; relayed input 17031 msgs 2885, spoofed dropped 0; frame time avg 12.02 ms p95 16.80 max 208.21
+2026-12-11 05:38:19.830 [19580] [lua] [sync]   player 2 Fake A: HeroFire received 7: paired 4 (avg 32 ms, max 33), forced 3, not forced 0, stale 0, duplicates 0; puppet fires 4, extra 0; waiting 0/0
+2026-12-11 05:38:19.830 [19580] [lua] [sync]   player 3 Fake B: HeroFire received 7: paired 2 (avg 19 ms, max 20), forced 5, not forced 0, stale 0, duplicates 0; puppet fires 2, extra 0; waiting 0/0
+2026-12-11 05:38:19.830 [19580] [lua] [sync]   player 4 Fake C: HeroFire received 7: paired 2 (avg 17 ms, max 18), forced 5, not forced 0, stale 0, duplicates 0; puppet fires 2, extra 0; waiting 0/0
+2026-12-11 05:38:24.830 [19580] [lua] [sync] map RoomPreRun; 3 remote player(s), puppets 3; HeroSnap sent 161; HeroFire sent 0; input sent 809; RTT 31 ms; relayed input 19971 msgs 3397, spoofed dropped 0; frame time avg 11.11 ms p95 16.67 max 16.69
+2026-12-11 05:38:24.830 [19580] [lua] [sync]   player 2 Fake A: HeroFire received 12: paired 9 (avg 24 ms, max 33), forced 3, not forced 0, stale 0, duplicates 0; puppet fires 9, extra 0; waiting 0/0
+2026-12-11 05:38:24.830 [19580] [lua] [sync]   player 3 Fake B: HeroFire received 12: paired 3 (avg 14 ms, max 20), forced 9, not forced 0, stale 0, duplicates 0; puppet fires 3, extra 0; waiting 0/0
+2026-12-11 05:38:24.830 [19580] [lua] [sync]   player 4 Fake C: HeroFire received 13: paired 4 (avg 15 ms, max 21), forced 8, not forced 0, stale 0, duplicates 0; puppet fires 4, extra 0; waiting 1/0
+2026-12-11 05:38:29.830 [19580] [lua] [sync] map RoomPreRun; 3 remote player(s), puppets 3; HeroSnap sent 241; HeroFire sent 0; input sent 1259; RTT 31 ms; relayed input 22909 msgs 3911, spoofed dropped 0; frame time avg 11.11 ms p95 16.67 max 16.68
+2026-12-11 05:38:29.830 [19580] [lua] [sync]   player 2 Fake A: HeroFire received 18: paired 14 (avg 22 ms, max 33), forced 3, not forced 0, stale 0, duplicates 0; puppet fires 14, extra 0; waiting 1/0
+2026-12-11 05:38:29.830 [19580] [lua] [sync]   player 3 Fake B: HeroFire received 18: paired 5 (avg 16 ms, max 20), forced 12, not forced 0, stale 0, duplicates 0; puppet fires 5, extra 0; waiting 1/0
+2026-12-11 05:38:29.830 [19580] [lua] [sync]   player 4 Fake C: HeroFire received 18: paired 7 (avg 16 ms, max 21), forced 11, not forced 0, stale 0, duplicates 0; puppet fires 7, extra 0; waiting 0/0
+2026-12-11 05:38:34.829 [19580] [lua] [sync] map RoomPreRun; 3 remote player(s), puppets 3; HeroSnap sent 321; HeroFire sent 0; input sent 1709; RTT 31 ms; relayed input 25849 msgs 4423, spoofed dropped 0; frame time avg 11.11 ms p95 16.67 max 16.70
+2026-12-11 05:38:34.829 [19580] [lua] [sync]   player 2 Fake A: HeroFire received 23: paired 20 (avg 24 ms, max 33), forced 3, not forced 0, stale 0, duplicates 0; puppet fires 20, extra 0; waiting 0/0
+2026-12-11 05:38:34.829 [19580] [lua] [sync]   player 3 Fake B: HeroFire received 23: paired 7 (avg 15 ms, max 20), forced 16, not forced 0, stale 0, duplicates 0; puppet fires 7, extra 0; waiting 0/0
+2026-12-11 05:38:34.829 [19580] [lua] [sync]   player 4 Fake C: HeroFire received 24: paired 9 (avg 15 ms, max 21), forced 14, not forced 0, stale 0, duplicates 0; puppet fires 9, extra 0; waiting 1/0
+2026-12-11 05:38:39.831 [19580] [lua] [sync] map RoomPreRun; 3 remote player(s), puppets 3; HeroSnap sent 401; HeroFire sent 0; input sent 2159; RTT 31 ms; relayed input 28791 msgs 4937, spoofed dropped 0; frame time avg 11.11 ms p95 16.67 max 16.67
+2026-12-11 05:38:39.831 [19580] [lua] [sync]   player 2 Fake A: HeroFire received 29: paired 25 (avg 26 ms, max 33), forced 3, not forced 0, stale 0, duplicates 0; puppet fires 25, extra 0; waiting 1/0
+2026-12-11 05:38:39.831 [19580] [lua] [sync]   player 3 Fake B: HeroFire received 29: paired 9 (avg 14 ms, max 20), forced 19, not forced 0, stale 0, duplicates 0; puppet fires 9, extra 0; waiting 1/0
+2026-12-11 05:38:39.831 [19580] [lua] [sync]   player 4 Fake C: HeroFire received 29: paired 12 (avg 16 ms, max 21), forced 17, not forced 0, stale 0, duplicates 0; puppet fires 12, extra 0; waiting 0/0
+2026-12-11 05:38:44.831 [19580] [lua] [sync] map RoomPreRun; 3 remote player(s), puppets 3; HeroSnap sent 481; HeroFire sent 0; input sent 2609; RTT 31 ms; relayed input 31729 msgs 5449, spoofed dropped 0; frame time avg 11.11 ms p95 16.67 max 16.67
+2026-12-11 05:38:44.831 [19580] [lua] [sync]   player 2 Fake A: HeroFire received 34: paired 31 (avg 26 ms, max 33), forced 3, not forced 0, stale 0, duplicates 0; puppet fires 31, extra 0; waiting 0/0
+2026-12-11 05:38:44.831 [19580] [lua] [sync]   player 3 Fake B: HeroFire received 34: paired 11 (avg 12 ms, max 20), forced 23, not forced 0, stale 0, duplicates 0; puppet fires 11, extra 0; waiting 0/0
+2026-12-11 05:38:44.831 [19580] [lua] [sync]   player 4 Fake C: HeroFire received 35: paired 14 (avg 16 ms, max 21), forced 20, not forced 0, stale 0, duplicates 0; puppet fires 14, extra 0; waiting 1/0
+2026-12-11 05:38:49.831 [19580] [lua] [sync] map RoomPreRun; 3 remote player(s), puppets 3; HeroSnap sent 561; HeroFire sent 0; input sent 3059; RTT 31 ms; relayed input 34673 msgs 5963, spoofed dropped 0; frame time avg 11.11 ms p95 16.67 max 16.70
+2026-12-11 05:38:49.831 [19580] [lua] [sync]   player 2 Fake A: HeroFire received 40: paired 36 (avg 24 ms, max 33), forced 3, not forced 0, stale 0, duplicates 0; puppet fires 36, extra 0; waiting 1/0
+2026-12-11 05:38:49.831 [19580] [lua] [sync]   player 3 Fake B: HeroFire received 40: paired 13 (avg 11 ms, max 20), forced 27, not forced 0, stale 0, duplicates 0; puppet fires 13, extra 0; waiting 0/0
+2026-12-11 05:38:49.831 [19580] [lua] [sync]   player 4 Fake C: HeroFire received 40: paired 17 (avg 16 ms, max 21), forced 23, not forced 0, stale 0, duplicates 0; puppet fires 17, extra 0; waiting 0/0
+2026-12-11 05:38:54.631 [19580] [lua] [loopback] event: fake B (player 3) leaves
+2026-12-11 05:38:54.657 [ 2060] [net] peer 2 disconnected
+2026-12-11 05:38:54.658 [19580] [lua] [session] player 3 'Fake B' left (loopback test leave); 3 player(s) in the session
+2026-12-11 05:38:54.658 [19580] [lua] [sync] roster: player 3 left (left (loopback test leave))
+2026-12-11 05:38:54.679 [19580] [lua] [session fake A] roster: 3 player(s); joined {}, gone {3}
+2026-12-11 05:38:54.679 [19580] [lua] [session fake C] roster: 3 player(s); joined {}, gone {3}
+2026-12-11 05:38:54.831 [19580] [lua] [sync] map RoomPreRun; 2 remote player(s), puppets 2; HeroSnap sent 640; HeroFire sent 0; input sent 3508; RTT 31 ms; relayed input 37535 msgs 6461, spoofed dropped 0; frame time avg 11.12 ms p95 16.67 max 16.67
+2026-12-11 05:38:54.831 [19580] [lua] [sync]   player 2 Fake A: HeroFire received 45: paired 42 (avg 21 ms, max 33), forced 3, not forced 0, stale 0, duplicates 0; puppet fires 42, extra 0; waiting 0/0
+2026-12-11 05:38:54.831 [19580] [lua] [sync]   player 4 Fake C: HeroFire received 46: paired 20 (avg 16 ms, max 21), forced 25, not forced 0, stale 0, duplicates 0; puppet fires 20, extra 0; waiting 1/0
+2026-12-11 05:38:59.831 [19580] [lua] [sync] map RoomPreRun; 2 remote player(s), puppets 2; HeroSnap sent 720; HeroFire sent 0; input sent 3958; RTT 31 ms; relayed input 38554 msgs 6632, spoofed dropped 0; frame time avg 11.14 ms p95 16.67 max 26.66
+2026-12-11 05:38:59.831 [19580] [lua] [sync]   player 2 Fake A: HeroFire received 51: paired 48 (avg 19 ms, max 33), forced 3, not forced 0, stale 0, duplicates 0; puppet fires 48, extra 0; waiting 0/0
+2026-12-11 05:38:59.831 [19580] [lua] [sync]   player 4 Fake C: HeroFire received 51: paired 23 (avg 17 ms, max 22), forced 28, not forced 0, stale 0, duplicates 0; puppet fires 23, extra 0; waiting 0/0
+2026-12-11 05:39:04.631 [19580] [lua] [loopback] event: fake B joins
+2026-12-11 05:39:04.631 [19580] [net] connecting to 127.0.0.1:27016
+2026-12-11 05:39:04.632 [14088] [net] peer 2 connected from 127.0.0.1:27016
+2026-12-11 05:39:04.632 [ 2060] [net] peer 4 connected from 127.0.0.1:62854
+2026-12-11 05:39:04.646 [19580] [lua] [session] peer 4 connected: handshake
+2026-12-11 05:39:04.665 [19580] [lua] [session] player 3 'Fake B' joined (peer 4, mod 0.5.0, DirectX (x64)); 4 player(s) in the session
+2026-12-11 05:39:04.665 [19580] [lua] [sync] roster: player 3 (Fake B) joined (joined)
+2026-12-11 05:39:04.676 [19580] [lua] [session fake A] roster: 4 player(s); joined {3}, gone {}
+2026-12-11 05:39:04.676 [19580] [lua] [session fake C] roster: 4 player(s); joined {3}, gone {}
+2026-12-11 05:39:04.682 [19580] [save] host: sent Profile2.sav (628033 bytes, SHA-256 a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f, EasyMode true) as transfer 3057922 in 21 messages on slot 1 to peer 4 (player 3 asked: connected)
+2026-12-11 05:39:04.682 [19580] [lua] [save] host: sent the current save Profile2.sav (628033 bytes) to player 3 (peer 4) only (player 3 asked: connected)
+2026-12-11 05:39:04.707 [19580] [lua] [save] host: player 3 verified save transfer 3057922 (SHA-256 a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f) and loads it
+2026-12-11 05:39:04.831 [19580] [lua] [sync] map RoomPreRun; 3 remote player(s), puppets 3; HeroSnap sent 800; HeroFire sent 0; input sent 4408; RTT 31 ms; relayed input 39636 msgs 6819, spoofed dropped 0; frame time avg 11.11 ms p95 16.67 max 16.67
+2026-12-11 05:39:04.831 [19580] [lua] [sync]   player 2 Fake A: HeroFire received 56: paired 53 (avg 17 ms, max 33), forced 3, not forced 0, stale 0, duplicates 0; puppet fires 53, extra 0; waiting 0/0
+2026-12-11 05:39:04.831 [19580] [lua] [sync]   player 3 Fake B: HeroFire received 1: paired 0 (avg 0 ms, max 0), forced 0, not forced 0, stale 0, duplicates 0; puppet fires 0, extra 0; waiting 1/0
+2026-12-11 05:39:04.831 [19580] [lua] [sync]   player 4 Fake C: HeroFire received 57: paired 26 (avg 17 ms, max 22), forced 30, not forced 0, stale 0, duplicates 0; puppet fires 26, extra 0; waiting 1/0
+2026-12-11 05:39:09.831 [19580] [lua] [sync] map RoomPreRun; 3 remote player(s), puppets 3; HeroSnap sent 879; HeroFire sent 0; input sent 4858; RTT 31 ms; relayed input 42576 msgs 7331, spoofed dropped 0; frame time avg 11.11 ms p95 16.67 max 16.68
+2026-12-11 05:39:09.831 [19580] [lua] [sync]   player 2 Fake A: HeroFire received 62: paired 59 (avg 16 ms, max 33), forced 3, not forced 0, stale 0, duplicates 0; puppet fires 59, extra 0; waiting 0/0
+2026-12-11 05:39:09.831 [19580] [lua] [sync]   player 3 Fake B: HeroFire received 6: paired 1 (avg 16 ms, max 16), forced 5, not forced 0, stale 0, duplicates 0; puppet fires 1, extra 0; waiting 0/0
+2026-12-11 05:39:09.831 [19580] [lua] [sync]   player 4 Fake C: HeroFire received 62: paired 29 (avg 17 ms, max 22), forced 33, not forced 0, stale 0, duplicates 0; puppet fires 29, extra 0; waiting 0/0
+2026-12-11 05:39:11.381 [19580] [focus] pause menu opened during an online session: the world keeps running and the session keeps sending; local input is neutral while it is open (decision 19)
+2026-12-11 05:39:14.831 [19580] [lua] [sync] map RoomPreRun; 3 remote player(s), puppets 3; HeroSnap sent 959; HeroFire sent 0; input sent 5308; RTT 31 ms; relayed input 45516 msgs 7847, spoofed dropped 0; frame time avg 11.11 ms p95 16.67 max 16.68
+2026-12-11 05:39:14.831 [19580] [lua] [sync]   player 2 Fake A: HeroFire received 68: paired 64 (avg 14 ms, max 33), forced 3, not forced 0, stale 0, duplicates 0; puppet fires 64, extra 0; waiting 1/0
+2026-12-11 05:39:14.831 [19580] [lua] [sync]   player 3 Fake B: HeroFire received 12: paired 2 (avg 10 ms, max 16), forced 9, not forced 0, stale 0, duplicates 0; puppet fires 2, extra 0; waiting 1/0
+2026-12-11 05:39:14.831 [19580] [lua] [sync]   player 4 Fake C: HeroFire received 68: paired 31 (avg 17 ms, max 22), forced 37, not forced 0, stale 0, duplicates 0; puppet fires 31, extra 0; waiting 0/0
+2026-12-11 05:39:19.831 [19580] [lua] [sync] map RoomPreRun; 3 remote player(s), puppets 3; HeroSnap sent 1039; HeroFire sent 0; input sent 5758; RTT 31 ms; relayed input 48456 msgs 8357, spoofed dropped 0; frame time avg 11.11 ms p95 16.67 max 16.68
+2026-12-11 05:39:19.831 [19580] [lua] [sync]   player 2 Fake A: HeroFire received 73: paired 70 (avg 13 ms, max 33), forced 3, not forced 0, stale 0, duplicates 0; puppet fires 70, extra 0; waiting 0/0
+2026-12-11 05:39:19.831 [19580] [lua] [sync]   player 3 Fake B: HeroFire received 17: paired 5 (avg 8 ms, max 16), forced 12, not forced 0, stale 0, duplicates 0; puppet fires 5, extra 0; waiting 0/0
+2026-12-11 05:39:19.831 [19580] [lua] [sync]   player 4 Fake C: HeroFire received 73: paired 33 (avg 17 ms, max 22), forced 40, not forced 0, stale 0, duplicates 0; puppet fires 33, extra 0; waiting 0/0
+2026-12-11 05:39:23.648 [19580] [focus] pause menu closed after 12265 ms: the world ran 1104 frames under it (decision 19)
+2026-12-11 05:39:24.831 [19580] [lua] [sync] map RoomPreRun; 3 remote player(s), puppets 3; HeroSnap sent 1119; HeroFire sent 0; input sent 6208; RTT 31 ms; relayed input 51398 msgs 8873, spoofed dropped 0; frame time avg 11.11 ms p95 16.67 max 16.68
+2026-12-11 05:39:24.831 [19580] [lua] [sync]   player 2 Fake A: HeroFire received 79: paired 75 (avg 12 ms, max 33), forced 3, not forced 0, stale 0, duplicates 0; puppet fires 75, extra 0; waiting 1/0
+2026-12-11 05:39:24.831 [19580] [lua] [sync]   player 3 Fake B: HeroFire received 23: paired 6 (avg 10 ms, max 16), forced 16, not forced 0, stale 0, duplicates 0; puppet fires 6, extra 0; waiting 1/0
+2026-12-11 05:39:24.831 [19580] [lua] [sync]   player 4 Fake C: HeroFire received 79: paired 37 (avg 17 ms, max 22), forced 42, not forced 0, stale 0, duplicates 0; puppet fires 37, extra 0; waiting 0/0
+2026-12-11 05:39:29.832 [19580] [lua] [sync] map RoomPreRun; 3 remote player(s), puppets 3; HeroSnap sent 1199; HeroFire sent 0; input sent 6658; RTT 31 ms; relayed input 54336 msgs 9385, spoofed dropped 0; frame time avg 11.11 ms p95 16.67 max 16.70
+2026-12-11 05:39:29.832 [19580] [lua] [sync]   player 2 Fake A: HeroFire received 84: paired 81 (avg 12 ms, max 33), forced 3, not forced 0, stale 0, duplicates 0; puppet fires 81, extra 0; waiting 0/0
+2026-12-11 05:39:29.832 [19580] [lua] [sync]   player 3 Fake B: HeroFire received 28: paired 9 (avg 11 ms, max 17), forced 19, not forced 0, stale 0, duplicates 0; puppet fires 9, extra 0; waiting 0/0
+2026-12-11 05:39:29.832 [19580] [lua] [sync]   player 4 Fake C: HeroFire received 85: paired 39 (avg 16 ms, max 22), forced 45, not forced 0, stale 0, duplicates 0; puppet fires 39, extra 0; waiting 1/0

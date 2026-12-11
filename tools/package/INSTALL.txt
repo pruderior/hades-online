@@ -5,7 +5,7 @@ ENGLISH
 
 Requirements
   * Hades from Steam, game version V1.38290 (shown at the top right of the main
-    menu) on BOTH PCs. Steam must be running.
+    menu) on every PC, each with its own Steam account. Steam must be running.
   * Windows 10/11. Every player installs this same package (same version).
   * Up to 4 players (since 0.4.0): one host and up to 3 guests.
 
@@ -38,74 +38,85 @@ Before playing: back up your saves
   other players' heroes are never written into the save.
 
 Play
-  * YOUR NAME (optional, every player): in
+  * Start Hades FROM STEAM (Steam library -> Hades -> Play). Steam join needs
+    the Steam API, which the game only gets when Steam starts it. Started any
+    other way, the Online page says "no Steam on this PC" and only IP join works.
+  * YOUR NAME: the others see your Steam name above your hero and in their
+    player list. To show another name, set Player.Name in
       <Hades>\Content\Mods\HadesOnline\config.lua
-    set Player.Name, e.g.  Name = "Anna",  (at most 20 characters). The others
-    see it above your hero and in their player list. Without it you are shown as
-    "Player 1", "Player 2", ...
-  * HOST (waits for the other players): start Hades, main menu -> "Select
-    gamemode" -> "Online" -> "Host (UDP port 27016)". The page shows
-    "Hosting on UDP port 27016 (up to 4 players)." and, on the next line,
-    "Waiting for players...". If Windows Firewall asks,
-    allow Hades on PRIVATE networks (UDP 27016); otherwise the guest gets "no
-    answer". Tell the guest your IP address (run "ipconfig", IPv4 address of
-    the network both PCs share; over the internet: your public IP, with UDP 27016
+    e.g.  Name = "Anna",  (at most 20 characters).
+
+  HOST (one player)
+  1. Main menu -> "Select gamemode" -> "Online" -> "Host (Steam + IP)".
+     The page shows "Hosting (0 guests), up to 4 players." and, below,
+     "Steam lobby ready (IP: UDP 27016)." The buttons are now
+     "Invite friends" and "Start game".
+  2. "Invite friends" opens Steam's invite window (Steam overlay): pick the
+     friends to invite there. You can also invite later, in the game:
+     Shift+Tab -> Friends -> right-click a friend -> "Invite to game".
+  3. "Start game" opens the save-slot screen whenever you like, also with no
+     guest yet: you play alone until friends join. Every friend who joins later
+     gets a copy of your latest save and appears next to you.
+  4. When the last guest leaves you keep hosting ("Hosting (0 guests)"); friends
+     can join again. Back on the Online page (or quitting the game) ends hosting.
+
+  FRIENDS JOIN (up to 3) - three ways, all through Steam:
+    a) Accept the invitation (Steam chat / overlay notification). If Hades is
+       not running, Steam starts it and the mod joins by itself.
+    b) In the Steam friends list: right-click the host -> "Join Game".
+    c) In Hades: main menu -> "Select gamemode" -> "Online": friends who host
+       right now are listed as buttons "Join <name>'s game" (no overlay
+       needed; the list refreshes every 2 seconds).
+    At the main menu the Online page opens and joins by itself. If you are in
+    one of your own saves when the request arrives, a line at the top of the
+    screen says "return to the main menu to join ..."; quit to the main menu and
+    it joins. If you are already in a session, the request is ignored.
+    No address, no ports, no firewall settings are needed for Steam join.
+
+  JOIN BY IP ADDRESS (still works; LAN, or a PC without Steam)
+    HOST: "Host (Steam + IP)" also listens on UDP 27016 (without Steam the
+    button says "Host (IP, UDP 27016)"). If Windows Firewall asks, allow Hades
+    on PRIVATE networks (UDP 27016). Tell the guest your IP address (ipconfig,
+    IPv4 of the shared network; over the internet: public IP and UDP 27016
     forwarded to your PC).
-  * EVERY GUEST (up to 3): BEFORE starting the game, open with Notepad
-      <Hades>\Content\Mods\HadesOnline\config.lua
-    set Join.Address to the host's IP, keep the quotes, e.g.
-      Address = "192.168.1.23",
-    save, start Hades -> "Select gamemode" -> "Online" -> "Join <address>".
-    The Join button shows the address it uses.
-  * Within about a second both pages say Connected. The HOST's save-slot screen
-    opens: the host picks the slot to play. The GUEST's page shows
-    "Waiting for the host's save...", then "Receiving the host's save: N%" and
-    "Loading the host's save...", and the guest's game loads that save by itself.
-    If the guest joins while the host already plays, the guest gets the host's
-    latest save (the last chamber or House visit).
-  * The Online page lists the players in the session: number, name, "host" /
-    "you", and whether they respond. More guests can join (or leave) while the
-    others play; only that player's hero appears (or disappears) for everyone.
-    A 5th player is refused: "the session is full (4 players)".
+    GUEST: before starting the game set Join.Address in config.lua to the
+    host's IP, keep the quotes (e.g.  Address = "192.168.1.23", ), then
+    "Online" -> "Join <address> (IP)". Hades Online 0.4.1 and 0.5.0 can play
+    together over IP (same protocol 5); Steam join needs 0.5.0 on every PC.
+
+  AFTER JOINING
+  * The guest's page shows "Waiting for the host's save...", "Receiving the
+    host's save: N%", "Loading the host's save...", and the guest's game loads
+    that save by itself (no save-slot screen on the guest).
+  * The Online page lists the players: number, name, "host" / "you", and
+    whether they respond. A 5th player is refused (the Steam lobby is full).
   * Above every OTHER player's hero you see its name and a thin health bar
-    (orange when low, grey when that player is down). Your own health is shown
-    as usual, bottom left.
+    (orange when low, grey when that player is down).
   * When a player closes the game, the others see "left"; "lost" means the
     connection broke (crash, network).
-  * While you are connected, your game KEEPS RUNNING when its window is in the
-    background or minimised (since 0.3.1): your hero just stands still and the
-    other player keeps seeing it; keys and the gamepad do nothing for the game
-    while another window is in front. Sound pauses in the background as usual.
-    Without a connection the game pauses in the background as before.
-    If a game does stop (crash, PC asleep), the other player sees it as "not
-    responding"; the session only ends when the connection breaks or a player
-    leaves (config.lua Session.PeerTimeoutMs can set a time limit).
-  * PAUSE MENU (0.4.1): while you are connected, ESC (or Start) opens the pause
-    menu but the game does NOT stop: the other players play on, and your hero
-    stands still and can still be hit. The others see "(paused)" next to your
-    name. Without a connection the pause menu pauses the game as before.
-  * Attacks are shown as YOUR PC fired them (0.4.1): every shot of your hero is
-    also sent as a message, and the other PCs fire any shot their copy of your
-    hero missed. Note: the bow only shoots when the attack is held about 0.12 s
-    or longer (the shield's Bull Rush: 0.16 s); a shorter tap does not shoot in
-    the unmodded game either.
+  * While players are connected your game KEEPS RUNNING in the background or
+    minimised, and the pause menu does not stop it (the others see "(paused)"
+    by your name). A host waiting alone ("Hosting (0 guests)") pauses as usual;
+    when a friend connects, the host's game wakes up by itself (also under the
+    pause menu or minimised) so the friend gets the save.
+  * Attacks are shown as YOUR PC fired them. Note: the bow only shoots when
+    held about 0.12 s or longer, in the unmodded game too.
   * The other player's hero on your screen never opens doors, uses weapon
     racks, talks to characters or picks anything up on your PC.
-  * GUEST: if you go back to the main menu and choose "Play" and one of your
-    own saves while still connected, your game leaves the session first (the
-    host sees that you left) and then plays your own save normally.
-  * Pressing Host again while hosting or connected does nothing.
-  * Errors shown on the Online page:
-      "no answer from the host"  -> host not on the Online page / Host not
-                                    pressed / wrong address / firewall blocks.
-      "version mismatch"         -> different Hades Online or Hades versions.
-      "the host refused us"      -> the host rejected the connection (reason
-                                    shown).
-      "the session is full"      -> 4 players are already in; join again when
-                                    one has left.
-      "the host's save arrived damaged" -> the guest asks again by itself; after
-                                    3 tries: Back, then Join again.
-    Press Back and try again; the host presses Host again after an error.
+  * GUEST: choosing one of your own saves while connected leaves the session
+    first; then your own save plays normally.
+  * Errors on the Online page:
+      "no Steam on this PC"           -> start Hades from Steam.
+      "the host's lobby is full"      -> 4 players are in; try later.
+      "that Steam lobby is gone"      -> the host stopped hosting / old invite.
+      "Version mismatch: ... Update THIS PC / HOST must update" -> install the
+                                         same Hades Online on every PC.
+      "host not reachable via Steam"  -> the host quit, or a PC is offline in
+                                         Steam.
+      "no answer from the host at <address>" (IP join) -> wrong address, Host
+                                         not pressed, or a firewall blocks.
+      "the host's save arrived damaged" -> asked again automatically.
+    Press Back and try again.
 
 What this version (M1) does and does NOT do
   * Each player sees the other players' heroes (coloured outlines, name and
@@ -129,7 +140,7 @@ Logs (please send these back after a test)
 中文
 
 要求
-  * 两台电脑都使用 Steam 版 Hades，游戏版本 V1.38290（主菜单右上角显示）。
+  * 每台电脑都使用 Steam 版 Hades（各自的 Steam 账号），游戏版本 V1.38290（主菜单右上角显示）。
     Steam 必须在运行。
   * Windows 10/11。所有玩家安装同一个包（同一版本）。
   * 最多 4 人（0.4.0 起）：一个主机加最多 3 个客机。
@@ -160,58 +171,69 @@ Logs (please send these back after a test)
   0.4.0 起其他玩家的角色不会再写进存档。
 
 游戏
-  * 你的名字（可选，每个玩家）：在
-      <Hades>\Content\Mods\HadesOnline\config.lua
-    里设置 Player.Name，例如  Name = "Anna",（最多 20 个字符）。其他人会在你的
-    英雄头顶和玩家列表里看到它。不设置时显示为 "Player 1"、"Player 2" 等。
-  * 主机（等待的一方）：启动游戏，主菜单 ->「Select gamemode」->「Online」->
-   「Host (UDP port 27016)」。页面显示 "Hosting on UDP port 27016 (up to 4
-    players)."，下一行是 "Waiting for players..."。如果 Windows 防火墙询问，
-    请允许 Hades 访问「专用网络」（UDP 27016），
-    否则客机会显示 "no answer"。把你的 IP 地址告诉客机（运行 ipconfig，取两台电脑
-    所在网络的 IPv4 地址；通过互联网连接时用公网 IP，并把 UDP 27016 转发到本机）。
-  * 每个客机（最多 3 个）：启动游戏之前，用记事本打开
-      <Hades>\Content\Mods\HadesOnline\config.lua
-    把 Join.Address 改成主机的 IP，保留引号，例如
-      Address = "192.168.1.23",
-    保存后启动游戏 ->「Select gamemode」->「Online」->「Join <地址>」。
-    Join 按钮上显示的就是将要连接的地址。
-  * 大约一秒内两边页面都显示 Connected。主机会打开存档选择界面，由主机选择要玩的
-    存档位。客机页面依次显示 "Waiting for the host's save..."（等待主机存档）、
-    "Receiving the host's save: N%"（接收中）、"Loading the host's save..."（载入中），
-    然后客机自动载入这个存档。如果主机已经在游戏中客机才加入，客机会收到主机最新的
-    存档（最近一次进入房间或回到冥府时的状态）。
-  * Online 页面列出会话中的玩家：编号、名字、"host"（主机）/ "you"（你）以及是否
-    有响应。其他人游戏中途也可以加入或离开；所有人那里只会出现（或消失）这一个
-    玩家的角色。第 5 个人会被拒绝："the session is full (4 players)"。
-  * 每个其他玩家的英雄头顶会显示名字和一条细血条（血量低时变橙色，该玩家倒下时
-    变灰）。你自己的血量照常显示在左下角。
-  * 有玩家关闭游戏时，其他人看到 "left"（离开）；"lost" 表示连接断了（崩溃、网络）。
-  * 联机期间，游戏窗口切到后台或最小化后游戏仍然继续运行（0.3.1 起）：你的角色
-    原地站着，对方照样能看到它；别的窗口在前台时，键盘和手柄对游戏不起作用。
-    后台时声音照常暂停。没有联机时，游戏在后台照旧暂停。
-    如果游戏真的停了（崩溃、电脑休眠），对方会看到 "not responding"（没有响应）；
-    只有连接断开或有人退出时会话才结束（可在 config.lua 的 Session.PeerTimeoutMs
-    设置时间上限）。
-  * 暂停菜单（0.4.1）：联机时按 ESC（或手柄 Start）打开暂停菜单，游戏不会停：
-    其他玩家继续游戏，你的角色原地站着，仍然可能被打。其他人会在你的名字后看到
-    "(paused)"。没有联机时，暂停菜单照旧暂停游戏。
-  * 攻击以本人电脑为准（0.4.1）：你的英雄每次开火都会另外发一条消息，其他电脑上
-    你的角色如果漏了这一发，会补上。注意：弓要按住约 0.12 秒以上才会射出（盾的
-    冲锋特技约 0.16 秒），原版游戏里更短的点按也不会射出。
+  * 请从 STEAM 启动 Hades（Steam 库 -> Hades -> 开始游戏）。Steam 加入需要
+    Steam API，只有由 Steam 启动时游戏才会得到它。用其他方式启动时，Online 页面
+    会显示 "no Steam on this PC"，只能用 IP 加入。
+  * 你的名字：其他人会在你的英雄头顶和玩家列表里看到你的 Steam 昵称。想显示别的
+    名字，在 <Hades>\Content\Mods\HadesOnline\config.lua 里设置 Player.Name，
+    例如  Name = "Anna",（最多 20 个字符）。
+
+  主机（一个玩家）
+  1. 主菜单 ->「游戏模式 / Select gamemode」->「Online」->「Host (Steam + IP)」。
+     页面显示 "Hosting (0 guests), up to 4 players."，下面是
+     "Steam lobby ready (IP: UDP 27016)."。按钮变为「Invite friends」和「Start game」。
+  2.「Invite friends」打开 Steam 的邀请窗口（Steam 界面），在里面选要邀请的好友。
+     进游戏后也可以邀请：Shift+Tab -> 好友 -> 右键好友 ->「邀请加入游戏」。
+  3.「Start game」随时打开存档选择界面，没有客机也可以：好友加入之前你一个人玩。
+     之后加入的好友会收到你最新存档的副本，并出现在你身边。
+  4. 最后一个客机离开后你仍在主持（"Hosting (0 guests)"），好友可以再次加入。
+     在 Online 页面按返回（或退出游戏）结束主持。
+
+  好友加入（最多 3 人）——三种方式，都通过 Steam：
+    a) 接受邀请（Steam 聊天 / 界面通知）。Hades 没开时 Steam 会启动它，mod 会自动加入。
+    b) 在 Steam 好友列表里：右键主机 ->「加入游戏」。
+    c) 在 Hades 里：主菜单 ->「游戏模式」->「Online」：正在主持的好友会显示为按钮
+      「Join <名字>'s game」（不需要 Steam 界面；列表每 2 秒刷新）。
+    在主菜单时 Online 页面会自动打开并加入。如果收到请求时你正在玩自己的存档，
+    屏幕上方会提示 "return to the main menu to join ..."；回到主菜单后自动加入。
+    已经在联机中时请求会被忽略。Steam 加入不需要地址、端口或防火墙设置。
+
+  通过 IP 地址加入（仍然可用；局域网，或没有 Steam 的电脑）
+    主机：「Host (Steam + IP)」同时在 UDP 27016 上等待（没有 Steam 时按钮显示
+   「Host (IP, UDP 27016)」）。如果 Windows 防火墙询问，请允许 Hades 访问「专用网络」
+   （UDP 27016）。把你的 IP 告诉客机（ipconfig，取共同网络的 IPv4；通过互联网时用
+    公网 IP 并把 UDP 27016 转发到本机）。
+    客机：启动游戏前把 config.lua 里的 Join.Address 改成主机的 IP，保留引号（例如
+    Address = "192.168.1.23", ），然后「Online」->「Join <地址> (IP)」。
+    Hades Online 0.4.1 和 0.5.0 可以通过 IP 一起玩（协议都是 5）；Steam 加入需要
+    每台电脑都是 0.5.0。
+
+  加入之后
+  * 客机页面依次显示 "Waiting for the host's save..."、"Receiving the host's
+    save: N%"、"Loading the host's save..."，然后自动载入这个存档（客机没有存档
+    选择界面）。
+  * Online 页面列出玩家：编号、名字、"host"（主机）/ "you"（你）以及是否有响应。
+    第 5 个人会被拒绝（Steam 大厅已满）。
+  * 每个其他玩家的英雄头顶显示名字和细血条（血量低时变橙色，倒下时变灰）。
+  * 有玩家关闭游戏时其他人看到 "left"；"lost" 表示连接断了（崩溃、网络）。
+  * 有玩家连接时，你的游戏在后台或最小化时继续运行，暂停菜单也不会停住游戏
+   （其他人会在你名字旁看到 "(paused)"）。主机一个人等待时（"Hosting (0 guests)"）
+    照常暂停；好友连上时，主机的游戏会自动恢复运行（暂停菜单下或最小化时也一样），
+    好友就能收到存档。
+  * 攻击以本人电脑为准。注意：弓要按住约 0.12 秒以上才会射出，原版也是如此。
   * 对方的角色在你的电脑上不会开门、不会使用武器架、不会和角色对话、不会拾取东西。
-  * 客机：如果在仍然连接时回到主菜单，按「Play」选了自己的存档，游戏会先退出联机
-   （主机会看到你离开），然后照常玩你自己的存档。
-  * 已经在主机等待或已连接时再按 Host 不会有任何作用。
+  * 客机：连接时选择自己的存档会先退出联机，然后照常玩自己的存档。
   * Online 页面上的错误：
-      "no answer from the host"  -> 主机没有在 Online 页面按 Host / 地址错误 /
-                                    防火墙阻止。
-      "version mismatch"         -> 两边的 Hades Online 或 Hades 版本不同。
-      "the host refused us"      -> 主机拒绝了连接（会显示原因）。
-      "the session is full"      -> 已经有 4 个玩家；等有人离开后再 Join。
-      "the host's save arrived damaged" -> 客机会自动重新请求；3 次失败后按返回
-                                    再重新 Join。
-    按返回后重试；出错后主机需要重新按 Host。
+      "no Steam on this PC"           -> 从 Steam 启动 Hades。
+      "the host's lobby is full"      -> 已有 4 人；稍后再试。
+      "that Steam lobby is gone"      -> 主机已停止主持 / 邀请已过期。
+      "Version mismatch: ... Update THIS PC / HOST must update" -> 每台电脑安装
+                                         同一版本的 Hades Online。
+      "host not reachable via Steam"  -> 主机已退出，或有电脑在 Steam 里离线。
+      "no answer from the host at <地址>"（IP 加入）-> 地址错误、主机没按 Host、
+                                         或防火墙阻止。
+      "the host's save arrived damaged" -> 会自动重新请求。
+    按返回后重试。
 
 本版本（M1）能做什么、不能做什么
   * 每个玩家在庭院和第一个房间里能看到其他玩家的角色（彩色描边，头顶有名字和

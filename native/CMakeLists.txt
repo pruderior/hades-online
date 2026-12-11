@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(HadesOnline VERSION 0.4.1 LANGUAGES C CXX)
+project(HadesOnline VERSION 0.5.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -84,6 +84,11 @@ add_library(ho_core STATIC
     src/net/EnetTransport.cpp
     src/net/Slots.cpp
     src/net/MsgPeek.cpp
+    src/net/SteamApi.cpp
+    src/net/SteamLogic.cpp
+    src/net/SteamTransport.cpp
+    src/net/SteamLobby.cpp
+    src/net/CompositeTransport.cpp
     src/lua/LuaApi.cpp
     src/lua/LuaCodec.cpp
     src/lua/LuaBindings.cpp
@@ -122,7 +127,7 @@ add_library(HadesOnline SHARED src/main.cpp src/input/EngineInput.cpp src/dev/Sl
 target_link_libraries(HadesOnline PRIVATE ho_core ho_coop ho_detours)
 
 # Native self-test (no game needed); binds the shim to a real Lua 5.2.
-add_executable(net_selftest tests/net_selftest.cpp tests/LuaApiReal.cpp tests/InputTest.cpp tests/SessionTest.cpp tests/SaveTest.cpp)
+add_executable(net_selftest tests/net_selftest.cpp tests/LuaApiReal.cpp tests/InputTest.cpp tests/SessionTest.cpp tests/SaveTest.cpp tests/SteamTest.cpp)
 target_link_libraries(net_selftest PRIVATE ho_core ho_lua52)
 target_compile_definitions(net_selftest PRIVATE
     HO_SELFTEST_LUA="${CMAKE_CURRENT_SOURCE_DIR}/../mod/HadesOnline/SelfTest.lua"

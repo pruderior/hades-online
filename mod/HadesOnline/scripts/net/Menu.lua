@@ -20,6 +20,8 @@
 
 local Online = ModRequire "Online.lua"
 local DevLoopback = ModRequire "DevLoopback.lua" -- empty table without loopback.flag
+local SteamJoin = ModRequire "SteamJoin.lua"
+local Session = ModRequire "Session.lua"
 
 local Menu = {}
 Menu.screen = nil
@@ -41,7 +43,7 @@ local CloseForLoad -- defined below (guest: close the page and the main menu for
 -- The page's text box draws a line that the engine wraps over the line above it
 -- (0.4.0: "(up to 4 players)" on top of "Hosting", the guest's player list cut
 -- off). Lines are therefore wrapped here, at word boundaries, before SetText.
-local WRAP_COLUMNS = 52
+local WRAP_COLUMNS = 38 -- 0.5.0: the page box wraps Latin text after about 40 characters (less in the Chinese UI)
 
 local function WrapText(text)
 	local out = {}
@@ -154,8 +156,18 @@ local function AutoTestTick()
 		a.at = t + 3000
 		OnlineLog("[menu] menutest: opening the Online page")
 		Menu.OpenPage("Online (menutest)")
+	elseif a.step == 2 and t >= a.at then
+		a.done = true
+		OnlineLog("[menu] menutest: pressing Start game (session " .. tostring(Online.Session.state) .. ")")
+		if Menu.PressStart then Menu.PressStart() end
 	elseif a.step == 1 and t >= a.at then
 		a.done = true
+		-- 0.5.0: menutest.flag "start=<s>": press Start game that many seconds later
+		if a.startS then
+			a.done = false
+			a.step = 2
+			a.at = t + a.startS * 1000
+		end
 		-- With demo.flag / echo.flag the offline test is started instead, which
 		-- opens the profile screen (the slot is still chosen by hand).
 		if Menu.PressOfflineTest then
@@ -196,8 +208,9 @@ function Menu.Tick()
 	if session.role == "guest" and Menu.screen.proceeded and session:IsConnected() then
 		text = Online.SaveShare.GuestStatusText()
 	else
-		text = session:StatusText()
+		text = SteamJoin.StatusText() or Menu.HostText(session) or session:StatusText()
 	end
+	Menu.UpdateButtons(session)
 	-- Decision 12: who is in the session (name, host / you, state). 0.4.1: one
 	-- text box per player line (the engine drew the lines of one multi-line box
 	-- over each other, docs/M1-results.md "0.4.1").
@@ -238,6 +251,123 @@ Online.SaveShare.onLoadStarted = function()
 	Menu.closeForLoadAt = OnlineTimeMs() + 400
 end
 
+---------------------------------------------------------------- 0.5.0 page state
+
+local FRIEND_BUTTONS = 3
+
+-- "host": this PC hosts (Hosting / Handshake / Connected); "guest": a guest
+-- session or a Steam join is under way (or the offline test); "idle": neither.
+function Menu.Mode(s)
+	local S = Session.State
+	if s.offlineTest then return "guest" end
+	if s.role == "host" and (s.state == S.Hosting or s.state == S.Handshake or s.state == S.Connected) then
+		return "host"
+	end
+	if s.role == "guest" and (s.state == S.Connecting or s.state == S.Handshake or s.state == S.Connected) then
+		return "guest"
+	end
+	local ph = SteamJoin.Phase()
+	if ph == "lobby" or ph == "session" then return "guest" end
+	return "idle"
+end
+
+-- Host: the Steam lobby for friends (asynchronous; the page shows its state).
+function Menu.CreateLobby()
+	local si = SteamJoin.SteamInfo()
+	if not si or not si.available then
+		OnlineLog("[menu] no Steam lobby: Steam not available (" .. tostring(si and si.why) .. "); IP join only")
+		return
+	end
+	local ok, err = OnlineSteamCreateLobby(Session.PROTOCOL_VERSION)
+	if not ok then
+		Menu.notice, Menu.noticeUntil = "Steam lobby: " .. tostring(err), OnlineTimeMs() + 8000
+		OnlineLog("[menu] Steam lobby not created: " .. tostring(err))
+	end
+end
+
+-- Host page with Steam: line 1 from the session, line 2 the lobby.
+function Menu.HostText(s)
+	if Menu.Mode(s) ~= "host" then return nil end
+	local si = SteamJoin.SteamInfo()
+	if not si or not si.available then return nil end
+	local ti = OnlineTransportInfo(s.slot)
+	if not (ti and ti.steam and ti.steam.hosting) then return nil end
+	local first = s:StatusText():match("^[^\n]*")
+	local lb = si.lobby or {}
+	local line
+	if Menu.notice and OnlineTimeMs() < (Menu.noticeUntil or 0) then
+		line = Menu.notice
+	elseif lb.state == "creating" then
+		line = "Creating the Steam lobby..."
+	elseif lb.state == "in" and lb.isOwner then
+		line = string.format("Steam lobby ready (IP: UDP %s).", tostring(s.port))
+	elseif lb.state == "failed" then
+		line = "Steam lobby failed; IP: UDP " .. tostring(s.port) .. "."
+	else
+		line = s:HostReachText()
+	end
+	local text = first .. "\n" .. line
+	if s.lastRefusal then
+		text = text .. " A player was refused: " .. Session.RefusalText(s.lastRefusal, s.info)
+	end
+	return text
+end
+
+local function SetButton(sc, key, btn, text)
+	if sc.btnTexts[key] == text then return false end
+	sc.btnTexts[key] = text
+	btn:SetText(text)
+	return true
+end
+
+function Menu.UpdateButtons(s)
+	local sc = Menu.screen
+	if not sc or not sc.hostBtn then return end
+	local mode = Menu.Mode(s)
+	local si = SteamJoin.SteamInfo()
+	local steam = si and si.available
+	local cfg = Online.Config
+	local h, j
+	if mode == "host" then
+		local lb = si and si.lobby or {}
+		h = (steam and lb.state == "in") and "Invite friends"
+			or (steam and lb.state == "creating") and "Invite friends (lobby not ready)" or "Invite friends (no Steam lobby)"
+		j = "Start game"
+	elseif mode == "guest" then
+		h, j = "", ""
+	else
+		h = steam and "Host (Steam + IP)" or string.format("Host (IP, UDP %d)", cfg.Host.Port)
+		j = string.format("Join %s:%d (IP)", tostring(cfg.Join.Address), cfg.Join.Port)
+	end
+	local changed = SetButton(sc, "host", sc.hostBtn, h)
+	changed = SetButton(sc, "join", sc.joinBtn, j) or changed
+	if changed then OnlineLog(string.format("[menu] buttons: '%s' / '%s' (%s)", h, j, mode)) end
+	local list = {}
+	if mode == "idle" and steam and type(OnlineSteamFriendsHosting) == "function" then
+		if OnlineTimeMs() - (sc.friendsAt or 0) > 1000 then
+			sc.friendsAt = OnlineTimeMs()
+			sc.friends = OnlineSteamFriendsHosting() or {}
+		end
+		list = sc.friends
+	else
+		sc.friends = {}
+	end
+	local shown = 0
+	for i = 1, FRIEND_BUTTONS do
+		local f = list[i]
+		local text = ""
+		if f then
+			shown = shown + 1
+			text = "Join " .. tostring(f.name) .. "'s game" .. (f.ver ~= tostring(s.info.mod) and (" (" .. tostring(f.ver) .. ")") or "")
+		end
+		SetButton(sc, "f" .. i, sc.friendBtns[i], text)
+	end
+	if sc.friendsShown ~= shown then
+		sc.friendsShown = shown
+		OnlineLog("[menu] friends-hosting buttons: " .. shown .. " (names not logged)")
+	end
+end
+
 function Menu.OpenPage(name)
 	Online.Ticker.Install("gamemode page")
 	Online.Ticker.EnableNative("gamemode page")
@@ -248,10 +378,12 @@ function Menu.OpenPage(name)
 	menu:SetLowerInputBlock(true)
 
 	menu:CreateCancelButton(function()
-		-- Back: drop a half-open session, forget the gamemode.
+		-- Back: drop a half-open session (0.5.0: also "Hosting (0 guests)", which
+		-- leaves the Steam lobby), forget the gamemode.
 		if not Online.Session:IsConnected() then
 			Online.Session:Leave("back")
 		end
+		SteamJoin.Clear()
 		SetTempRuntimeData("Gamemode", nil)
 		Menu.screen = nil
 		menu:ExitScreen()
@@ -265,24 +397,53 @@ function Menu.OpenPage(name)
 		menu:AddReflection("mPlayer" .. i .. "Text", playerBoxes[i])
 	end
 
+	-- 0.5.0: the first two buttons change with the state (UpdateButtons):
+	--   no session: "Host (Steam + IP)" / "Join <address> (IP)"
+	--   hosting:    "Invite friends"    / "Start game"
+	--   guest:      (empty)             / (empty)
 	local cfg = Online.Config
 	local hostBtn = CreateGUIComponentButton(menu)
-	hostBtn:SetText(string.format("Host (UDP port %d)", cfg.Host.Port))
 	Menu.PressHost = function()
 		-- 0.3.1: Host while hosting / connected is a no-op (Session:Host logs it once).
+		SteamJoin.Clear()
+		Online.RefreshName()
 		local _, ignored = Online.Session:Host(cfg.Host.Port, cfg.Host.BindAddress ~= "" and cfg.Host.BindAddress or nil)
-		if not ignored then OnlineLog("[menu] Host pressed") end
+		if not ignored then
+			OnlineLog("[menu] Host pressed")
+			if Online.Session.state == Session.State.Hosting then Menu.CreateLobby() end
+		end
 		Menu.Tick()
 	end
-	hostBtn:AddActivationHandler(Menu.PressHost)
+	Menu.PressInvite = function()
+		local ok, err = OnlineSteamInvite()
+		OnlineLog("[menu] Invite friends pressed: " .. (ok and "Steam invite dialog opened" or tostring(err)))
+		Menu.notice = not ok and ("Invite: " .. tostring(err)) or nil
+		Menu.Tick()
+	end
+	hostBtn:AddActivationHandler(function()
+		if Menu.Mode(Online.Session) == "host" then Menu.PressInvite() elseif Menu.Mode(Online.Session) == "idle" then
+			Menu.PressHost() end
+	end)
 	menu:AddReflection("mHostButton", hostBtn)
 
 	local joinBtn = CreateGUIComponentButton(menu)
-	joinBtn:SetText(string.format("Join %s:%d", tostring(cfg.Join.Address), cfg.Join.Port))
-	joinBtn:AddActivationHandler(function()
+	Menu.PressJoinIp = function()
 		OnlineLog("[menu] Join pressed")
+		SteamJoin.Clear()
+		Online.RefreshName()
 		Online.Session:Join(cfg.Join.Address, cfg.Join.Port)
 		Menu.Tick()
+	end
+	Menu.PressStart = function()
+		local s = Online.Session
+		if s.role ~= "host" or Menu.Mode(s) ~= "host" then return end
+		OnlineLog(string.format("[menu] Start game pressed (%s, %d guest(s))", tostring(s.state),
+			Session.CountConnectedGuests(s)))
+		Proceed()
+	end
+	joinBtn:AddActivationHandler(function()
+		local mode = Menu.Mode(Online.Session)
+		if mode == "host" then Menu.PressStart() elseif mode == "idle" then Menu.PressJoinIp() end
 	end)
 	menu:AddReflection("mJoinButton", joinBtn)
 
@@ -312,15 +473,32 @@ function Menu.OpenPage(name)
 		menu:AddReflection("mTestButton", testBtn)
 	end
 
+	-- 0.5.0: friends who host Hades Online right now (Steam friends list, no
+	-- overlay needed): one button each, up to 3.
+	local friendBtns = {}
+	for i = 1, FRIEND_BUTTONS do
+		local b = CreateGUIComponentButton(menu)
+		b:AddActivationHandler(function()
+			local f = Menu.screen and Menu.screen.friends and Menu.screen.friends[i]
+			if not f or Menu.Mode(Online.Session) ~= "idle" then return end
+			OnlineLog("[menu] friends-hosting button " .. i .. " pressed")
+			SteamJoin.Start(f.lobby, "friends list", f.name)
+			Menu.Tick()
+		end)
+		menu:AddReflection("mFriend" .. i .. "Button", b)
+		friendBtns[i] = b
+	end
+
 	-- Every component in the definitions file has a reflected component, so the
 	-- dev variant (with TestButton) is a separate file.
 	-- sgg::ScreenData::ReadXml resolves the path against Content\Game\ (Hades.log
-	-- shows failed opens there). The file opens, but in M1 testing the layout was
-	-- NOT applied: see docs/M1-results.md "Menu page layout".
+	-- shows failed opens there).
 	local defs = dev and "OnlineMenuScreenDev.sjson" or "OnlineMenuScreen.sjson"
 	menu:LoadDefenitions("../Mods/HadesOnline/scripts/net/" .. defs)
 
-	Menu.screen = { menu = menu, status = status, players = playerBoxes, playerTexts = {}, proceeded = false, lastText = nil }
+	Menu.screen = { menu = menu, status = status, players = playerBoxes, playerTexts = {}, proceeded = false, lastText = nil,
+		hostBtn = hostBtn, joinBtn = joinBtn, friendBtns = friendBtns, btnTexts = {}, friends = {}, friendsAt = 0 }
+	Menu.notice = nil
 	-- A session that is still connected from before (e.g. back from a run) stays;
 	-- an old error is shown until the next Host/Join.
 	Menu.Tick()
@@ -331,12 +509,14 @@ MainMenuAPIAddGamemode(GAMEMODE_NAME, Menu.OpenPage)
 OnlineLog("[menu] gamemode '" .. GAMEMODE_NAME .. "' registered with MainMenuAPIAddGamemode")
 
 Online.Ticker.Add("menu", Menu.Tick)
+SteamJoin.Init(Menu)
 
 -- Arm the unattended menu test in the Lua state that shows the main menu
 -- (the first, short-lived Lua state has no OnMenuOpened; see below).
 if OnlineFlag("menutest") and not OnlineUnstash("HadesOnline.menutestDone") and type(OnMenuOpened) == "function" then
 	OnlineStash("HadesOnline.menutestDone", true)
-	Menu.autoTest = { step = 0, at = OnlineTimeMs() + 10000 }
+	local mt = OnlineFlag("menutest") or ""
+	Menu.autoTest = { step = 0, at = OnlineTimeMs() + 10000, startS = tonumber(mt:match("start=(%d+)")) }
 	OnlineLog("[menu] menutest.flag present: the Online page opens and Host is pressed in about 10 s (dev switch)")
 end
 
@@ -352,5 +532,8 @@ Online.Deferred.WhenDefined("main menu hook", { "OnMenuOpened" }, function()
 		end
 	}
 end)
+
+-- Dev switch steamtest.flag: the one-PC Steam self-test at the main menu.
+ModRequire "SteamSelfTest.lua"
 
 return Menu

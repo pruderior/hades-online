@@ -28,6 +28,13 @@ namespace ho::app {
 // stalled, and in the offline test), off otherwise.
 void SetSessionActive(bool on, const std::string &why);
 bool SessionActive();
+// 0.5.0 (DESIGN.md 6.1 decision 20): the session also counts as active while the
+// session slot has a transport-level connection (a joiner connecting to a host
+// that waits in "Hosting (0 guests)", even before its handshake), so the world
+// stopped by the pause menu or a background window wakes up without Lua. The
+// probe is read on the game thread; changes are logged.
+void SetConnectionProbe(std::function<bool()> probe);
+bool LuaSessionActive();
 
 // -1 = unknown (hook not installed), 0 = the game window is not the active
 // window, 1 = active. Read from the engine by app/EngineFocus.cpp.

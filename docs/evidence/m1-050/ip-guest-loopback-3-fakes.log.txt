@@ -1,0 +1,52 @@
+﻿2026-12-11 05:59:50.335 [24440] HadesOnline 0.5.0: HadesModInit (mod API v2)
+2026-12-11 05:59:50.350 [24440] HadesOnline 0.5.0 loaded; game variant DirectX (x64); game build scripts-44c2fcda06dee8ac; pid 24436; mod dir C:\Program Files (x86)\Steam\steamapps\common\Hades\Content\Mods\HadesOnline
+2026-12-11 05:59:50.478 [24440] [lua] init.lua executed: HadesOnline 0.5.0, game variant DirectX (x64), Lua 5.2
+2026-12-11 05:59:51.363 [24440] [lua] init.lua executed: HadesOnline 0.5.0, game variant DirectX (x64), Lua 5.2
+2026-12-11 06:00:01.368 [24440] [lua] [menu] status: Not connected.
+2026-12-11 06:00:04.368 [24440] [lua] [session] Idle -> Connecting
+2026-12-11 06:00:04.368 [24440] [lua] [menu] status: Connecting to 127.0.0.1:27018 ...
+2026-12-11 06:00:04.400 [24440] [lua] [session] Connecting -> Handshake
+2026-12-11 06:00:04.401 [24440] [lua] [menu] status: Connected, checking versions (handshake)...
+2026-12-11 06:00:04.452 [24440] [lua] [session] Handshake -> Connected
+2026-12-11 06:00:04.452 [24440] [save] guest mode ON: this PC's own profile files ('Profile2' is the active one) and activeProfile are not written while this PC is the guest
+2026-12-11 06:00:04.452 [24440] [lua] [save] guest: asked the host for its save (connected, try 1)
+2026-12-11 06:00:04.452 [24440] [lua] [menu] status: Connected. Waiting for the host's save...
+2026-12-11 06:00:04.520 [24440] [save] guest: offer 3037697 from the host: Profile2.sav, 628033 bytes in 20 chunks, SHA-256 a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f
+2026-12-11 06:00:04.521 [24440] [save] guest: transfer 3037697 complete: 628033 bytes, SHA-256 verified (a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f)
+2026-12-11 06:00:04.530 [24440] [save] guest: stored the host's save (628033 bytes, SHA-256 a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f, from Profile2.sav) as C:\Users\89718\OneDrive\文档\Saved Games\Hades\HadesOnline\Guest.sav; options C:\Users\89718\OneDrive\文档\Saved Games\Hades\HadesOnline\Guest.sjson (this PC's Profile2 options + host EasyMode true)
+2026-12-11 06:00:04.530 [24440] [lua] [menu] status: Loading the host's save...
+2026-12-11 06:00:04.530 [24440] [lua] [save] guest: loading the host's save Profile2.sav (628033 bytes, SHA-256 a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f, EasyMode true) from C:\Users\89718\OneDrive\文档\Saved Games\Hades\HadesOnline\Guest.sav
+2026-12-11 06:00:04.583 [24440] [lua] init.lua executed: HadesOnline 0.5.0, game variant DirectX (x64), Lua 5.2
+2026-12-11 06:00:04.584 [24440] [lua] [session] restored: state Connected, role guest, player 2, 2 player(s), transport connected
+2026-12-11 06:00:05.269 [24440] [lua] [online] map RoomPreRun loaded; config option EasyMode (God Mode) = true
+2026-12-11 06:00:05.439 [24440] [lua] [sync] map RoomPreRun; 1 remote player(s), puppets 0; HeroSnap sent 1; HeroFire sent 0; input sent 0; RTT nil ms; frame time avg 11.11 ms p95 16.69 max 16.85
+2026-12-11 06:00:05.439 [24440] [lua] [sync]   player 1 Fake A: HeroSnap recv 0, corrections smooth 0 teleport 0 (other map 0), drift 0; input packets 0 frames 0 played 0 merged 0 held 0 lost 0 stale 0, presses 0 taps injected 0 (deferred 0), puppet fired 0; slot nil inject nil; re-equips 0
+2026-12-11 06:00:05.439 [24440] [lua] [sync]   player 1 Fake A: HeroFire received 0: paired 0 (avg 0 ms, max 0), forced 0, not forced 0, stale 0, duplicates 0; puppet fires 0, extra 0; waiting 0/0
+2026-12-11 06:00:05.903 [24440] [lua] [session] roster: 3 player(s); joined {3}, gone {}
+2026-12-11 06:00:05.936 [24440] [save] guest: offer 3037698 from the host: Profile2.sav, 628033 bytes in 20 chunks, SHA-256 a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f
+2026-12-11 06:00:05.938 [24440] [save] guest: transfer 3037698 complete: 628033 bytes, SHA-256 verified (a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f)
+2026-12-11 06:00:06.619 [24440] [lua] [session] roster: 4 player(s); joined {4}, gone {}
+2026-12-11 06:00:06.655 [24440] [save] guest: offer 3037699 from the host: Profile2.sav, 628033 bytes in 20 chunks, SHA-256 a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f
+2026-12-11 06:00:06.656 [24440] [save] guest: transfer 3037699 complete: 628033 bytes, SHA-256 verified (a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f)
+2026-12-11 06:00:10.435 [24440] [lua] [sync] map RoomPreRun; 3 remote player(s), puppets 3; HeroSnap sent 80; HeroFire sent 0; input sent 356; RTT 31 ms; frame time avg 11.85 ms p95 16.72 max 180.44
+2026-12-11 06:00:10.435 [24440] [lua] [sync]   player 1 Fake A: HeroSnap recv 80, corrections smooth 0 teleport 0 (other map 0), drift 0; input packets 237 frames 239 played 237 merged 1 held 118 lost 0 stale 0, presses 0 taps injected 0 (deferred 0), puppet fired 0; slot 3 inject true; re-equips 0
+2026-12-11 06:00:10.435 [24440] [lua] [sync]   player 1 Fake A: HeroFire received 0: paired 0 (avg 0 ms, max 0), forced 0, not forced 0, stale 0, duplicates 0; puppet fires 0, extra 0; waiting 0/0
+2026-12-11 06:00:10.435 [24440] [lua] [sync]   player 3 Fake B: HeroSnap recv 72, corrections smooth 0 teleport 0 (other map 0), drift 0; input packets 569 frames 571 played 569 merged 307 held 93 lost 0 stale 0, presses 4 taps injected 4 (deferred 0), puppet fired 4; slot 2 inject true; re-equips 0
+2026-12-11 06:00:10.435 [24440] [lua] [sync]   player 3 Fake B: HeroFire received 0: paired 0 (avg 0 ms, max 0), forced 0, not forced 0, stale 0, duplicates 0; puppet fires 4, extra 4; waiting 0/0
+2026-12-11 06:00:10.435 [24440] [lua] [sync]   player 4 Fake C: HeroSnap recv 61, corrections smooth 0 teleport 0 (other map 0), drift 0; input packets 342 frames 342 played 340 merged 80 held 80 lost 0 stale 0, presses 0 taps injected 0 (deferred 0), puppet fired 0; slot 1 inject true; re-equips 1
+2026-12-11 06:00:10.435 [24440] [lua] [sync]   player 4 Fake C: HeroFire received 0: paired 0 (avg 0 ms, max 0), forced 0, not forced 0, stale 0, duplicates 0; puppet fires 0, extra 0; waiting 0/0
+2026-12-11 06:00:15.434 [24440] [lua] [sync] map RoomPreRun; 3 remote player(s), puppets 3; HeroSnap sent 160; HeroFire sent 0; input sent 806; RTT 31 ms; frame time avg 11.10 ms p95 16.67 max 16.68
+2026-12-11 06:00:15.434 [24440] [lua] [sync]   player 1 Fake A: HeroSnap recv 160, corrections smooth 0 teleport 0 (other map 0), drift 0; input packets 537 frames 539 played 537 merged 1 held 268 lost 0 stale 0, presses 0 taps injected 0 (deferred 0), puppet fired 0; slot 3 inject true; re-equips 0
+2026-12-11 06:00:15.434 [24440] [lua] [sync]   player 1 Fake A: HeroFire received 0: paired 0 (avg 0 ms, max 0), forced 0, not forced 0, stale 0, duplicates 0; puppet fires 0, extra 0; waiting 0/0
+2026-12-11 06:00:15.434 [24440] [lua] [sync]   player 3 Fake B: HeroSnap recv 152, corrections smooth 0 teleport 0 (other map 0), drift 0; input packets 1289 frames 1291 played 1288 merged 687 held 204 lost 0 stale 0, presses 10 taps injected 10 (deferred 0), puppet fired 10; slot 2 inject true; re-equips 0
+2026-12-11 06:00:15.434 [24440] [lua] [sync]   player 3 Fake B: HeroFire received 0: paired 0 (avg 0 ms, max 0), forced 0, not forced 0, stale 0, duplicates 0; puppet fires 10, extra 9; waiting 0/1
+2026-12-11 06:00:15.434 [24440] [lua] [sync]   player 4 Fake C: HeroSnap recv 141, corrections smooth 0 teleport 0 (other map 0), drift 0; input packets 792 frames 792 played 790 merged 114 held 114 lost 0 stale 0, presses 0 taps injected 0 (deferred 0), puppet fired 0; slot 1 inject true; re-equips 1
+2026-12-11 06:00:15.434 [24440] [lua] [sync]   player 4 Fake C: HeroFire received 0: paired 0 (avg 0 ms, max 0), forced 0, not forced 0, stale 0, duplicates 0; puppet fires 0, extra 0; waiting 0/0
+2026-12-11 06:00:20.435 [24440] [lua] [sync] map RoomPreRun; 3 remote player(s), puppets 3; HeroSnap sent 240; HeroFire sent 0; input sent 1256; RTT 31 ms; frame time avg 11.11 ms p95 16.67 max 16.70
+2026-12-11 06:00:20.435 [24440] [lua] [sync]   player 1 Fake A: HeroSnap recv 240, corrections smooth 0 teleport 0 (other map 0), drift 0; input packets 837 frames 839 played 837 merged 1 held 418 lost 0 stale 0, presses 0 taps injected 0 (deferred 0), puppet fired 0; slot 3 inject true; re-equips 0
+2026-12-11 06:00:20.435 [24440] [lua] [sync]   player 1 Fake A: HeroFire received 0: paired 0 (avg 0 ms, max 0), forced 0, not forced 0, stale 0, duplicates 0; puppet fires 0, extra 0; waiting 0/0
+2026-12-11 06:00:20.435 [24440] [lua] [sync]   player 3 Fake B: HeroSnap recv 232, corrections smooth 0 teleport 0 (other map 0), drift 0; input packets 2009 frames 2011 played 2008 merged 1067 held 314 lost 0 stale 0, presses 16 taps injected 16 (deferred 0), puppet fired 15; slot 2 inject true; re-equips 0
+2026-12-11 06:00:20.435 [24440] [lua] [sync]   player 3 Fake B: HeroFire received 0: paired 0 (avg 0 ms, max 0), forced 0, not forced 0, stale 0, duplicates 0; puppet fires 15, extra 15; waiting 0/0
+2026-12-11 06:00:20.435 [24440] [lua] [sync]   player 4 Fake C: HeroSnap recv 221, corrections smooth 0 teleport 0 (other map 0), drift 0; input packets 1242 frames 1242 played 1240 merged 190 held 190 lost 0 stale 0, presses 0 taps injected 0 (deferred 0), puppet fired 0; slot 1 inject true; re-equips 1
+2026-12-11 06:00:20.435 [24440] [lua] [sync]   player 4 Fake C: HeroFire received 0: paired 0 (avg 0 ms, max 0), forced 0, not forced 0, stale 0, duplicates 0; puppet fires 0, extra 0; waiting 0/0
+2026-12-11 06:00:23.299 [24440] [net] process exit: Bye sent on the session, connection closed

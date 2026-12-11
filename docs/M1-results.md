@@ -1232,3 +1232,173 @@ fake's pause shows `Fake A (paused)` on its bar (`guest-bar-A-paused.jpg`). With
 Not verifiable on one PC: a real owner on another PC (the fakes' HeroFire is synthetic), the
 pause menu seen from a real second game (the bar text was shown with a fake's `pz`), a gamepad
 owner's Start, Vulkan (offsets checked statically only), a real death in a run.
+
+## 0.5.0 (DESIGN 6.1 decision 20: Steam lobby, Steam transport, host with 0 guests; 2026-12-11, 05:05-06:05, this PC)
+
+Save slot 2 only, x64, 9 game sessions (dev slot guard on in every one); `Profile1.sav` /
+`Profile1_Temp.sav` SHA-256 checked after every session (unchanged); slot 2's files and the
+guest copy were copied aside before and restored at the end. One Steam account (this PC's).
+Every lobby created by a test was PRIVATE (`lobbyprivate.flag`), nobody was invited, no rich
+presence was set. Evidence: `evidence/m1-050/` (`*.log.txt` are excerpts).
+
+### How the game uses Steam (static, EngineWin64s.dll by symbol)
+
+* `steam_api64.dll` (FileVersion 06.91.21.57) is imported by `EngineWin64s.dll` (SteamAPI_Init,
+  RunCallbacks, RegisterCallback, UnregisterCallback, Shutdown, ...). Interfaces in the DLL:
+  SteamFriends017, SteamMatchMaking009, SteamUser021, SteamUtils010, SteamNetworkingSockets012,
+  SteamNetworkingUtils004, SteamNetworkingMessages002 (SDK about 1.53). Flat accessors used:
+  `SteamAPI_SteamFriends_v017`, `SteamAPI_SteamMatchmaking_v009`, `SteamAPI_SteamUser_v021`,
+  `SteamAPI_SteamUtils_v010`, `SteamAPI_SteamNetworkingSockets_SteamAPI_v012`,
+  `SteamAPI_SteamNetworkingUtils_SteamAPI_v004`.
+* Callback dispatch: `sgg::HadesMainApp::Update` calls `SteamAPI_RunCallbacks` on the main
+  thread, behind a timer and only when the launcher is Steam and `sgg::SteamWrapper` is
+  initialised; no ManualDispatch. The game registers `GameOverlayActivated_t` (331) and
+  `UserStatsReceived_t` itself with `SteamAPI_RegisterCallback`; its callback objects are
+  `{ vptr, uint8 flags, int32 id }` with the vtable `Run(p, bIOFailure, hCall)`, `Run(p)`,
+  `GetCallbackSizeBytes()`, destructor (read from its vtable). The game's own overlay handler
+  sets a PlayerManager flag (pause) when the overlay opens.
+* The game gets the Steam API only when Steam starts it: `x64\Hades.exe` started directly
+  (hd.ps1 `start`) -> `SteamAPI_GetHSteamUser() == 0` ("the game did not initialise the Steam
+  API"); started with `steam.exe -applaunch 1145360` (hd.ps1 `start -Steam`) -> available
+  about 2 s after our DLL loads (Steam UI language: the game then runs in Chinese on this PC).
+
+### What was built
+
+* `net/SteamApi.*`: resolves the flat API from the already loaded `steam_api64.dll`
+  (GetModuleHandle, never LoadLibrary); own struct declarations with static_asserts (networking
+  types after GameNetworkingSockets' headers, lobby/friends callbacks after the public docs).
+  Missing module / symbol / uninitialised API -> one `[steam] Steam not available: <why>` line
+  (the "not initialised" reason only after 10 s, because the game initialises Steam after our
+  DLL), re-checked every 2 s.
+* `net/SteamTransport.*` (ITransport): `CreateListenSocketP2P(0)` / `ConnectP2P(SteamID)`;
+  reliable = Reliable|NoNagle, unreliable = Unreliable|NoNagle, the channel is restored from the
+  reliable bit (the protocol always uses channel 0 / 1 for them, so no extra header). The
+  connection-status callback is a function pointer set per socket/connection
+  (`k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged`); the transport's own network
+  thread calls `ISteamNetworkingSockets::RunCallbacks`, so accepting and receiving do not need
+  the game's main loop. The host accepts a connection only from a current member of its lobby
+  (re-checked up to 3 s for a joiner whose membership is on its way), otherwise
+  `CloseConnection(reason 1001)`.
+* `net/CompositeTransport.*`: ENet + Steam behind one ITransport and one set of peer ids; Host
+  listens on both (Steam failing is reported, not an error); `steam:<id>` addresses go to the
+  Steam child. Every transport slot of the game uses it (`main.cpp` factory).
+* `net/SteamLobby.*` (native, survives Lua state rebuilds): create (friends-only, PRIVATE with
+  `lobbyprivate.flag`, max 4, data `ho_ver`/`ho_proto`/`ho_host`, not joinable at 4 members,
+  rich presence `connect` only for friends-only lobbies), join (LobbyEnter polled with
+  IsAPICallCompleted/GetAPICallResult), leave (Lua on Leave/Back/Error and a guest's Lost; the
+  process exit via a detour on `SteamAPI_Shutdown`, which the game calls in
+  `HadesMainApp::Exit`, plus the RtlExitUserProcess hook), invite dialog, friends-hosting list
+  (`GetFriendGamePlayed` + lobby data, polled at most every 2 s), join requests from
+  `GameLobbyJoinRequested_t`, `GameRichPresenceJoinRequested_t` ("+connect_lobby" in the connect
+  string), the command line, `lobby.flag`; callbacks registered with `SteamAPI_RegisterCallback`
+  (CCallbackBase-compatible objects).
+* Lua: `SteamJoin.lua` (join requests, lobby -> version check -> `Session:Join("steam:<owner>")`,
+  page texts, the hint in an own save), `Menu.lua` (Host -> lobby; buttons Invite friends /
+  Start game; up to 3 "Join <name>'s game" buttons), `Session.lua` (Hosting (0 guests) is a
+  normal state, the last guest gone -> Hosting; Steam texts; name choice; lobby version check;
+  0.4.1 interop), `Online.lua` (lobby follows the session; name = Player.Name, else persona,
+  else "Player"), `SteamSelfTest.lua` (dev).
+* `app/Focus`: the session counts as active while the session slot has a transport-level
+  connection (probe, natively), so the pause menu's stopped world and a background/minimised
+  game wake up for a joiner before any Lua runs.
+* 0.4.1 interop (decision 20 says 0.4.1 and 0.5.0 connect by IP): 0.4.1 refuses any other mod
+  version string, so 0.5.0 accepts a different mod version with the same protocol and presents
+  `mod = "0.4.1"` (real version in `modReal`) to a 0.4.1 peer; as a guest it reconnects once
+  after 0.4.1's "mod version mismatch" refusal. Protocol stays 5 (no wire change).
+* Version 0.5.0; lobby data is checked strictly (another `ho_ver` -> not connecting).
+* Page texts at most two lines of 38 characters (the page box wraps Latin text at about 40
+  characters, earlier in the Chinese UI); the status box is top-aligned (Y 420) so a third line
+  goes down, not over the title.
+
+### Offline
+
+`net_selftest`: RESULT: PASS (50562 checks, 0 failed). New `[9]`: command-line parsing (12
+cases), Steam addresses/ids, the lobby-member gate (member accepted; non-member, no lobby, no
+SteamID, forced failure refused), Steam absent (transport/lobby/invite/friends fail cleanly,
+join requests from lobby.flag), CompositeTransport with two fake children (peer mapping with the
+same child peer number on both, routing, Send(all), DisconnectPeer, remap after reconnect, state,
+a child that cannot host, address choice), the focus probe (connection under the pause menu ->
+KeepRunning, gone -> StopShipped; background), name choice, version compare, lobby version texts,
+Steam page texts, a session over the composite (ENet child, Steam child absent), the host state
+machine with 0 guests (Bye and lost guest -> Hosting, rejoin), and 0.4.1 <-> 0.5.0 over IP with
+the real 0.4.1 `Session.lua` from `dist\HadesOnline-0.4.1` (both roles Connected; a HeroSnap of
+the 0.5.0 guest reached the 0.4.1 host). Changed: host Lost -> Hosting expectations, the
+same-protocol mod-version case (now accepted), WrapText 38 columns.
+
+### In game (one PC)
+
+* **Steam self-test** (`deploy.ps1 -SteamTest -SteamTestInvite`, started through Steam;
+  `steam-selftest-run1.log.txt`, run 2 in `steam-selftest-run2-own-save-hint-lobby-gone.log.txt`):
+  RESULT: PASS (17 passed / run 2: 16 passed). Relay `waiting -> attempting -> current` in ~4 s;
+  PRIVATE lobby created in 200-250 ms, data read back (`ho_ver 0.5.0`, `ho_proto 5`, `ho_host` =
+  own id), members 1. **Self-connection works**: slot 5 listens (Steam + ENet 127.0.0.1), slot 6
+  `ConnectP2P(own SteamID)` -> both connected in 16-31 ms; 20/20 reliable both ways in order on
+  channel 0; 200/200 unreliable both ways on channel 1; Profile2.sav (628033 bytes, 20 chunks of
+  32 KB as SaveShare sends) in 16-31 ms, SHA-256 equal; DisconnectPeer -> both sides
+  `disconnected` (client: `closed by peer, reason 1000`); reconnect; Close -> host saw the
+  disconnect; the member check forced to fail -> `incoming connection refused ... closed (1
+  refused so far)`, client `closed by peer, reason 1001: Hades Online: not in the host's lobby`,
+  no Connected event on the host; a guest session to a SteamID nobody listens on -> page
+  `Error: host not reachable via Steam.` (ConnectP2P to self without a listener fails at once).
+  Invite dialog: `GameOverlayActivated: overlay OPEN` 10 ms after the call (the game's
+  RunCallbacks delivered our registered callback). ESC sent with SendInput did NOT close the
+  invite overlay; Shift+Tab (the overlay's own toggle) closed it -> `overlay closed`; nothing was
+  clicked in it, no screenshot of it was taken. Lobby left: state none; 3 s later `this account
+  not a member (left)`.
+* **Regression through the composite (ENet child)**, 3 fake guests, bow, still, taps every 900 ms,
+  HeroFire on (`regression-composite-enet-3fakes.log.txt`): A 300 ms @ 60 Hz `received 79: paired
+  75, forced 3, waiting 1`; B 120 ms @ 90 Hz (after leave @40 s / join @50 s) `received 23: paired
+  6, forced 16, waiting 1`; C 120 ms @ 144 Hz `received 79: paired 37, forced 42`; not forced 0,
+  stale 0, extra 0 everywhere (0.4.1 cell: 120 ms 90 Hz 9/20, 144 Hz 13/16 - same picture). B's
+  leave/join: `Connected` kept, rejoin got the save (`sent the current save ... to player 3 (peer
+  4) only`) and a puppet. Pause menu with the session: `pause menu closed after 12265 ms: the
+  world ran 1104 frames under it`, no `own main loop paused`, no `stalled`.
+* **New host flow** (started through Steam, real `Host (Steam + IP)` button, PRIVATE lobby,
+  `host-flow-0-guests-pause-wake.log.txt`): Host -> `Idle -> Hosting`, `[net] hosting on: enet +
+  steam`, lobby created in 200 ms, buttons `Invite friends` / `Start game`; Start with 0 guests
+  -> slot 2 -> courtyard (`restored: state Hosting ... transport listening`). Pause alone: `pause
+  menu opened without an online session: the game pauses as shipped`, `own main loop paused for
+  8265 ms` (as shipped). Fake A joins @25 s: save sent to it only, puppet created; leaves ->
+  `Connected -> Hosting` (not Lost); joins again; leaves. **Wake under the pause menu**: the
+  pause menu open since 05:44:48 (`opened without an online session`), the fake's transport
+  connects at 05:44:55.675 -> `.690 session slot has a transport-level connection (Lua session
+  not Connected yet)`, `.690 session active while the pause menu is open: the world runs again`,
+  `.690 Hosting -> Handshake`, `.708 Connected`, `.726 sent the current save`, `.757 verified`,
+  all with the menu still open (`pause menu closed after 24266 ms: the world ran 1501 frames`).
+  Back on the page -> `Hosting -> Idle`, `left lobby`. Game exit while hosting -> `left lobby ...
+  (the game exits)`, `SteamAPI_Shutdown: session closed and lobby left`; in the next run a join
+  of that lobby id returned `gone, response 2` (the lobby no longer exists).
+* **Minimised host wakes** (`no-steam-connect-lobby-and-minimised-host-wake.log.txt`): host alone
+  in the courtyard, minimised; the fake connects at 05:49:58.351 (timer thread, the game loop
+  does not run) -> `.358 transport-level connection`, `.358 window minimised during an online
+  session: the game keeps simulating`, `.374 Hosting -> Handshake`, `.391 Connected`, `.410 save
+  sent`, `.441 verified`; after the fake left: `session over while minimised: the game pauses as
+  shipped (2000 steps were run)`. (A first attempt with the dev connect scheduled from the input
+  hook could not fire while minimised - a test-tool limit, fixed by the timer thread.)
+* **Command line** (`connect-lobby-bogus-and-host-back.log.txt`, `page-connect-lobby-bogus-id.jpg`):
+  through Steam with `+connect_lobby 12345` -> `[steam] command line has +connect_lobby`, the
+  Online page opened by itself 2.5 s after the main menu, `could not enter the lobby (gone,
+  response 2)`, page `Error: that Steam lobby is gone.` / `Host stopped, or the invite is old.`
+  Started directly (no Steam) with `+connect_lobby <id>` -> page `Error: no Steam on this PC.` (in
+  0.5.0 wording; the run used the longer first wording) and the menu worked on (loopback host
+  from that page). No crash in either.
+* **Own save + join request** (`own-save-join-hint.jpg`): slot 2 played normally (not Online),
+  a request 20 s after the House loaded -> `[steamjoin] join request (invite) while playing an own
+  save: on-screen hint shown`; quit to the main menu -> the page opened by itself and tried the
+  lobby (`gone`).
+* **Name**: `1 pruderior (host, you)` (Steam persona; config Player.Name default)
+  (`host-page-hosting-0-guests.jpg`). The first Host press of the session still showed
+  `Player 1` because the main menu's Lua state was created before Steam was up; fixed
+  (`Online.RefreshName` before Host/Join/Steam join), verified in the next run.
+* **IP guest path** (`ip-guest-loopback-3-fakes.log.txt`): Join by address to a fake host over the
+  composite's ENet child: Connected in 84 ms, save received/verified/loaded (guest mode), 3
+  remote players, input/HeroSnaps flowing.
+* No session and no Steam request: Play -> own slot 2 -> House -> quit to the main menu worked as
+  in 0.4.1 (apart from the requested hint).
+
+Not verified on one PC (part F of the test plan): two Steam accounts (relay route between
+PCs, RTT), friends-only visibility, the friends-hosting buttons with a real friend,
+`GameLobbyJoinRequested_t` / `GameRichPresenceJoinRequested_t` from a real invitation, Steam
+starting a not-running game for "Join Game", lobby full / joinable flag at 4 members, the lobby
+version mismatch with another build, rich presence, 0.4.1 <-> 0.5.0 between two real games
+(offline only, with the real 0.4.1 Session.lua), Vulkan (x64Vk) with Steam.

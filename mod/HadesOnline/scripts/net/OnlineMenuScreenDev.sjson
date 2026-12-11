@@ -57,9 +57,9 @@
     MessageText =
 	{
       X = 560
-      Y = 450
+      Y = 420
       Justification = "Left"
-      VerticalJustification = "Center"
+      VerticalJustification = "Top"
       Font = "AlegreyaSansRegular"
       FontSize = 24
       TextSymbolScale = 0.8
@@ -228,7 +228,7 @@
 
     HostButton = {
       X = 960
-      Y = 615
+      Y = 610
       Justification = "Center"
       VerticalJustification = "Center"
       TextOffsetX = 0
@@ -268,7 +268,7 @@
 
     JoinButton = {
       X = 960
-      Y = 660
+      Y = 650
       Justification = "Center"
       VerticalJustification = "Center"
       TextOffsetX = 0
@@ -308,7 +308,7 @@
 
     TestButton = {
       X = 960
-      Y = 705
+      Y = 690
       Justification = "Center"
       VerticalJustification = "Center"
       TextOffsetX = 0
@@ -346,6 +346,126 @@
       PressSound = "/SFX/Menu Sounds/GodBoonMenuClose"
     }
 
+    Friend1Button = {
+      X = 960
+      Y = 730
+      Justification = "Center"
+      VerticalJustification = "Center"
+      TextOffsetX = 0
+      Graphic = "null"
+      SelectedOnAnimation = "null"
+      SelectOnMouseOver = true
+      DeselectOnMouseOff = true
+      UseTextArea = true
+      Font = "AlegreyaSansSCRegular"
+      TextRed = 0.75
+      TextGreen = 0.75
+      TextBlue = 0.75
+      FontSize = 24
+      SelectedTextRed = 0.808
+      SelectedTextGreen = 0.1
+      SelectedTextBlue = 0.1
+      DisabledTextRed = 0.2
+      DisabledTextGreen = 0.2
+      DisabledTextBlue = 0.2
+      AlwaysUpperCase = false
+      TextJustification = "Center"
+      SelectedTextScale = 1.0
+      NonEnglishScaleModifier = 0.85
+      TextOutlineRed = 0
+      TextOutlineGreen = 0
+      TextOutlineBlue = 0
+      OutlineThickness = 2
+      ShadowRed = 0
+      ShadowGreen = 0
+      ShadowBlue = 0
+      ShadowOffsetY = 3
+      ShadowAlpha = 1
+      ShadowBlur = 0
+      HelpTextId = ""
+      PressSound = "/SFX/Menu Sounds/GodBoonMenuClose"
+    }
+
+    Friend2Button = {
+      X = 960
+      Y = 765
+      Justification = "Center"
+      VerticalJustification = "Center"
+      TextOffsetX = 0
+      Graphic = "null"
+      SelectedOnAnimation = "null"
+      SelectOnMouseOver = true
+      DeselectOnMouseOff = true
+      UseTextArea = true
+      Font = "AlegreyaSansSCRegular"
+      TextRed = 0.75
+      TextGreen = 0.75
+      TextBlue = 0.75
+      FontSize = 24
+      SelectedTextRed = 0.808
+      SelectedTextGreen = 0.1
+      SelectedTextBlue = 0.1
+      DisabledTextRed = 0.2
+      DisabledTextGreen = 0.2
+      DisabledTextBlue = 0.2
+      AlwaysUpperCase = false
+      TextJustification = "Center"
+      SelectedTextScale = 1.0
+      NonEnglishScaleModifier = 0.85
+      TextOutlineRed = 0
+      TextOutlineGreen = 0
+      TextOutlineBlue = 0
+      OutlineThickness = 2
+      ShadowRed = 0
+      ShadowGreen = 0
+      ShadowBlue = 0
+      ShadowOffsetY = 3
+      ShadowAlpha = 1
+      ShadowBlur = 0
+      HelpTextId = ""
+      PressSound = "/SFX/Menu Sounds/GodBoonMenuClose"
+    }
+
+    Friend3Button = {
+      X = 960
+      Y = 800
+      Justification = "Center"
+      VerticalJustification = "Center"
+      TextOffsetX = 0
+      Graphic = "null"
+      SelectedOnAnimation = "null"
+      SelectOnMouseOver = true
+      DeselectOnMouseOff = true
+      UseTextArea = true
+      Font = "AlegreyaSansSCRegular"
+      TextRed = 0.75
+      TextGreen = 0.75
+      TextBlue = 0.75
+      FontSize = 24
+      SelectedTextRed = 0.808
+      SelectedTextGreen = 0.1
+      SelectedTextBlue = 0.1
+      DisabledTextRed = 0.2
+      DisabledTextGreen = 0.2
+      DisabledTextBlue = 0.2
+      AlwaysUpperCase = false
+      TextJustification = "Center"
+      SelectedTextScale = 1.0
+      NonEnglishScaleModifier = 0.85
+      TextOutlineRed = 0
+      TextOutlineGreen = 0
+      TextOutlineBlue = 0
+      OutlineThickness = 2
+      ShadowRed = 0
+      ShadowGreen = 0
+      ShadowBlue = 0
+      ShadowOffsetY = 3
+      ShadowAlpha = 1
+      ShadowBlur = 0
+      HelpTextId = ""
+      PressSound = "/SFX/Menu Sounds/GodBoonMenuClose"
+    }
+
 	CancelButton =
 	{
       Graphic = "CancelButtonFlash"
@@ -355,7 +475,7 @@
       Justification = "Center"
       VerticalJustification = "Center"
       X = 960
-      Y = 830
+      Y = 860
       FlashMin = 0.0
       FlashMax = 0.5
       FlashSpeed = 1.2

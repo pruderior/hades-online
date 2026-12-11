@@ -72,6 +72,8 @@ local heroFire = opt("herofire", "0") == "1"
 local saveDelayMs = tonumber(opt("savedelay", "0")) or 0
 local delayedSaves = {}
 local periods = list("periods", "7000,6000,4000")
+-- 0.5.0: autojoin=0 - the fake guests of a host do not join at Start, only through events
+local autoJoin = opt("autojoin", "1") ~= "0"
 local LETTERS = { "A", "B", "C" }
 DevLoopback.role = role
 
@@ -277,10 +279,20 @@ local function RunEvent(kind, f, value)
 		StopInput(f)
 		f.session:Leave("loopback test leave")
 		f.st.joined = false
-	elseif kind == "join" then
+	elseif kind == "join" or kind == "joinlater" then
 		if f.session.state ~= "Idle" and f.session.state ~= "Error" and f.session.state ~= "Lost" then return end
-		log("event: fake %s joins again", f.letter)
-		f.session:Join("127.0.0.1", port)
+		if kind == "joinlater" then
+			-- 0.5.0: the transport connects natively value ms later (from the input hook,
+			-- which runs under the pause menu too): a joiner arriving while this game
+			-- is paused must wake it (decision 20)
+			local ms = tonumber(value) or 5000
+			log("event: fake %s joins in %d ms (native connect: arrives even while this game is paused)", f.letter, ms)
+			f.session:Join("127.0.0.1", port, ms)
+		else
+			log("event: fake %s joins%s", f.letter, f.everJoined and " again" or "")
+			f.session:Join("127.0.0.1", port)
+		end
+		f.everJoined = true
 		f.st.joined = true
 	elseif kind == "hp" then
 		f.st.hp = tonumber(value) or f.st.hp
@@ -402,7 +414,11 @@ function DevLoopback.Start()
 		for i = 2, peerCount do st.pendingJoins[i] = t + 1500 + 700 * (i - 2) end
 	else
 		Online.Session:Host(port, "127.0.0.1")
-		for i = 1, peerCount do st.pendingJoins[i] = t + 300 + 700 * (i - 1) end
+		if autoJoin then
+			for i = 1, peerCount do st.pendingJoins[i] = t + 300 + 700 * (i - 1) end
+		else
+			log("autojoin=0: the fake players join only through events (join:A@s, joinlater:A@s=ms)")
+		end
 	end
 	SaveState()
 end

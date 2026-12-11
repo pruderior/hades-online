@@ -37,6 +37,14 @@
 #                            the puppet interaction gate OFF, to reproduce 0.3.0 defects A/B)
 #              [-PuppetPos "12:door:391697 30:kit:BowWeapon"]   (puppetpos: teleport the PUPPET onto objects after a
 #                            map load, seconds from the load; door:<id> | kit:<WeaponName> | id:<id>)
+#              [-SteamTest [-SteamTestInvite]] [-SteamTestPendingJoin "<lobby id>@<s>"] [-LobbyPrivate] [-Lobby <id>]
+#                            (0.5.0: steamtest.flag "selftest=1": the one-PC Steam self-test at the main menu - API, relay,
+#                            lobby, SteamTransport loopback to the own SteamID, gate; invite=1 also opens the invite dialog;
+#                            "pendingjoin=id@s": a join request s seconds after the first map load; -SteamTest* always adds
+#                            lobbyprivate.flag = every lobby PRIVATE, no rich presence; -Lobby: lobby.flag = join that lobby)
+#              [-LoopbackNoAutoJoin] (loopback host: the fakes join only through events; event joinlater:A@s=ms connects
+#                            natively ms later from a timer thread, i.e. also while this game is paused or minimised)
+#              [-MenuTestStartS <s>] (menutest: press "Start game" s seconds after Host / the loopback button)
 #   <Game>\Content\Mods\HadesOnline\{selftest,demo,echo,noloadout,calibrate,menutest,slotguard,goto,savetest,loopback,diag,puppetpos}.flag
 #                                                                  (dev switches, only if asked)
 #   Every dev switch except selftest also turns on the native save-slot guard (slot 1 is never written).
@@ -97,6 +105,15 @@ param(
     [string]$LoopbackEvents = '',
     [AllowEmptyString()][string]$Diag = $null,
     [string]$PuppetPos = '',
+    [switch]$SteamTest,
+    [switch]$SteamTestInvite,
+    [ValidatePattern('^(\d*@\d+)?$')]
+    [string]$SteamTestPendingJoin = '',
+    [switch]$LobbyPrivate,
+    [ValidatePattern('^\d*$')]
+    [string]$Lobby = '',
+    [switch]$LoopbackNoAutoJoin,
+    [int]$MenuTestStartS = 0,
     [string]$SourceDir = '',
     [ValidateSet('Release', 'Debug', 'RelWithDebInfo')]
     [string]$Config = 'Release'
@@ -230,7 +247,7 @@ foreach ($variant in 'x64', 'x64Vk') {
 Add-Tree $menuApiDir 'Content\Mods\TN_MainMenuAPI'
 Add-File $onlineDll 'Content\Mods\HadesOnline\HadesOnline.dll'
 # The mod tree; *.flag files are dev switches and only come from the switches below.
-Add-Tree $onlineDir 'Content\Mods\HadesOnline' @('selftest.flag', 'demo.flag', 'echo.flag', 'calibrate.flag', 'menutest.flag', 'slotguard.flag', 'goto.flag', 'savetest.flag', 'noloadout.flag', 'loopback.flag', 'diag.flag', 'puppetpos.flag')
+Add-Tree $onlineDir 'Content\Mods\HadesOnline' @('selftest.flag', 'demo.flag', 'echo.flag', 'calibrate.flag', 'menutest.flag', 'slotguard.flag', 'goto.flag', 'savetest.flag', 'noloadout.flag', 'loopback.flag', 'diag.flag', 'puppetpos.flag', 'steamtest.flag', 'lobbyprivate.flag', 'lobby.flag')
 
 $flags = [ordered]@{}
 if ($SelfTest) { $flags['selftest'] = 'run the HadesOnline loopback self-test once per game start' }
@@ -244,14 +261,20 @@ if ($SaveTest) { $flags['savetest'] = "delay_s=$SaveTestDelayS count=$SaveTestCo
 if ($Loopback) {
     if ($Loopback -eq 'guest' -and $LoopbackSource -match '^Profile1') { throw 'slot 1 is the real save: -LoopbackSource must not be Profile1*' }
     $port = if ($Loopback -eq 'guest') { 27018 } else { 27016 }
-    $flags['loopback'] = "role=$Loopback port=$port source=$LoopbackSource peers=$LoopbackPeers hz=$LoopbackHz weapons=$LoopbackWeapons patterns=$LoopbackPatterns taps=$LoopbackTaps tapbuttons=$LoopbackTapButtons holds=$LoopbackHolds stills=$LoopbackStills" + $(if ($LoopbackHeroFire) { ' herofire=1' } else { '' }) + $(if ($LoopbackFireWeapons) { " firew=$LoopbackFireWeapons" } else { '' }) + $(if ($LoopbackSaveDelayMs -gt 0) { " savedelay=$LoopbackSaveDelayMs" } else { '' }) + $(if ($LoopbackEvents) { " events=$LoopbackEvents" } else { '' })
+    $flags['loopback'] = "role=$Loopback port=$port source=$LoopbackSource peers=$LoopbackPeers hz=$LoopbackHz weapons=$LoopbackWeapons patterns=$LoopbackPatterns taps=$LoopbackTaps tapbuttons=$LoopbackTapButtons holds=$LoopbackHolds stills=$LoopbackStills" + $(if ($LoopbackHeroFire) { ' herofire=1' } else { '' }) + $(if ($LoopbackFireWeapons) { " firew=$LoopbackFireWeapons" } else { '' }) + $(if ($LoopbackSaveDelayMs -gt 0) { " savedelay=$LoopbackSaveDelayMs" } else { '' }) + $(if ($LoopbackEvents) { " events=$LoopbackEvents" } else { '' }) + $(if ($LoopbackNoAutoJoin) { ' autojoin=0' } else { '' })
 }
 if ($PSBoundParameters.ContainsKey('Diag')) { $flags['diag'] = "diag $Diag (dev switch: weapon/door/use logging)" }
 if ($PuppetPos) {
     if ($PuppetPos -notmatch '^(\s*\d+:(door|kit|id):[\w]+\s*)+$') { throw "-PuppetPos: steps like '12:door:391697 30:kit:BowWeapon'" }
     $flags['puppetpos'] = $PuppetPos
 }
-if ($MenuTest) { $flags['menutest'] = 'open the Online page and press Host once, without input (dev switch)' }
+if ($MenuTest) { $flags['menutest'] = 'open the Online page and press Host once, without input (dev switch)' + $(if ($MenuTestStartS -gt 0) { " start=$MenuTestStartS" } else { '' }) }
+if ($SteamTest -or $SteamTestPendingJoin) {
+    $flags['steamtest'] = (@($(if ($SteamTest) { 'selftest=1' }), $(if ($SteamTestInvite) { 'invite=1' }), $(if ($SteamTestPendingJoin) { "pendingjoin=$SteamTestPendingJoin" })) | Where-Object { $_ }) -join ' '
+    $LobbyPrivate = $true   # every lobby of an automated test is PRIVATE
+}
+if ($LobbyPrivate) { $flags['lobbyprivate'] = 'lobbies are created PRIVATE (invite only, invisible to friends), no rich presence (dev switch)' }
+if ($PSBoundParameters.ContainsKey('Lobby')) { $flags['lobby'] = $Lobby }
 
 # ---------------------------------------------------------------- pre-flight
 $ours = @{}

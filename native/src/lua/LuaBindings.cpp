@@ -14,6 +14,7 @@
 #include <fstream>
 #include <map>
 #include <sstream>
+#include <thread>
 
 #include "Log.h"
 #include "app/Focus.h"
@@ -23,7 +24,11 @@
 #include "lua/LuaApi.h"
 #include "lua/LuaCodec.h"
 #include "net/ITransport.h"
+#include "net/CompositeTransport.h"
 #include "net/Slots.h"
+#include "net/SteamLobby.h"
+#include "net/SteamLogic.h"
+#include "net/SteamTransport.h"
 #include "save/SaveBindings.h"
 #include "save/SaveShare.h"
 
@@ -117,7 +122,9 @@ int L_OnlineLog(lua_State *L) {
     return 0;
 }
 
-// OnlineHost(port [, slot [, bindAddr]]) -> true | false, err
+// OnlineHost(port [, slot [, bindAddr [, steam]]]) -> true | false, err
+// steam (0.5.0, composite transport only): true = also listen through Steam, false = IP only;
+// default: Steam too, except for a loopback-only bind ("127.0.0.1", dev).
 int L_OnlineHost(lua_State *L) {
     uint16_t port = 0;
     if (!PortArg(L, 1, port))
@@ -127,6 +134,8 @@ int L_OnlineHost(lua_State *L) {
         return PushFail(L, "OnlineHost: invalid slot");
     const std::string bind = StringArg(L, 3);
     auto &t = net::SlotTransport(slot);
+    if (auto *c = dynamic_cast<net::CompositeTransport *>(&t))
+        c->SetChildEnabled("steam", lua_type(L, 4) == LUA_TBOOLEAN ? lua_toboolean(L, 4) != 0 : bind != "127.0.0.1");
     if (!t.Host(port, 8, bind))
         return PushFail(L, t.GetLastError());
     lua_pushboolean(L, 1);
@@ -138,7 +147,8 @@ int L_OnlineConnect(lua_State *L) {
     if (lua_type(L, 1) != LUA_TSTRING)
         return PushFail(L, "OnlineConnect: address must be a string");
     uint16_t port = 0;
-    if (!PortArg(L, 2, port))
+    // 0.5.0: "steam:<SteamID64>" needs no port
+    if (!PortArg(L, 2, port) && !steam::IsSteamAddress(StringArg(L, 1)))
         return PushFail(L, "OnlineConnect: port must be a number 1..65535");
     const int slot = SlotArg(L, 3);
     if (!slot)
@@ -792,6 +802,201 @@ int L_OnlineInputExpectedMs(lua_State *L) {
     return 1;
 }
 
+// ---- dev: a transport connect that happens later (loopback.flag only)
+// OnlineDevConnectLater(addr, port, slot, delayMs) -> true | false, err
+int L_OnlineDevConnectLater(lua_State *L) {
+    std::string flag;
+    if (!ReadFlag("loopback", flag))
+        return PushFail(L, "dev only (loopback.flag)");
+    uint16_t port = 0;
+    const int slot = SlotArg(L, 3);
+    if (lua_type(L, 1) != LUA_TSTRING || !PortArg(L, 2, port) || !slot || lua_type(L, 4) != LUA_TNUMBER)
+        return PushFail(L, "OnlineDevConnectLater(addr, port, slot, delayMs)");
+    // On a timer thread, not the game loop: a real joiner connects from another PC whether or
+    // not this game's loop runs (pause menu, minimised window). The slot's transport is
+    // created here on the game thread; only Connect() runs on the timer thread.
+    net::ITransport *t = &net::SlotTransport(slot);
+    const std::string addr = StringArg(L, 1);
+    const DWORD delay = static_cast<DWORD>(lua_tonumber(L, 4));
+    std::thread([t, addr, port, delay, slot] {
+        Sleep(delay);
+        const bool ok = t->Connect(addr, port);
+        Logf("[loopback] native connect of slot %d to %s:%u now (scheduled by joinlater, timer thread): %s", slot,
+             addr.c_str(), port, ok ? "started" : t->GetLastError().c_str());
+    }).detach();
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+// ------------------------------------------------------------ Steam (0.5.0, DESIGN.md 6.1 decision 20)
+// Ids (SteamIDs, lobby ids) are passed as decimal strings: they do not fit a
+// Lua number exactly.
+
+void PushLobbyStatus(lua_State *L, const steam::LobbyStatus &s) {
+    lua_createtable(L, 0, 24);
+    const int t = lua_gettop(L);
+    SetBoolField(L, t, "available", s.steam);
+    SetStringField(L, t, "why", s.steamWhy.c_str());
+    SetStringField(L, t, "persona", s.persona.c_str());
+    SetStringField(L, t, "steamId", s.steamId.c_str());
+    SetNumberField(L, t, "appId", s.appId);
+    SetStringField(L, t, "relay", s.relay.c_str());
+    SetBoolField(L, t, "overlayEnabled", s.overlayEnabled);
+    SetBoolField(L, t, "overlayActive", s.overlayActive);
+    SetNumberField(L, t, "overlayActivations", static_cast<double>(s.overlayActivations));
+    SetBoolField(L, t, "privateLobby", s.privateLobby);
+    lua_createtable(L, 0, 12);
+    const int lb = lua_gettop(L);
+    SetStringField(L, lb, "state", s.state.c_str());
+    SetStringField(L, lb, "id", s.id.c_str());
+    SetStringField(L, lb, "owner", s.owner.c_str());
+    SetBoolField(L, lb, "isOwner", s.isOwner);
+    SetNumberField(L, lb, "members", s.members);
+    SetBoolField(L, lb, "joinable", s.joinable);
+    SetStringField(L, lb, "error", s.error.c_str());
+    SetStringField(L, lb, "errorCode", s.errorCode.c_str());
+    SetStringField(L, lb, "ver", s.ver.c_str());
+    SetStringField(L, lb, "proto", s.proto.c_str());
+    SetStringField(L, lb, "host", s.host.c_str());
+    lua_setfield(L, t, "lobby");
+    const auto ts = net::GetSteamTransportStats();
+    SetNumberField(L, t, "accepted", static_cast<double>(ts.accepted));
+    SetNumberField(L, t, "refused", static_cast<double>(ts.refused));
+    SetNumberField(L, t, "sendFailed", static_cast<double>(ts.sendFailed));
+}
+
+// OnlineSteamInfo() -> { available, why, persona, steamId, appId, relay, overlayEnabled, overlayActive,
+//   overlayActivations, privateLobby, accepted, refused, sendFailed,
+//   lobby = { state, id, owner, isOwner, members, joinable, error, errorCode, ver, proto, host } }
+int L_OnlineSteamInfo(lua_State *L) {
+    PushLobbyStatus(L, steam::Status());
+    return 1;
+}
+
+// OnlineSteamCreateLobby(protocol) -> true | false, err (asynchronous: watch OnlineSteamInfo().lobby.state)
+int L_OnlineSteamCreateLobby(lua_State *L) {
+    std::string err;
+    const int proto = lua_type(L, 1) == LUA_TNUMBER ? static_cast<int>(lua_tonumber(L, 1)) : 0;
+    if (!steam::CreateLobby(proto, err))
+        return PushFail(L, err);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+// OnlineSteamLeaveLobby([why])
+int L_OnlineSteamLeaveLobby(lua_State *L) {
+    steam::LeaveLobby(lua_type(L, 1) == LUA_TSTRING ? StringArg(L, 1) : "lua");
+    return 0;
+}
+
+// OnlineSteamJoinLobby(lobbyId [, source]) -> true | false, err
+int L_OnlineSteamJoinLobby(lua_State *L) {
+    std::string err;
+    const uint64_t id = steam::ParseId(lua_type(L, 1) == LUA_TSTRING ? StringArg(L, 1) : std::string());
+    const std::string source = lua_type(L, 2) == LUA_TSTRING ? StringArg(L, 2) : "lua";
+    if (!steam::JoinLobby(id, source, err))
+        return PushFail(L, err);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+// OnlineSteamInvite() -> true | false, err  (opens the Steam overlay's invite dialog for our lobby)
+int L_OnlineSteamInvite(lua_State *L) {
+    std::string err;
+    if (!steam::OpenInviteDialog(err))
+        return PushFail(L, err);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+// OnlineSteamFriendsHosting() -> { { lobby = "id", name = "persona", ver = "0.5.0" }, ... }
+// (polls the friends list at most every 2 s; names are for the page only, never log them)
+int L_OnlineSteamFriendsHosting(lua_State *L) {
+    const auto list = steam::FriendsHosting();
+    lua_createtable(L, static_cast<int>(list.size()), 1);
+    int i = 0;
+    for (const auto &f : list) {
+        lua_createtable(L, 0, 3);
+        const int t = lua_gettop(L);
+        SetStringField(L, t, "lobby", std::to_string(f.lobby).c_str());
+        SetStringField(L, t, "name", f.name.c_str());
+        SetStringField(L, t, "ver", f.ver.c_str());
+        lua_rawseti(L, -2, ++i);
+    }
+    return 1;
+}
+
+int PushPending(lua_State *L, bool take) {
+    steam::PendingJoin p;
+    if (!(take ? steam::TakePendingJoin(p) : steam::PeekPendingJoin(p))) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_createtable(L, 0, 3);
+    const int t = lua_gettop(L);
+    SetStringField(L, t, "lobby", p.lobby ? std::to_string(p.lobby).c_str() : "");
+    SetStringField(L, t, "source", p.source.c_str());
+    SetStringField(L, t, "friend", p.friendName.c_str());
+    return 1;
+}
+
+// OnlineSteamPendingJoin() -> { lobby = "id" ("" = invalid id), source, friend } | nil   (peek)
+int L_OnlineSteamPendingJoin(lua_State *L) { return PushPending(L, false); }
+// OnlineSteamTakePendingJoin() -> same, and forgets it
+int L_OnlineSteamTakePendingJoin(lua_State *L) { return PushPending(L, true); }
+
+// Dev (steamtest.flag only): OnlineSteamDevGate("deny" | "lobby")
+int L_OnlineSteamDevGate(lua_State *L) {
+    std::string flag;
+    if (!ReadFlag("steamtest", flag))
+        return PushFail(L, "dev only (steamtest.flag)");
+    steam::SetDevGateMode(StringArg(L, 1) == "deny" ? steam::GateMode::Deny : steam::GateMode::Lobby);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+// Dev (steamtest.flag only): OnlineSteamDevPendingJoin(lobbyId, source) - as if a request came in
+int L_OnlineSteamDevPendingJoin(lua_State *L) {
+    std::string flag;
+    if (!ReadFlag("steamtest", flag))
+        return PushFail(L, "dev only (steamtest.flag)");
+    steam::PendingJoin p;
+    p.lobby = steam::ParseId(StringArg(L, 1));
+    p.source = lua_type(L, 2) == LUA_TSTRING ? StringArg(L, 2) : "dev";
+    steam::SetPendingJoin(p);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+// OnlineTransportInfo([slot]) -> { kind = "composite"|"other"|"none", enet = {state, hosting, error},
+//                                  steam = {state, hosting, error}, peers = { [peer] = "enet"|"steam" } }
+int L_OnlineTransportInfo(lua_State *L) {
+    const int slot = SlotArg(L, 1);
+    net::ITransport *t = slot ? net::FindSlotTransport(slot) : nullptr;
+    auto *c = dynamic_cast<net::CompositeTransport *>(t);
+    lua_createtable(L, 0, 4);
+    const int r = lua_gettop(L);
+    SetStringField(L, r, "kind", c ? "composite" : (t ? "other" : "none"));
+    if (c) {
+        for (const auto &ci : c->ChildInfo()) {
+            lua_createtable(L, 0, 3);
+            const int ct = lua_gettop(L);
+            SetStringField(L, ct, "state", net::ToString(ci.state));
+            SetBoolField(L, ct, "hosting", ci.hosting);
+            SetStringField(L, ct, "error", ci.error.c_str());
+            lua_setfield(L, r, ci.name.c_str());
+        }
+        lua_createtable(L, 0, 4);
+        for (const auto &[peer, pid] : net::PeerPlayers(slot)) {
+            (void)pid;
+            lua_pushstring(L, c->PeerChild(peer).c_str());
+            lua_rawseti(L, -2, static_cast<int>(peer));
+        }
+        lua_setfield(L, r, "peers");
+    }
+    return 1;
+}
+
 struct Fn {
     const char *name;
     lua_CFunction fn;
@@ -837,6 +1042,18 @@ constexpr Fn kFunctions[] = {
     {"OnlineFocusInfo", L_OnlineFocusInfo},
     {"OnlineInputClockMs", L_OnlineInputClockMs},
     {"OnlineInputExpectedMs", L_OnlineInputExpectedMs},
+    {"OnlineSteamInfo", L_OnlineSteamInfo},
+    {"OnlineSteamCreateLobby", L_OnlineSteamCreateLobby},
+    {"OnlineSteamLeaveLobby", L_OnlineSteamLeaveLobby},
+    {"OnlineSteamJoinLobby", L_OnlineSteamJoinLobby},
+    {"OnlineSteamInvite", L_OnlineSteamInvite},
+    {"OnlineSteamFriendsHosting", L_OnlineSteamFriendsHosting},
+    {"OnlineSteamPendingJoin", L_OnlineSteamPendingJoin},
+    {"OnlineSteamTakePendingJoin", L_OnlineSteamTakePendingJoin},
+    {"OnlineSteamDevGate", L_OnlineSteamDevGate},
+    {"OnlineSteamDevPendingJoin", L_OnlineSteamDevPendingJoin},
+    {"OnlineTransportInfo", L_OnlineTransportInfo},
+    {"OnlineDevConnectLater", L_OnlineDevConnectLater},
 };
 
 } // namespace

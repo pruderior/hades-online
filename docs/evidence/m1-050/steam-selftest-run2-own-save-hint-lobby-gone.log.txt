@@ -1,0 +1,94 @@
+﻿2026-12-11 05:54:04.345 [12848] HadesOnline 0.5.0: HadesModInit (mod API v2)
+2026-12-11 05:54:04.374 [12848] HadesOnline 0.5.0 loaded; game variant DirectX (x64); game build scripts-44c2fcda06dee8ac; pid 28552; mod dir C:\Program Files (x86)\Steam\steamapps\common\Hades\Content\Mods\HadesOnline
+2026-12-11 05:54:04.501 [12848] [guard] save-file guard installed: 9/9 kernelbase file functions hooked, MarkAsLastLoaded hooked; guest protection off until this PC loads a host's save; DEV: every save-file operation is logged and any write to a Profile1*.sav* file terminates the game
+2026-12-11 05:54:04.502 [12848] [steam] lobbyprivate.flag present (dev switch): lobbies are created PRIVATE (invite only, invisible to friends), no rich presence
+2026-12-11 05:54:04.503 [12848] [steam] SteamAPI_Shutdown hooked: Bye, Steam connections closed and lobby left before Steam shuts down
+2026-12-11 05:54:04.503 [12848] [lua] init.lua executed: HadesOnline 0.5.0, game variant DirectX (x64), Lua 5.2
+2026-12-11 05:54:04.506 [12848] [lua] [menu] gamemode 'Online' registered with MainMenuAPIAddGamemode
+2026-12-11 05:54:04.506 [12848] [lua] [deferred] steam join: main menu: waiting for OnMenuOpened
+2026-12-11 05:54:04.506 [12848] [lua] [deferred] steam join: map: waiting for OnAnyLoad
+2026-12-11 05:54:04.506 [12848] [lua] [deferred] steam test pending join: waiting for OnAnyLoad
+2026-12-11 05:54:05.451 [12848] [lua] init.lua executed: HadesOnline 0.5.0, game variant DirectX (x64), Lua 5.2
+2026-12-11 05:54:05.453 [12848] [lua] [menu] gamemode 'Online' registered with MainMenuAPIAddGamemode
+2026-12-11 05:54:05.454 [12848] [lua] [steamtest] steamtest.flag (selftest=1 pendingjoin=109775242832847998@20): the Steam self-test starts in 8 s at the main menu
+2026-12-11 05:54:05.577 [12848] [steam] lobby tick running (every frame from the input hook, throttled to 50 ms)
+2026-12-11 05:54:06.526 [12848] [steam] Steam API available: app 1145360, local account known (persona logged by the session), interfaces SteamFriends017 SteamMatchMaking009 SteamUser021 SteamUtils010 SteamNetworkingSockets012 SteamNetworkingUtils004
+2026-12-11 05:54:06.526 [12848] [steam] callbacks registered (GameLobbyJoinRequested_t, GameRichPresenceJoinRequested_t, GameOverlayActivated_t; dispatched by the game's SteamAPI_RunCallbacks); persona 'pruderior'; overlay enabled; lobbies PRIVATE (dev switch lobbyprivate.flag)
+2026-12-11 05:54:06.526 [12848] [steam] relay network: waiting
+2026-12-11 05:54:07.523 [12848] [steam] relay network: attempting
+2026-12-11 05:54:13.476 [12848] [lua] [steamtest] starting (invite step: no)
+2026-12-11 05:54:13.509 [12848] [lua] [steamtest] PASS steam api: available=true why='' persona='pruderior' steamId=...2972 app=1145360 overlayEnabled=true privateLobby=true
+2026-12-11 05:54:13.509 [12848] [lua] [steamtest] PASS private lobbies: lobbyprivate.flag active: true
+2026-12-11 05:54:13.542 [12848] [steam] relay network: current
+2026-12-11 05:54:13.543 [12848] [lua] [steamtest] PASS relay network: current after 31 ms
+2026-12-11 05:54:13.543 [12848] [steam] creating a PRIVATE lobby (up to 4 members)
+2026-12-11 05:54:13.724 [12848] [steam] lobby 109775242833954546 created (PRIVATE: invite only, invisible to friends, up to 4 members; data ho_ver=0.5.0 ho_proto=5); members 1
+2026-12-11 05:54:13.743 [12848] [lua] [steamtest] PASS lobby created and data read back: after 203 ms: id 109775242833954546, owner us true, members 1, ho_ver 0.5.0, ho_proto 5, ho_host = own id true, joinable true
+2026-12-11 05:54:13.743 [12848] [steam-net] listening for Steam P2P connections (virtual port 0); only members of our lobby are accepted
+2026-12-11 05:54:13.743 [12848] [net] hosting on: enet + steam
+2026-12-11 05:54:13.743 [12848] [lua] [steamtest] PASS steam listen socket: OnlineHost(slot 5, steam) true nil; steam child listening
+2026-12-11 05:54:13.744 [12848] [steam-net] connecting to the host through Steam (P2P, relayed)
+2026-12-11 05:54:13.744 [12848] [lua] [steamtest] PASS connect to own SteamID: true nil
+2026-12-11 05:54:13.744 [24300] [steam-net] incoming Steam connection: checking lobby membership
+2026-12-11 05:54:13.745 [24300] [steam-net] incoming connection accepted: a member of our lobby; AcceptConnection -> 1
+2026-12-11 05:54:13.746 [13976] [steam-net] peer 1 connected (to the host)
+2026-12-11 05:54:13.747 [24300] [steam-net] peer 1 connected (incoming, lobby member)
+2026-12-11 05:54:13.775 [12848] [lua] [steamtest] PASS self-connection (loopback through Steam): both sides connected after 31 ms (host peer 1 child steam)
+2026-12-11 05:54:13.810 [12848] [lua] [steamtest] PASS reliable both directions: host got 20/20, client got 20/20, in order on channel 0: true
+2026-12-11 05:54:13.810 [12848] [lua] [steamtest] PASS unreliable both directions: host got 200/200, client got 200/200 (unreliable may drop), channel 1: true
+2026-12-11 05:54:13.812 [12848] [save] host: sent Profile2.sav (628033 bytes, SHA-256 a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f, EasyMode true) as transfer 13928961 in 21 messages on slot 5 to peer 1 (steam self-test)
+2026-12-11 05:54:13.812 [12848] [lua] [steamtest] sending Profile2.sav: 628033 bytes in 21 messages (20 chunks), SHA-256 a44ac1c50417db18dc33cfe975248337a718513c89218d7ac64ce234302d753f
+2026-12-11 05:54:13.828 [12848] [lua] [steamtest] PASS save-sized reliable transfer: 628033 bytes in 16 ms, SHA-256 matches: true
+2026-12-11 05:54:13.857 [12848] [lua] [steamtest] DisconnectPeer(host peer 1) -> true
+2026-12-11 05:54:13.858 [24300] [steam-net] peer 1 disconnected (disconnected by us)
+2026-12-11 05:54:13.861 [13976] [steam-net] peer 1 disconnected (closed by peer, reason 1000: Hades Online: disconnected by the host)
+2026-12-11 05:54:13.892 [12848] [lua] [steamtest] PASS DisconnectPeer: host saw disconnected: true, client saw disconnected: true, client transport disconnected after 31 ms
+2026-12-11 05:54:13.893 [12848] [steam-net] connecting to the host through Steam (P2P, relayed)
+2026-12-11 05:54:13.895 [24300] [steam-net] incoming Steam connection: checking lobby membership
+2026-12-11 05:54:13.895 [24300] [steam-net] incoming connection accepted: a member of our lobby; AcceptConnection -> 1
+2026-12-11 05:54:13.897 [24300] [steam-net] peer 2 connected (incoming, lobby member)
+2026-12-11 05:54:13.897 [34144] [steam-net] peer 2 connected (to the host)
+2026-12-11 05:54:13.924 [12848] [lua] [steamtest] PASS reconnect: connected again after 31 ms
+2026-12-11 05:54:13.925 [12848] [steam-net] closed (1 connection(s))
+2026-12-11 05:54:13.927 [24300] [steam-net] peer 2 disconnected (closed by peer, reason 1000)
+2026-12-11 05:54:13.957 [12848] [lua] [steamtest] PASS Close: client closed (state idle), host saw the peer disconnect: true after 32 ms
+2026-12-11 05:54:13.991 [12848] [steam] dev: lobby member check FORCED TO FAIL
+2026-12-11 05:54:13.991 [12848] [steam-net] connecting to the host through Steam (P2P, relayed)
+2026-12-11 05:54:13.993 [24300] [steam-net] incoming Steam connection: checking lobby membership
+2026-12-11 05:54:13.993 [24300] [steam-net] incoming connection refused: the member check is forced to fail (dev switch): closed (1 refused so far)
+2026-12-11 05:54:13.994 [34036] [steam-net] connection to the host failed: closed by peer, reason 1001: Hades Online: not in the host's lobby
+2026-12-11 05:54:14.024 [12848] [lua] [steamtest] PASS lobby-member gate refuses: host refused 1 connection(s) (no Connected event on the host); client disconnected (the host is not reachable through Steam (closed by peer, reason 1001: Hades Online: not in the host's lobby)) after 31 ms
+2026-12-11 05:54:14.024 [12848] [steam] dev: lobby member check normal
+2026-12-11 05:54:14.029 [12848] [steam-net] closed (0 connection(s), listen socket)
+2026-12-11 05:54:14.047 [12848] [steam-net] error: ConnectP2P failed
+2026-12-11 05:54:14.047 [12848] [lua] [session steamtest guest] Idle -> Error (cannot connect to the host through Steam: ConnectP2P failed)
+2026-12-11 05:54:14.076 [12848] [lua] [steamtest] PASS host not reachable (nobody listens): after 32 ms: cannot connect to the host through Steam: ConnectP2P failed; page: 'Error: the host is not reachable via Steam.
+Is it still hosting? Both online in Steam?'
+2026-12-11 05:54:14.076 [12848] [lua] [session steamtest guest] Error -> Idle
+2026-12-11 05:54:14.142 [12848] [steam] left lobby 109775242833954546 (steam self-test over); members visible to us afterwards: 1 (0 = no longer a member)
+2026-12-11 05:54:14.642 [12848] [lua] [steamtest] PASS lobby left: state none, id ''
+2026-12-11 05:54:14.676 [12848] [steam] dev: lobby member check normal
+2026-12-11 05:54:14.676 [12848] [lua] [steamtest] RESULT: PASS (16 passed, 0 failed)
+2026-12-11 05:54:17.157 [12848] [steam] 3 s after leaving: members visible 1, this account not a member (left)
+2026-12-11 05:54:31.907 [12848] [lua] init.lua executed: HadesOnline 0.5.0, game variant DirectX (x64), Lua 5.2
+2026-12-11 05:54:31.910 [12848] [lua] [menu] gamemode 'Online' registered with MainMenuAPIAddGamemode
+2026-12-11 05:54:32.591 [12848] [lua] [online] map RoomPreRun loaded; config option EasyMode (God Mode) = true
+2026-12-11 05:54:52.593 [12848] [lua] [steamtest] dev: a join request (source 'invite') arrives now
+2026-12-11 05:54:52.608 [12848] [lua] [steamjoin] join request (invite) while playing an own save: on-screen hint shown; it is handled at the main menu
+2026-12-11 05:55:16.360 [12848] [lua] [steamjoin] join request (invite) at the main menu: opening the Online page
+2026-12-11 05:55:16.362 [12848] [lua] [menu] buttons: 'Host (Steam + IP)' / 'Join 127.0.0.1:27016 (IP)' (idle)
+2026-12-11 05:55:16.362 [12848] [steam] friends list: 0 friend(s) in Hades, 0 hosting Hades Online (names not logged)
+2026-12-11 05:55:16.362 [12848] [lua] [menu] friends-hosting buttons: 0 (names not logged)
+2026-12-11 05:55:16.362 [12848] [lua] [menu] status: Not connected.
+2026-12-11 05:55:16.362 [12848] [lua] [menu] players: 
+2026-12-11 05:55:16.362 [12848] [lua] [menu] Online page opened (Steam join (invite)), dev switch: nil
+2026-12-11 05:55:16.362 [12848] [steam] joining a lobby (request from invite)
+2026-12-11 05:55:16.362 [12848] [lua] [steamjoin] join request (invite): entering the host's lobby
+2026-12-11 05:55:16.364 [12848] [lua] [menu] buttons: '' / '' (guest)
+2026-12-11 05:55:16.364 [12848] [lua] [menu] status: Joining the host's Steam lobby...
+2026-12-11 05:55:16.561 [12848] [steam] could not enter the lobby (gone, response 2) (request from invite)
+2026-12-11 05:55:16.561 [12848] [lua] [steamjoin] could not enter the lobby: could not enter the lobby (gone, response 2)
+2026-12-11 05:55:16.594 [12848] [lua] [menu] buttons: 'Host (Steam + IP)' / 'Join 127.0.0.1:27016 (IP)' (idle)
+2026-12-11 05:55:16.594 [12848] [lua] [menu] status: Error: that Steam lobby does not exist.
+2026-12-11 05:56:02.485 [12848] [net] process exit: no connected session (nothing to say Bye on)
+2026-12-11 05:56:02.485 [12848] [steam] SteamAPI_Shutdown: session closed and lobby left before Steam shuts down

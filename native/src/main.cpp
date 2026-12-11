@@ -31,12 +31,17 @@
 #pragma warning(pop)
 #include "Log.h"
 #include "app/EngineFocus.h"
+#include "app/Focus.h"
 #include "app/ExitHook.h"
 #include "dev/SlotGuard.h"
 #include "input/EngineInput.h"
 #include "input/InputModule.h"
 #include "lua/LuaBindings.h"
+#include "net/CompositeTransport.h"
 #include "net/Slots.h"
+#include "net/SteamApi.h"
+#include "net/SteamLobby.h"
+#include "net/SteamTransport.h"
 #include "save/EngineSave.h"
 #include "save/SaveShare.h"
 
@@ -165,6 +170,11 @@ void NativeTick() {
     lua_settop(L, top);
 }
 
+void FrameTick() {
+    ho::steam::LobbyTick(); // 0.5.0: lobby call results, joinable, relay status (throttled inside)
+    NativeTick();
+}
+
 void FirstLuaStateInit() {
     ho::Log::Open(ho::Log::DefaultPath());
     ho::lua::BindingConfig cfg;
@@ -226,7 +236,7 @@ void FirstLuaStateInit() {
     // (the user's real save) must also never be written or chosen.
     bool devKill = false;
     for (const char *flag : {"demo", "echo", "calibrate", "menutest", "slotguard", "goto", "savetest", "noloadout",
-                             "loopback", "diag", "puppetpos"}) {
+                             "loopback", "diag", "puppetpos", "steamtest", "lobbyprivate", "lobby"}) {
         if (ho::lua::ReadFlag(flag, content)) {
             devKill = true;
             break;
@@ -243,8 +253,21 @@ void FirstLuaStateInit() {
     ho::lua::SetInputHooked(hooked);
     if (hooked) {
         InstallLuaCloseHook();
-        ho::input::engine::SetFrameCallback(&NativeTick);
+        ho::input::engine::SetFrameCallback(&FrameTick);
     }
+    // 0.5.0 (DESIGN.md 6.1 decision 20): every slot gets ENet + Steam behind one
+    // transport; the Steam lobby state is native. The session counts as active
+    // while the session slot has a transport-level connection (wakes the world
+    // under the pause menu / in the background for a joiner).
+    ho::net::SetTransportFactory([] {
+        return ho::net::CreateCompositeTransport(ho::net::CreateEnetTransport(), ho::net::CreateSteamTransport());
+    });
+    ho::steam::LobbyInit(&ho::lua::ReadFlag);
+    ho::steam::Get(); // logs "Steam API available" or why not
+    ho::app::SetConnectionProbe([] {
+        const ho::net::ITransport *t = ho::net::FindSlotTransport(ho::net::kSessionSlot);
+        return t && t->GetState() == ho::net::TransportState::Connected;
+    });
     // DESIGN.md 6.1 decision 11 rule 3: keep running in the background while an
     // online session exists (Lua switches it with OnlineBackgroundRun).
     ho::app::engine::Install(&Resolve);

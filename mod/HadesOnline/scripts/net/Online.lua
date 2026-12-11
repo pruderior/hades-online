@@ -48,12 +48,26 @@ config.Player = config.Player or {}
 Online.Config = config
 
 -- The name the other players see above this PC's hero and in their player
--- lists. The one place that decides it: config.lua Player.Name for now; the
--- Steam persona name can replace it here later (DESIGN.md 6.1 decision 13).
+-- lists (decision 20): config.lua Player.Name if it is not the default
+-- "Player", else the Steam persona name, else "Player".
 function Online.LocalPlayerName()
-	local name = config.Player.Name
-	if type(name) ~= "string" or name:match("^%s*$") then return Session.DEFAULT_NAME end
-	return Session.CleanName(name)
+	local persona
+	if type(OnlineSteamInfo) == "function" then
+		local ok, si = pcall(OnlineSteamInfo)
+		if ok and type(si) == "table" and si.available then persona = si.persona end
+	end
+	return Session.ChooseName(config.Player.Name, persona)
+end
+
+-- Steam may finish starting after this Lua state was created: take the name again
+-- right before hosting or joining.
+function Online.RefreshName()
+	if not Online.Session then return end
+	local name = Online.LocalPlayerName()
+	if name ~= Online.Session.name then
+		OnlineLog("[online] player name: " .. name .. " (config Player.Name, else the Steam persona name)")
+		Online.Session.name = name
+	end
 end
 
 -- Decision 10: silence alone never ends a session; 0 = no limit (default).
@@ -157,6 +171,14 @@ Online.Session = Session.new {
 			ClearRemoteLoadout("session " .. tostring(old) .. " -> " .. tostring(new))
 		end
 		SaveShare.OnSessionState(session, old, new)
+		-- 0.5.0 (decision 20): the Steam lobby goes with the session: left on
+		-- Leave / Back (Idle) and errors, and by a guest whose session is Lost. A
+		-- host keeps it while "Hosting (0 guests)". (Steam joins leave the old
+		-- session BEFORE entering a lobby, so this never drops a lobby being joined.)
+		if type(OnlineSteamLeaveLobby) == "function" and (new == Session.State.Idle or new == Session.State.Error
+			or (new == Session.State.Lost and session.role == "guest")) then
+			OnlineSteamLeaveLobby("session " .. tostring(old) .. " -> " .. tostring(new))
+		end
 		if Online.OnSessionState then
 			Online.OnSessionState(session, old, new)
 		end

@@ -393,3 +393,118 @@ PCs pair it with their puppet's own shot or fire it themselves.
    Join: `Connected. Waiting for the host's save...`, `Players:` and one line per player, all
    above the buttons. **Bars (edit a)**: in the courtyard both bars are green with the bare
    name (no "(down)"), also right after loading.
+
+## F. Two-PC Steam test for 0.5.0 (DESIGN 6.1 decision 20; about 40 minutes)
+
+What one PC could not test (docs/M1-results.md "0.5.0"): a connection between two Steam
+accounts (relay route, NAT), the lobby seen by a friend (friends-only lobby, friends list,
+"Join Game", invitations), `GameLobbyJoinRequested_t` / `GameRichPresenceJoinRequested_t`
+from a real invitation, Steam starting a not-running game with `+connect_lobby`, a lobby
+with more than one member, the joinable flag at 4 members, and the lobby version check
+against another version. Everything below is about those.
+
+Setup. Both PCs: `dist\HadesOnline-0.5.0.zip` installed (no dev switches; pc1's account and
+pc2's account are **Steam friends** - otherwise ways a-c cannot work, see step 9). Slot
+choice on pc1 as in part D. **Start Hades from Steam on both PCs** (Steam library -> Play;
+started any other way the page says `Error: no Steam on this PC.`). Note the clock time of
+every step on both PCs. Logs: `HadesOnline.log` of both PCs after the test (capture BEFORE
+starting Hades again).
+
+0. **Startup, both PCs** (log, within ~10 s of the main menu):
+   `[steam] Steam API available: app 1145360, ...`,
+   `[steam] callbacks registered (... dispatched by the game's SteamAPI_RunCallbacks); persona
+   '<own name>'; overlay enabled; lobbies friends-only`, `[steam] relay network: current`.
+   FAIL if `Steam not available` appears more than 10 s after the start, or `overlay NOT
+   enabled` (then ways a and the invite button cannot work; b and c still must).
+1. **pc1 hosts.** Main menu -> 游戏模式/Select gamemode -> Online -> `Host (Steam + IP)`.
+   Page: `Hosting (0 guests), up to 4 players.` / `Creating the Steam lobby...` then
+   `Steam lobby ready (IP: UDP 27016).`, player line `1 <pc1 name> (host, you)` (the Steam
+   name, since Player.Name is the default), buttons `Invite friends` / `Start game`.
+   pc1 log: `[net] hosting on: enet + steam`, `[steam] creating a friends-only lobby (up to 4
+   members)`, `[steam] lobby <id> created (friends-only, up to 4 members; data ho_ver=0.5.0
+   ho_proto=5); members 1; rich presence 'connect' set`. Write down `<id>`.
+2. **Way c - the friends list on the Online page (pc2).** pc2: Online page. Within 2 s a button
+   `Join <pc1 name>'s game` appears (pc2 log: `[steam] friends list: N friend(s) in Hades, 1
+   hosting Hades Online (names not logged)`, `[menu] friends-hosting buttons: 1`). Click it.
+   pc2 log in this order: `[menu] friends-hosting button 1 pressed`, `[steamjoin] join request
+   (friends list): entering the host's lobby`, `[steam] joining a lobby (request from friends
+   list)`, `[steam] entered the host's lobby (request from friends list): 2 member(s), data
+   ho_ver=0.5.0 ho_proto=5`, `[steamjoin] lobby version data matches (ho_ver 0.5.0, ho_proto
+   5): connecting to the lobby owner through Steam`, `[steam-net] connecting to the host through
+   Steam (P2P, relayed)`, `[steam-net] peer 1 connected (to the host)`, `[session] Connecting ->
+   Handshake -> Connected`, page `Connected. Waiting for the host's save...`.
+   pc1 log: `[steam] lobby members: 1 -> 2`, `[steam-net] incoming Steam connection: checking
+   lobby membership`, `[steam-net] incoming connection accepted: a member of our lobby;
+   AcceptConnection -> 1`, `[steam-net] peer 1 connected (incoming, lobby member)`, `[session]
+   player 2 '<pc2 name>' joined (peer 1, mod 0.5.0, ...)`; pc1 page lists `2 <pc2 name>`.
+   Time from the click to pc2 `Connected`: note it (relay route; expected < 10 s).
+3. **Start with a guest waiting, then play.** pc1 `Start game` -> slot. pc2 receives and loads
+   the save as in part D (`[save] guest: transfer ... complete`, both in the courtyard, each
+   sees the other's hero with name bar). Walk/attack 30 s on both. pc1 `[sync] map RoomPreRun;
+   1 remote player(s) ... RTT n ms`: note RTT (Steam relay); pc2 the same. Check `[steam-net]
+   send of ... failed` does not appear on either PC.
+4. **Guest leaves, host keeps hosting.** pc2 closes Hades (window X). pc1 log: `[session]
+   player 2 '<pc2 name>' left (the game was closed)`, `[session] Connected -> Hosting` (NOT
+   `Lost`), `[steam] lobby members: 2 -> 1`; pc1's hero still plays alone.
+5. **Way b - "Join Game" in the Steam friends list while pc2's Hades is NOT running.** pc2:
+   Steam friends list -> right-click pc1 -> Join Game (加入游戏). Steam starts Hades with
+   `+connect_lobby <id>`. pc2 log: `[steam] command line has +connect_lobby: join request
+   (handled when the main menu is shown)`, ~2.5 s after the main menu `[steamjoin] join request
+   (command line) at the main menu: opening the Online page`, then the lines of step 2 with
+   `(request from command line)`. pc2 does not see a save-slot screen; it gets pc1's CURRENT save
+   (`[save] host: sent the current save ... to player 2 (peer n) only` on pc1) and its hero
+   appears next to pc1's (a puppet on pc1: `[sync] puppet of player 2 ... created`).
+   If Steam instead shows "Join Game" only while Hades runs: start pc2's Hades first and do the
+   same; pc2 log then `[steam] join request (invite) for a lobby of a friend` (or `(rich
+   presence)`), handled the same way.
+6. **Way a - invitation.** pc2: quit to the main menu (pause menu -> Quit -> confirm): pc1
+   `left`, `Connected -> Hosting`. pc2 loads ITS OWN slot (Play -> a slot of pc2). pc1: Shift+Tab
+   -> Friends -> right-click pc2 -> Invite to game (or, from pc1's Online page before Start, the
+   `Invite friends` button: the Steam invite window; pc1 log `[steam] invite dialog requested
+   (overlay enabled: yes)` and `[steam] GameOverlayActivated: overlay OPEN`). pc2 accepts the
+   invitation in the Steam notification/chat. pc2 log: `[steam] join request (invite) for a
+   lobby of a friend; handled when the main menu is shown`, then `[steamjoin] join request
+   (invite) while playing an own save: on-screen hint shown`; pc2's screen shows at the top
+   `Hades Online: return to the main menu to join <pc1 name>'s game.` pc2 quits to the main
+   menu: the Online page opens by itself and joins (lines of step 2, `(request from invite)`).
+7. **Host alone under the pause menu / minimised (the wake-up, decision 20).** Make pc1 alone
+   again (pc2 closes Hades; pc1 `Connected -> Hosting`). pc1 presses ESC and leaves the pause
+   menu open. pc1 log: `[focus] pause menu opened without an online session: the game pauses
+   as shipped`. pc2 starts Hades from Steam and joins by way c. pc1 log, while the menu is still
+   open: `[focus] session slot has a transport-level connection (Lua session not Connected yet)
+   ...`, `[focus] session active while the pause menu is open: the world runs again from now on`,
+   `[session] peer n connected: handshake`, `Hosting -> Handshake -> Connected`, `[save] host:
+   sent the current save ...`; pc2 loads it. pc1 closes the menu: `[focus] pause menu closed
+   after N ms: the world ran M frames under it`. Repeat with pc1 MINIMISED (click another window;
+   the full-screen game minimises): pc1 log `[focus] window minimised during an online session:
+   the game keeps simulating` right after the transport connection, then the handshake and the
+   save transfer, all before pc1 is restored.
+8. **Errors on pc2's page.** (a) pc1 presses Back on its Online page (hosting ends: pc1 log
+   `[steam] left lobby <id> (session Hosting -> Idle); ... 3 s after leaving: ... this account
+   not a member (left)`); pc2 then uses an OLD invitation or `deploy.ps1 -Lobby <id>` (dev
+   switch, step 9): page `Error: that Steam lobby is gone.` / `Host stopped, or the invite is
+   old.` (b) pc2 starts Hades directly from `x64\Hades.exe` (not from Steam) with
+   `+connect_lobby <id>`: page `Error: no Steam on this PC.` (c) pc1 hosts, pc2 enters the
+   lobby by way c and pc1 quits Hades at once (before pc2 connects): pc2 page `Error: host not
+   reachable via Steam.` or `The host left the session ...`. (d) Version mismatch: only with a
+   different Hades Online build on one PC (e.g. a 0.5.1 test build): pc2 page `Version mismatch:
+   host <v1>, here <v2>.` / `Update THIS PC to Hades Online <v>.` or `HOST must update: ...`,
+   pc2 log `[steamjoin] lobby version data ho_ver=... : not connecting, lobby left`.
+9. **Accounts that are not friends** (only if ways a-c are impossible): pc2 deploys with the dev
+   switch `deploy.ps1 -Lobby <id from step 1>` (lobby.flag; turns on the dev slot guard) and
+   starts from Steam: log `[steam] lobby.flag present (dev switch): join request for a lobby`;
+   a friends-only lobby may refuse a non-friend: page `Error: Steam refused the lobby entry (not
+   allowed).` - then the two accounts must become friends for 0.5.0 Steam join.
+10. **IP join and 0.4.1 over IP still work.** pc1 0.5.0 hosts (`Host (Steam + IP)`), pc2 with
+   **0.4.1** joins by IP (`Join <address>`): pc1 log `[session] peer n runs Hades Online 0.4.1
+   (same protocol 5): the Welcome says 0.4.1-compatible (modReal 0.5.0)`, both Connected, play
+   as in part D. Then the reverse (pc2 0.4.1 hosts, pc1 0.5.0 joins by IP): pc1 log `[session]
+   the host runs Hades Online 0.4.1 (same protocol 5) and refuses other version strings:
+   connecting again as 0.4.1-compatible (real version 0.5.0)`, then Connected (pc2's 0.4.1 page
+   shows one refused attempt first; that is expected).
+11. **Exit.** pc1 quits Hades while pc2 is connected: pc1 log `[net] process exit: Bye sent on
+   the session`, `[steam] left lobby <id> (the game exits)`, `[steam] SteamAPI_Shutdown: session
+   closed and lobby left before Steam shuts down`; pc2 page `The host left the session (the game
+   was closed)...`, pc2 log `[steam] left lobby of the host (session Connected -> Lost)`.
+Pass: every step's lines appear; no `FAULT`/`FATAL`/crash; Steam friends list on pc2 no longer
+shows pc1 in a joinable game after step 11.

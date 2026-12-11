@@ -18,5 +18,6 @@ ho::lua::Api RealLuaApi(); // tests/LuaApiReal.cpp
 void TestInput();                                   // tests/InputTest.cpp
 void TestSession(const std::string &sessionLuaPath); // tests/SessionTest.cpp
 void TestSave();                                    // tests/SaveTest.cpp
+void TestSteam(const std::string &sessionLuaPath);   // tests/SteamTest.cpp (0.5.0)
 
 } // namespace ho::test

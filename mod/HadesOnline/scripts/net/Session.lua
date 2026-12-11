@@ -13,9 +13,12 @@
 --   Every peer has its own handshake and liveness. A guest that joins or leaves
 --   while others play only adds or removes that player (Roster message to every
 --   guest); the session stays Connected while at least one guest is connected.
---   The last guest gone -> Lost (the transport keeps listening; a guest can join
---   again -> Handshake -> Connected). A refused peer (version mismatch, session
---   full) never changes the host's state.
+--   0.5.0 (decision 20): "Hosting (0 guests)" is a normal session state - the
+--   host may start the game in it - and the last guest gone -> Hosting again
+--   (not Lost; the transport keeps listening, a guest can join at any time ->
+--   Handshake -> Connected). A refused peer (version mismatch, session full)
+--   never changes the host's state. The host's transport is ENet + Steam
+--   (net/CompositeTransport.h): IP guests and Steam guests share one session.
 -- Guest:
 --   Idle --Join()--> Connecting --connected--> Handshake --Welcome ok--> Connected
 --   Connected --transport disconnected--> Lost ("connection lost")
@@ -188,14 +191,93 @@ function Session.CheckCompatible(localInfo, remoteInfo)
 	if remoteInfo.protocol ~= localInfo.protocol then
 		return string.format("protocol mismatch (ours %s, peer %s)", tostring(localInfo.protocol), tostring(remoteInfo.protocol))
 	end
-	if remoteInfo.mod ~= localInfo.mod then
-		return string.format("mod version mismatch (ours %s, peer %s)", tostring(localInfo.mod), tostring(remoteInfo.mod))
-	end
+	-- 0.5.0 (decision 20: "protocol 5, 0.4.1 and 0.5.0 can connect by IP"): the
+	-- protocol number decides; a different mod version with the same protocol is
+	-- accepted (the page shows the peer's version). Before 0.5.0 the mod versions
+	-- had to be equal.
 	if remoteInfo.build ~= localInfo.build then
 		return string.format("game build mismatch (ours %s, peer %s)", tostring(localInfo.build), tostring(remoteInfo.build))
 	end
 	-- The renderer (DirectX / Vulkan) may differ between the PCs.
 	return nil
+end
+
+---------------------------------------------------------------- 0.4.1 interoperation (0.5.0)
+-- 0.4.1 (protocol 5) still refuses any other mod version in the handshake (it
+-- compares the "mod" strings). So that 0.4.1 and 0.5.0 connect by IP as decision
+-- 20 says, a 0.5.0 PC presents the 0.4.1 version string to a 0.4.1 peer and
+-- sends its real version in "modReal" (0.4.1 ignores unknown fields):
+--   * 0.5.0 host, 0.4.1 guest: the Welcome carries mod = "0.4.1", modReal;
+--   * 0.5.0 guest, 0.4.1 host: the first Hello (real version) is refused with
+--     "mod version mismatch (ours 0.4.1, ...)" and the host's info; the guest
+--     connects once more and says mod = "0.4.1", modReal = its own.
+Session.STRICT_MOD_PEERS = { ["0.4.1"] = 5 } -- mod version -> its protocol
+
+function Session.StrictModPeer(info)
+	return type(info) == "table" and info.modReal == nil and Session.STRICT_MOD_PEERS[info.mod] ~= nil
+		and Session.STRICT_MOD_PEERS[info.mod] == info.protocol
+end
+
+-- The version a peer really runs.
+function Session.RealMod(info)
+	if type(info) ~= "table" then return nil end
+	return info.modReal or info.mod
+end
+
+---------------------------------------------------------------- 0.5.0 helpers (pure)
+
+Session.SteamConnectTimeoutMs = 25000
+
+function Session.IsSteamAddress(addr)
+	return type(addr) == "string" and addr:sub(1, 6) == "steam:"
+end
+
+-- The name the others see (decision 20): config.lua Player.Name if it is not the
+-- default "Player", else the Steam persona name, else "Player".
+function Session.ChooseName(configName, persona)
+	if type(configName) == "string" and not configName:match("^%s*$") then
+		local n = Session.CleanName(configName)
+		if n ~= Session.DEFAULT_NAME then return n end
+	end
+	if type(persona) == "string" and not persona:match("^%s*$") then
+		return Session.CleanName(persona)
+	end
+	return Session.DEFAULT_NAME
+end
+
+-- "0.5.0" vs "0.4.1": -1 / 0 / 1 (numeric parts; missing parts are 0).
+function Session.CompareVersions(a, b)
+	local pa, pb = {}, {}
+	for n in tostring(a):gmatch("%d+") do pa[#pa + 1] = tonumber(n) end
+	for n in tostring(b):gmatch("%d+") do pb[#pb + 1] = tonumber(n) end
+	for i = 1, math.max(#pa, #pb) do
+		local x, y = pa[i] or 0, pb[i] or 0
+		if x ~= y then return x < y and -1 or 1 end
+	end
+	return 0
+end
+
+-- The guest checks the lobby's version data before connecting (decisions 17,
+-- 20). data = { ver = "0.5.0", proto = "5" } (strings from the lobby);
+-- info = Session.LocalInfo(). nil = compatible, else a text that says who must
+-- update.
+function Session.CheckLobbyVersion(data, info)
+	info = info or Session.LocalInfo()
+	local ver, proto = tostring(data and data.ver or ""), tostring(data and data.proto or "")
+	if ver == "" or proto == "" then
+		return "Error: not a Hades Online lobby\n(no version data)."
+	end
+	if ver == tostring(info.mod) and proto == tostring(info.protocol) then return nil end
+	local cmp = Session.CompareVersions(ver, info.mod)
+	if cmp > 0 then
+		return string.format("Version mismatch: host %s, here %s.\nUpdate THIS PC to Hades Online %s.", ver,
+			tostring(info.mod), ver)
+	elseif cmp < 0 then
+		return string.format("Version mismatch: host %s, here %s.\nHOST must update: Hades Online %s.",
+			ver, tostring(info.mod), tostring(info.mod))
+	end
+	return string.format("Version mismatch: protocol %s vs %s.\nReinstall Hades Online on both PCs.", proto,
+		tostring(info.protocol))
 end
 
 ---------------------------------------------------------------- roster
@@ -397,6 +479,8 @@ function Session:Host(port, bindAddr)
 	self.role = "host"
 	self.localPlayerId = Session.HOST_ID
 	self.port = port
+	self.bindAddr = bindAddr
+	self.lastLeft = nil
 	self.peers = {}
 	self.players = { [Session.HOST_ID] = { id = Session.HOST_ID, name = self.name, state = "connected", host = true } }
 	self.lastRefusal = nil
@@ -406,16 +490,31 @@ function Session:Host(port, bindAddr)
 	return true
 end
 
-function Session:Join(addr, port)
+-- addr: an IP address / host name (ENet, port needed) or "steam:<SteamID64>"
+-- (0.5.0: Steam P2P through the relay, no port).
+-- deferMs (dev loopback only): the transport connects natively that much later.
+function Session:Join(addr, port, deferMs)
 	self:Leave("re-join")
-	local ok, err = OnlineConnect(addr, port, self.slot)
+	self.address, self.port = addr, port -- also for the error text if connecting fails at once
+	local steam = Session.IsSteamAddress(addr)
+	local ok, err
+	if deferMs then
+		ok, err = OnlineDevConnectLater(addr, port, self.slot, deferMs)
+	else
+		ok, err = OnlineConnect(addr, port, self.slot)
+	end
 	if not ok then
-		self:SetState(Session.State.Error, "cannot connect to " .. tostring(addr) .. ":" .. tostring(port) .. ": " .. tostring(err))
+		self:SetState(Session.State.Error, (steam and "cannot connect to the host through Steam" or
+			("cannot connect to " .. tostring(addr) .. ":" .. tostring(port))) .. ": " .. tostring(err))
 		return false
 	end
+	-- Steam: finding a relay route may take longer than a LAN connect
+	self.connectTimeoutMs = steam and math.max(self.t.ConnectTimeoutMs, Session.SteamConnectTimeoutMs) or nil
+	if deferMs then self.connectTimeoutMs = self.t.ConnectTimeoutMs + deferMs end
 	self.role = "guest"
 	self.localPlayerId = nil
 	self.address = addr
+	self.legacyMod = nil
 	self.port = port
 	self.players = {}
 	self:SetState(Session.State.Connecting)
@@ -521,10 +620,19 @@ local function HostHello(self, peer, data)
 	self.players[id] = { id = id, name = p.name, state = "connected", host = false }
 	self.remoteInfo = data
 	OnlineRelayPeer(self.slot, peer, id)
-	OnlineSend(MSG.Welcome, true, { p = Session.HOST_ID, playerId = id, info = self.info, players = RosterArray(self) },
+	local welcomeInfo = self.info
+	if Session.StrictModPeer(data) and data.mod ~= self.info.mod then
+		-- a 0.4.1 guest refuses any other version string (see above)
+		welcomeInfo = {}
+		for k, v in pairs(self.info) do welcomeInfo[k] = v end
+		welcomeInfo.mod, welcomeInfo.modReal = data.mod, self.info.mod
+		log(self, "peer %s runs Hades Online %s (same protocol %s): the Welcome says %s-compatible (modReal %s)",
+			tostring(peer), tostring(data.mod), tostring(data.protocol), tostring(data.mod), tostring(self.info.mod))
+	end
+	OnlineSend(MSG.Welcome, true, { p = Session.HOST_ID, playerId = id, info = welcomeInfo, players = RosterArray(self) },
 		self.slot, peer)
 	log(self, "player %d '%s' joined (peer %s, mod %s, %s); %d player(s) in the session", id, p.name, tostring(peer),
-		tostring(data.mod), tostring(data.variant), self:PlayerCount())
+		tostring(Session.RealMod(data)), tostring(data.variant), self:PlayerCount())
 	BroadcastRoster(self)
 	if self.state ~= Session.State.Connected then
 		self:SetState(Session.State.Connected)
@@ -549,7 +657,10 @@ local function HostPeerGone(self, peer, why, isError)
 	log(self, "player %d '%s' %s; %d player(s) in the session", id, tostring(p.name), why, self:PlayerCount())
 	BroadcastRoster(self, { [id] = why })
 	if CountConnected(self) == 0 then
-		self:SetState(Session.State.Lost, isError and "peer disconnected" or ("peer left: " .. tostring(p.bye or why)))
+		-- 0.5.0 (decision 20): the host keeps hosting with 0 guests (not Lost); a
+		-- player can join again at any time.
+		self.lastLeft = isError and "connection lost" or ("left: " .. tostring(p.bye or why))
+		self:SetState(Session.State.Hosting)
 	end
 	PlayersChanged(self, {}, { id }, why)
 end
@@ -576,6 +687,23 @@ function Session:HandleHandshake(msgType, data, peer)
 		local added = self:RemotePlayerIds()
 		PlayersChanged(self, added, {}, "welcome")
 	elseif self.role == "guest" and msgType == MSG.Reject then
+		local hi = data and data.info
+		if not self.legacyMod and Session.StrictModPeer(hi) and hi.protocol == self.info.protocol
+			and hi.build == self.info.build and tostring(data.reason):find("mod version mismatch", 1, true) then
+			-- a 0.4.1 host: connect once more as a 0.4.1-compatible peer
+			self.legacyMod = hi.mod
+			log(self, "the host runs Hades Online %s (same protocol %s) and refuses other version strings: connecting "
+				.. "again as %s-compatible (real version %s)", tostring(hi.mod), tostring(hi.protocol), tostring(hi.mod),
+				tostring(self.info.mod))
+			OnlineDisconnect(self.slot)
+			local ok, err = OnlineConnect(self.address, self.port, self.slot)
+			if not ok then
+				self:Fail("cannot connect to " .. tostring(self.address) .. ": " .. tostring(err))
+				return
+			end
+			self:SetState(S.Connecting)
+			return
+		end
 		self:Fail("host rejected us: " .. tostring(data and data.reason))
 	end
 end
@@ -761,8 +889,8 @@ local function GuestTick(self, t)
 			if self.state == S.Connecting then
 				self.peer = e.peer
 				OnlineSend(MSG.Hello, true, {
-					protocol = self.info.protocol, mod = self.info.mod, build = self.info.build, variant = self.info.variant,
-					name = self.name,
+					protocol = self.info.protocol, mod = self.legacyMod or self.info.mod, build = self.info.build,
+					variant = self.info.variant, name = self.name, modReal = self.legacyMod and self.info.mod or nil,
 				}, self.slot)
 				self:SetState(S.Handshake)
 			end
@@ -814,7 +942,7 @@ local function GuestTick(self, t)
 	if self.state == S.Connecting then
 		if ts == "disconnected" or ts == "failed" then
 			self:Fail("could not connect: " .. tostring(terr or ts))
-		elseif t - self.stateSince > self.t.ConnectTimeoutMs then
+		elseif t - self.stateSince > (self.connectTimeoutMs or self.t.ConnectTimeoutMs) then
 			self:Fail("connect timeout")
 		end
 	elseif self.state == S.Handshake then
@@ -896,6 +1024,26 @@ function Session:PlayersText()
 	return table.concat(lines, "\n")
 end
 
+-- Host: how players can reach this host (one short line). 0.5.0: the composite
+-- transport tells whether Steam and/or IP listen.
+function Session:HostReachText()
+	local port = tostring(self.port)
+	local ti = type(OnlineTransportInfo) == "function" and OnlineTransportInfo(self.slot) or nil
+	if ti and ti.kind == "composite" then
+		local steam = ti.steam and ti.steam.hosting
+		local ip = ti.enet and ti.enet.hosting
+		if steam and ip then return "Join via Steam or IP (UDP " .. port .. ")." end
+		if steam then return "Join via Steam (IP join is off)." end
+		if ip and Session.LoopbackBind(self) then return "Waiting for players (UDP " .. port .. ")..." end
+		if ip then return "No Steam: IP join only (UDP " .. port .. ")." end
+	end
+	return "Waiting for players (UDP " .. port .. ")..."
+end
+
+function Session.LoopbackBind(self)
+	return self.bindAddr == "127.0.0.1"
+end
+
 -- One line for the menu.
 function Session:StatusText()
 	local S = Session.State
@@ -903,14 +1051,19 @@ function Session:StatusText()
 	if st == S.Idle then return "Not connected." end
 	if st == S.Hosting then
 		-- two short lines: a line that wraps is drawn over the first one in this text box
-		local text = string.format("Hosting on UDP port %s (up to %d players).\nWaiting for players...", tostring(self.port),
-			Session.MAX_PLAYERS)
+		local text = string.format("Hosting (0 guests)%s.\n%s",
+			self.lastLeft and (": last player " .. (self.lastLeft:match("^left") and "left" or "lost"))
+				or ", up to " .. Session.MAX_PLAYERS .. " players",
+			self:HostReachText())
 		if self.lastRefusal then
 			text = text .. " A player was refused: " .. Session.RefusalText(self.lastRefusal, self.info)
 		end
 		return text
 	end
-	if st == S.Connecting then return string.format("Connecting to %s:%s ...", tostring(self.address), tostring(self.port)) end
+	if st == S.Connecting then
+		if Session.IsSteamAddress(self.address) then return "Connecting to the host through Steam..." end
+		return string.format("Connecting to %s:%s ...", tostring(self.address), tostring(self.port))
+	end
 	if st == S.Handshake then
 		if self.role == "guest" and now() - self.stateSince > self.t.HandshakeHintMs then
 			return Session.HandshakeWaitText
@@ -965,6 +1118,20 @@ end
 -- The raw reason stays in HadesOnline.log ("[session] ... -> Error (...)").
 function Session.ErrorText(err, address, port, info)
 	err = tostring(err)
+	if Session.IsSteamAddress(address) then
+		local why = err:match("Steam not available: (.*)$")
+		if why then
+			return "Error: no Steam on this PC.\nStart Hades from Steam; IP join works."
+		end
+		if err:find("connect timeout", 1, true) or err:find("could not connect", 1, true)
+			or err:find("cannot connect", 1, true) then
+			return "Error: host not reachable via Steam.\nStill hosting? Both online in Steam?"
+		end
+		if err:find("handshake timeout", 1, true) then
+			return "Error: no answer from the host.\nThe host should click its window."
+		end
+		address = "the host"
+	end
 	local target = string.format("%s:%s", tostring(address), tostring(port))
 	local mine = info and info.mod or "?"
 	if err:find("connect timeout", 1, true) or err:find("could not connect", 1, true) then
