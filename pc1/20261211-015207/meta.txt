@@ -1,0 +1,5 @@
+pc: pc1
+local time: 2026-12-11T01:52:07.6349812-08:00
+note: 0.3.0 two-PC test: host save transfer ok, both in courtyard, input both ways; host kicked to bedroom 3 s after load, both heroes switched to bow
+HadesOnline.log: original 8128342 bytes
+Hades.log: original 73710 bytes, 664 lines; uploaded 54749 bytes, 473 lines (repeats collapsed)
