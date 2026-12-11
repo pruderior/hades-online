@@ -1,0 +1,5 @@
+pc: pc1
+local time: 2026-12-11T00:11:05.4384470-08:00
+note: 0.2.1 two-PC test: loadout stashed at menu, guest stalled twice (window in background), Lost after 120 s
+HadesOnline.log: original 7661540 bytes
+Hades.log: original 69451 bytes, 622 lines; uploaded 50448 bytes, 431 lines (repeats collapsed)
