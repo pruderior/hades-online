@@ -1447,5 +1447,6 @@ temp write); on pc2 the Steam overlay was "NOT enabled" when the game was starte
 | Guest closes the game | 0.5.1 | host: "left (the game was closed)", `Connected -> Hosting`, twice |
 | Guest joins while the host is alone with the pause menu open | 0.5.1 | host woke up 4 ms after the connection (own loop had been paused 43.7 s), Connected 33 ms later, save verified 2.5 s later |
 | Guest joins while the host is alone and minimised | 0.5.1 | **failed** (defect 4) |
+| Guest joins while the host is alone and minimised | 0.5.2 | **not verified between two PCs**: pc1 hosted minimised for 48 min, the log shows the callback calls started and no fault, the lobby stayed up and the game closed normally; pc2 did not come back for the join. To be repeated in the two-PC test of 0.6.0. |
 | Host quits while the guest is in its game | 0.5.1 | host: Bye sent, lobby left; guest: `Connected -> Lost (peer left: the game was closed)`, lobby left, puppet and bar removed; **no text on screen** |
 | Slot 1 of pc1 | all | `Profile1.sav`, `Profile1_Temp.sav`, `Profile1.v.sav` equal to the backup after the session |
