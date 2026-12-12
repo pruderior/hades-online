@@ -35,6 +35,8 @@ local CoopPlayers = ModRequire "../coop/CoopPlayers.lua"
 local PER_PLAYER = {
 	Boon = true, StackUpgrade = true, WeaponUpgrade = true, HermesUpgrade = true, TrialUpgrade = true,
 	RoomRewardMaxHealthDrop = true,
+	-- 0.6.0: obols and Charon's shop too: each player buys from their own shop with their own obols
+	RoomRewardMoneyDrop = true, Shop = true,
 }
 
 local state = {
@@ -210,6 +212,14 @@ local function UpdatePanel()
 	for i = #ids + 1, #rows do
 		pcall(Destroy, { Ids = { rows[i].name, rows[i].vote } })
 		rows[i] = nil
+	end
+	-- hidden while the game hides its own combat HUD (a boss's defeat, a full-screen moment)
+	local hide = type(CombatUI) == "table" and type(CombatUI.Hide) == "table" and next(CombatUI.Hide) ~= nil
+	if hide ~= state.panel.hidden then
+		state.panel.hidden = hide
+		local all = {}
+		for _, r in ipairs(rows) do all[#all + 1] = r.name; all[#all + 1] = r.vote end
+		pcall(SetAlpha, { Ids = all, Fraction = hide and 0 or 1, Duration = 0.2 })
 	end
 end
 
@@ -390,6 +400,20 @@ local function ApplyDoors(d)
 			room.Encounter.Completed = true
 			room.Encounter.InProgress = false
 		end
+		-- Charon's well and the purging pool of this room open for this PC's hero too (the game
+		-- does this in DoUnlockRoomExits, which runs on the host only): each player uses their own
+		for _, k in ipairs({ { "WellShop", "WellShopUnlocked" }, { "SellTraitShop", "SellTraitShopUnlocked" } }) do
+			local shop = room[k[1]]
+			if type(shop) == "table" and shop.ObjectId and not shop.ReadyToUse then
+				local ok, err = pcall(function()
+					shop.ReadyToUse = true
+					shop.UseText = shop.AvailableUseText
+					RefreshUseButton(shop.ObjectId, shop)
+					SetAnimation({ Name = k[2], DestinationId = shop.ObjectId })
+				end)
+				log("guest: %s of this room opened for this PC's hero: %s", k[1], ok and "ok" or tostring(err))
+			end
+		end
 	end
 	state.applied = true
 	log("guest: the host's %d door(s) set up here (%d ok%s); using one is a vote", #(d.doors or {}), n,
@@ -559,6 +583,16 @@ local function Install()
 			end
 			log("player %s: %s offers %s", tostring(Session().localPlayerId), tostring(lootData.Name),
 				#names > 0 and table.concat(names, " ") or "nothing")
+		end
+		return table.unpack(r)
+	end)
+	-- every PC: obols this PC's hero spends (its own purse)
+	Wrap("SpendMoney", function(base, amount, source, ...)
+		local before = CurrentRun and CurrentRun.Money
+		local r = { base(amount, source, ...) }
+		if Session():IsConnected() then
+			log("player %s spends %s obols on %s (%s -> %s)", tostring(Session().localPlayerId), tostring(amount),
+				tostring(source), tostring(before), tostring(CurrentRun and CurrentRun.Money))
 		end
 		return table.unpack(r)
 	end)

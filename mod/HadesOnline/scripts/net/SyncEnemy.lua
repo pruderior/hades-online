@@ -652,6 +652,23 @@ local function MirrorDie(n, m, gone)
 		state.dying[id] = nil
 		return
 	end
+	-- 0.6.0: a boss's own defeat presentation (camera on the boss, black backdrop, "FURY
+	-- VANQUISHED" / "BIOME CLEARED" banner, its voice line), as the game runs it on the PC
+	-- where the boss died; its defeat dialogue, if any, comes from the host (BossText)
+	local data = EnemyData and EnemyData[e.Name]
+	local fnName = e.IsBoss and data and data.OnDeathFunctionName
+	if type(fnName) == "string" and fnName:find("KillPresentation$") and type(_G[fnName]) == "function" then
+		local args = DeepCopyTable(data.OnDeathFunctionArgs or {})
+		args.AddInterBiomeTimerBlock = nil
+		Count("bossKillPresentation")
+		log("guest: mirror %d %s died: the boss's own %s", n, tostring(e.Name), fnName)
+		thread(function()
+			local ok, err = pcall(_G[fnName], e, args)
+			if not ok then log("guest: %s for mirror %d failed: %s", fnName, n, tostring(err)) end
+			state.dying[id] = nil
+		end)
+		return
+	end
 	if e.DeathAnimation ~= nil and not e.ManualDeathAnimation and m.lastAnim ~= e.DeathAnimation then
 		pcall(SetAnimation, { Name = e.DeathAnimation, DestinationId = id })
 	end
@@ -1376,6 +1393,22 @@ local function Install()
 	end)
 	-- boss dialogue: the host tells the guests which text lines its boss speaks
 	Wrap("PlayTextLines", function(base, source, textLines, ...)
+		-- guest: a mirror only speaks what the host's boss speaks (BossText); its own copy of a
+		-- presentation (a boss's defeat) choosing lines here would show a second, different one
+		if Session().role == "guest" and type(source) == "table" and source.HadesOnlineMirror
+			and not (state.text and textLines == state.text.lines) then
+			log("guest: dialogue %s of mirror %s not played here (the host's comes as BossText)",
+				tostring(type(textLines) == "table" and textLines.Name), tostring(source.HadesOnlineMirror))
+			-- the presentation that asked for it goes on once the host's dialogue was shown and closed
+			-- (up to 6 s for it to arrive), as it would have after its own
+			local waited = 0
+			while not state.text and waited < 6 do
+				wait(0.2)
+				waited = waited + 0.2
+			end
+			while state.text do wait(0.2) end
+			return
+		end
 		local net = type(source) == "table" and source.HadesOnlineNet
 		local name = type(textLines) == "table" and textLines.Name
 		if not (net and name and IsHost() and InRunRoom() and GuestCount() > 0) or PlayingTextLines then

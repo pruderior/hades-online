@@ -126,7 +126,7 @@ Play
     menu, your Online page waits ("Waiting for the host to start again...")
     and you get the host's save again when it presses "Start game".
 
-What this version (0.6.0) does and does NOT do
+What this version ({VERSION}) does and does NOT do
   * Guests follow the host's map: when a room's doors open, EVERY player picks a
     door by walking into it (a vote; you can change it). When everybody has
     voted, one vote is drawn at random (a door more players chose is more
@@ -137,19 +137,20 @@ What this version (0.6.0) does and does NOT do
     player's vote.
   * Room rewards are PER PLAYER: a boon, Pom of Power, Daedalus hammer, Hermes,
     Chaos or Centaur heart appears for every player, and each player picks from
-    their own choices (rolled from their own boons). Obols, Darkness, gems,
-    keys, nectar and Charon's shop are the host's.
+    their own choices (rolled from their own boons). Obols and Charon's shop are
+    per player too: each player has their own purse and their own shop, well and
+    purging pool. Darkness, gems, keys and nectar are the host's.
   * Guests see and fight the HOST's enemies: same enemies, positions, attacks
     and deaths on every PC. Your own hits count (the host's game applies them);
     enemies hit you on your own PC. Enemies have +50% health per extra player.
-  * Bosses: every player sees the boss and its dialogue (closed for everybody
-    when the host closes it).
+  * Bosses: every player sees the boss, its dialogue (closed for everybody when
+    the host closes it) and its defeat (banner, last words).
   * A player whose health reaches 0 (Death Defiance used up) goes DOWN instead
     of dying and stands up with half health when the room's fight ends. When
     every player is down, the escape is over for everybody (back to the House).
   * Each player keeps their own hero: health, weapon, aspect, keepsake, boons.
-  * NOT yet: guests cannot buy in Charon's shop; dialogue with characters other
-    than bosses needs the HOST's clicks, the guests wait.
+  * NOT yet: dialogue with characters other than bosses needs the HOST's
+    clicks, the guests wait.
   * Known: slows / stuns / poison of a guest's attacks do not reach the host's
     enemies (only the damage does); the other players' weapons still push
     enemies back a little on your screen although they deal no damage there.
@@ -269,23 +270,25 @@ Logs (please send these back after a test)
     Online 页面会等待（"Waiting for the host to start again..."），主机再按
    「Start game」时你会重新收到它的存档。
 
-本版本（0.6.0）能做什么、不能做什么
+本版本（{VERSION}）能做什么、不能做什么
   * 客机跟随主机的地图：房间的门打开后，每个玩家走进一扇门就是投票（可以改票）。
     所有人都投完后，从所有票里随机抽一票（选同一扇门的人越多越可能），大家一起
     从那扇门走。拿了自己的房间奖励之后才能投票。客机不能用庭院的窗户或「放弃」。
   * 右上角的玩家列表：每个玩家的名字和血量（自己那行是金色并带 *），倒地/暂停会
     注明，门打开时显示每个人投的门。
   * 房间奖励每人一份：祝福、力量石榴、代达罗斯之锤、赫尔墨斯、混沌、半人马之心，
-    每个玩家都有自己的一份，从自己的选项里选（按自己已有的祝福抽取）。冥币、
-    暗黑、宝石、钥匙、花蜜和卡戎的商店只归主机。
+    每个玩家都有自己的一份，从自己的选项里选（按自己已有的祝福抽取）。冥币和卡戎
+    的商店也是每人一份：各有各的钱包、商店、许愿井和净化池。
+    暗黑、宝石、钥匙、花蜜只归主机。
   * 客机能看到并攻击主机的敌人：每台电脑上的敌人、位置、攻击和死亡都相同。你
     自己的攻击会算数（由主机的游戏结算）；敌人打你，在你自己的电脑上判定。每多
     一个玩家，敌人血量 +50%。
-  * Boss：每个玩家都能看到 Boss 和它的对话（主机关掉对话时所有人一起关）。
+  * Boss：每个玩家都能看到 Boss、它的对话（主机关掉时所有人一起关）和被打败的
+    画面（横幅、临终台词）。
   * 玩家血量归零（死亡抗拒用完）时不会死亡，而是倒地，本房间战斗结束时以一半
     血量站起来。所有玩家都倒地时，这次逃脱对所有人结束（回到冥王殿）。
   * 每个玩家保留自己的英雄：血量、武器、形态、信物、祝福。
-  * 尚未支持：客机不能在卡戎的商店买东西；和 Boss 以外的角色对话需要主机点击，
+  * 尚未支持：和 Boss 以外的角色对话需要主机点击，
     客机等待。
   * 已知：客机攻击带来的减速/眩晕/中毒等效果不会作用到主机的敌人上（只有伤害
     会）；其他玩家的武器在你的画面上虽然不造成伤害，仍会把敌人稍微击退。

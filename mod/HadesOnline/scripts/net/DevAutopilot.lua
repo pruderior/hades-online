@@ -83,7 +83,10 @@ local D = { room = num(down, "room", 2), delay = num(down, "delay", 6), done = n
 	vote = down and down:match("vote=(%a+)") or nil,
 	-- 0.6.0: "take=1": open this PC's own room reward with the game's pickup (the boon menu
 	-- appears; choose by hand or hd.ps1) and vote only once it is taken
-	take = num(down, "take", 0) == 1 }
+	take = num(down, "take", 0) == 1,
+	-- 0.6.0: "shop=1": in a room with this PC's own shop, stand next to the cheapest item it can
+	-- afford (buy it with a real E press, hd.ps1) and vote once obols were spent or after 60 s
+	shop = num(down, "shop", 0) == 1 }
 local GOD_FLAG = "HadesOnlineDevGod"
 local RUNS_STASH = "HadesOnline.devAutopilotRuns"
 
@@ -150,6 +153,17 @@ local function MoveToEncounterStart(map)
 	if first then
 		Teleport({ Id = hero.ObjectId, DestinationId = first })
 		log("%s: hero teleported to EncounterStartPoint %s", map, tostring(first))
+		return
+	end
+	-- 0.6.0: a room whose fight starts when the hero comes near a point (a boss room: Hades
+	-- waits for "WithinDistance<id>"): stand on that point
+	for _, w in ipairs(waits) do
+		local id = tonumber(w:match("^WithinDistance(%d+)$"))
+		if id then
+			local ok = pcall(Teleport, { Id = hero.ObjectId, DestinationId = id })
+			log("%s: hero teleported to %s (the room waits for %s): %s", map, tostring(id), w, ok and "ok" or "failed")
+			return
+		end
 	end
 end
 
@@ -580,6 +594,38 @@ local function OnMap(map)
 			local t = 0
 			while Current(gen) and t < 600 do
 				local ps = Party.state
+				-- shop=1: stand next to the cheapest affordable item of this PC's own shop
+				local shopping = false
+				local store = CurrentRun and CurrentRun.CurrentRoom and CurrentRun.CurrentRoom.Store
+				if D.shop and ps.applied and not ps.chosen and store and type(store.SpawnedStoreItems) == "table"
+					and #store.SpawnedStoreItems > 0 then
+					st.shopFor = st.shopFor or { gen = gen, t = 0, money = CurrentRun.Money }
+					if st.shopFor.gen ~= gen then st.shopFor = { gen = gen, t = 0, money = CurrentRun.Money } end
+					local sf = st.shopFor
+					if not sf.at then
+						local best
+						for _, it in ipairs(store.SpawnedStoreItems) do
+							if it.Cost and it.Cost <= (CurrentRun.Money or 0) and (not best or it.Cost < best.Cost) then best = it end
+						end
+						if best then
+							sf.at = best.ObjectId
+							local l = GetLocation({ Id = best.ObjectId })
+							Teleport({ Id = CurrentRun.Hero.ObjectId, OffsetX = l.X, OffsetY = l.Y + 90 })
+							log("%s (guest): shop=1: standing next to item %s (cost %s, obols %s): press E to buy", map,
+								tostring(best.ObjectId), tostring(best.Cost), tostring(CurrentRun.Money))
+						else
+							log("%s (guest): shop=1: %d item(s), none affordable with %s obols", map, #store.SpawnedStoreItems,
+								tostring(CurrentRun.Money))
+							sf.at = -1
+						end
+					end
+					sf.t = sf.t + 1
+					shopping = sf.at ~= -1 and (CurrentRun.Money or 0) >= (sf.money or 0) and sf.t < 120
+					if not shopping and sf.at ~= -1 and not sf.logged then
+						sf.logged = true
+						log("%s (guest): shop=1: obols %s -> %s, voting", map, tostring(sf.money), tostring(CurrentRun.Money))
+					end
+				end
 				-- take=1: open the own reward (the game's menu), vote once it is taken
 				local opened = false
 				if D.take and ps.applied and not ps.chosen and not IsEmpty(ActivatedObjects or {}) then
@@ -593,7 +639,7 @@ local function OnMap(map)
 					opened = true
 				end
 				if D.take and IsScreenOpen and IsScreenOpen("BoonMenu") then opened = true end
-				if not opened and ps.applied and ps.doors and not ps.chosen then
+				if not opened and not shopping and ps.applied and ps.doors and not ps.chosen then
 					local dropped = {}
 					for id, obj in pairs(ActivatedObjects or {}) do
 						if obj and type(obj.Name) == "string" and LootData and LootData[obj.Name] then pcall(SetTraitsOnLoot, obj) end

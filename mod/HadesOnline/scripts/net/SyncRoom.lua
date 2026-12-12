@@ -358,6 +358,14 @@ local function KeepLocalKeys(oldRun, newRun)
 			kept[#kept + 1] = k
 		end
 	end
+	-- 0.6.0: each player's obols are their own (their own shop, their own obol rewards): within
+	-- a run the guest keeps its purse; a new run (no room in its history yet) starts from the
+	-- host's starting obols.
+	if Session().role == "guest" and type(rawget(oldRun, "Money")) == "number" and type(newRun.RoomHistory) == "table"
+		and #newRun.RoomHistory > 0 and type(rawget(oldRun, "RoomHistory")) == "table" and #rawget(oldRun, "RoomHistory") > 0 then
+		rawset(newRun, "Money", rawget(oldRun, "Money"))
+		kept[#kept + 1] = "Money=" .. tostring(rawget(oldRun, "Money"))
+	end
 	table.sort(kept)
 	return kept
 end

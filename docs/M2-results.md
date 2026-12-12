@@ -322,3 +322,21 @@ guests `devdown "nodown=1 god=1 vote=random|host"`.
 |---|---|
 | 4 players, Megaera fought (host sword, 40 s, then Kill()), then on into Elysium | Megaera and the sisters' support unit mirrored on all guests; after her death all four voted the post-boss doors and went on to B_Intro and two Elysium combat rooms (every room voted: e.g. `1:Hammer 2:Hammer 3:Heart 4:Heart` drew Heart); 0 Lua errors |
 | A guest choosing its boon in the game's menu (devdown `take=1` opens it with the game's HandleLootPickup, then real mouse clicks) | the guest's own Ares spoke to the guest about its bow; the menu offered the guest's own roll; the guest took `AresRangedTrait`, the host took nothing; the guest could vote only after taking it |
+
+## 0.6.1: per-player shop, bosses to their end (2026-12-12 03:00 - 04:00, this PC, 4 games)
+
+| Check | Result |
+|---|---|
+| Charon's shop, 4 players (jump to A_Shop01) | every guest got its own shop (own items, e.g. Aphrodite / Hermes with each player's own options, a hammer with each player's own bow options); each guest bought an item with a real E press (hd.ps1) and spent its own obols (101 -> 76) |
+| Own purse | the guests kept their 76 obols in the next room (`Money=76`); the host's purse unchanged |
+| Megaera fought to her death by real attacks, 4 players (host sword, 3 guests bows; no Kill()) | 65 guest hits applied on the host (714 damage), killed by the host's sword; on all three guests her own defeat presentation (camera, black backdrop, "FURIES VANQUISHED" banner); then all four voted on and went to Asphodel |
+| Theseus and the Minotaur, 4 players (Kill() after 60 s of fighting) | intro dialogue on all guests and closed with the host's; both bosses' own defeat presentation on all guests; on into Styx; 0 Lua errors |
+| Hades, 4 players (the hero steps onto his trigger point; Kill() after 40 s) | intro `LordHadesNoBoonsReaction01` and defeat `LordHadesMiscDefeat13` shown on all three guests and closed with the host's; the line each guest's own presentation would have picked (`LordHadesMiscDefeat11`) suppressed |
+| Player list during a boss defeat | hidden while the game hides its HUD |
+
+Bosses' words after a defeat: in the game only Hades, Charon and the Minotaur's early exit
+have defeat dialogue; the Furies, the Hydra and Theseus have the banner and a voice line.
+
+Not verified: Hades fought to the end through both phases and the escape's end (the surface)
+with guests (Kill() skips his second phase, so his room never completed in these tests);
+the Charon boss fight; the purging pool and Charon's well bought from by a guest.
