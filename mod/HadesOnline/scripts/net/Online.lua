@@ -324,9 +324,34 @@ Deferred.WhenDefined("guest mode end", { "OnMenuOpened" }, function()
 	OnMenuOpened {
 		"MainMenuScreen",
 		function(triggerArgs)
-			if not Online.Session:IsConnected() then
+			local s = Online.Session
+			-- 0.6.0: "back to the main menu" keeps the game's Lua state (M1 finding): from
+			-- here on this state is a main-menu state again (a guest takes the host's next
+			-- save here; a host sends its save only when it picks a slot again).
+			local wasInRun = SaveShare.inRun
+			SaveShare.inRun = false
+			if s.role == "host" and not s.offlineTest then
+				s.inGame = false
+				if wasInRun and s:IsConnected() then
+					s:Send("HostMenu", { why = "the host went back to its main menu" }, true)
+					OnlineLog("[online] host: back at the main menu with " .. Session.CountConnectedGuests(s)
+						.. " guest(s): HostMenu sent (the guests leave their game and wait for the next save)")
+				end
+			end
+			if not s:IsConnected() then
 				OnlineGuestEnd("main menu without a session")
 			end
+			-- 0.6.0: a guest whose host went away kept running in the background until here
+			UpdateBackgroundRun(s, "main menu opened")
+		end
+	}
+end)
+
+-- 0.6.0: the host's heartbeat says whether it plays a save (Session.inGame).
+Deferred.WhenDefined("in-game flag", { "OnAnyLoad" }, function()
+	OnAnyLoad {
+		function(triggerArgs)
+			if SaveShare.inRun and Online.Session.role == "host" then Online.Session.inGame = true end
 		end
 	}
 end)

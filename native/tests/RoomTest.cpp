@@ -181,9 +181,9 @@ const char *kHost = R"LUA(
         end
         guests[slot] = g
     end
-    assert(Online.Session:Host(27051, "127.0.0.1"))
-    guests[3]:Join("127.0.0.1", 27051)
-    guests[4]:Join("127.0.0.1", 27051)
+    assert(Online.Session:Host(39151, "127.0.0.1"))
+    guests[3]:Join("127.0.0.1", 39151)
+    guests[4]:Join("127.0.0.1", 39151)
     if not pump({ tick, guests[3], guests[4] }, 4000, function() return guests[3]:IsConnected() and guests[4]:IsConnected()
         and #Online.Session:RemotePlayerIds() == 2 end) then return false, "guests not connected" end
     -- the host is in a run; its CurrentRun with the fork's context metatable
@@ -239,8 +239,8 @@ const char *kHost = R"LUA(
 // 10b guest: a raw host (slot 2) sends RoomState + runs; Online.Session (slot 1) follows.
 const char *kGuest = R"LUA(
     host = Session.new{ slot = 2, tag = "raw host", stashKey = false }
-    assert(host:Host(27052, "127.0.0.1"))
-    assert(Online.Session:Join("127.0.0.1", 27052))
+    assert(host:Host(39152, "127.0.0.1"))
+    assert(Online.Session:Join("127.0.0.1", 39152))
     if not pump({ tick, host }, 4000, function() return Online.Session:IsConnected() and host:IsConnected() end) then
         return false, "not connected"
     end

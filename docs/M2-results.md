@@ -280,3 +280,38 @@ the hashes taken before the tests; `Profile1.sav`
 68d6f2bcb95cdaf2e9c3130a237a480642c74d4a10ae7c808f235b54869d9aac, `Profile1.v.sav` unchanged
 (2023-05-28 20:09:33), `activeProfile` `53 47 42 31 08 00 00 00 50 72 6F 66 69 6C 65 31`, no
 slot 3/4 files.
+
+## 0.6.0 party (DESIGN 6.1 decision 23; 2026-12-11 21:00 - 2026-12-12 02:35, this PC)
+
+All tests: games on one PC (`deploy.ps1 -MultiInstance`, instances 3 and 4 with their own
+guest copies `HadesOnline\Guest3` / `Guest4`), slot 2, private lobby / IP, host autopilot,
+guests `devdown "nodown=1 god=1 vote=random|host"`.
+
+### Defects found and fixed
+
+| Defect | Cause | Fix |
+|---|---|---|
+| Guests saw no boss in a boss room ("the same Fury twice standing", reported by the user: only the sisters' figures) | the guest destroyed the map's own boss unit when its room start set it up; the host's EnemySpawn named the same ObjectId, so the mirror pointed at a destroyed unit (`mirror unit 50002 name  at nil,nil`) | map units (ObjectId < 1000000) are kept for the host's mirror and destroyed only if no mirror takes them within 6 s; a mirror whose map unit is gone spawns a new one |
+| Guests activated both sisters' figures in every Fury fight and never removed them | the guest wrapper activated every figure of the room | the host sends its boss's `SupportAINames` with the EnemySpawn; the guest shows only those and removes them with the boss |
+| Guest camera stood still in boss rooms | the guest's BossIntro skipped the game's final `LockCamera` | the guest locks the camera on its hero |
+| Boss dialogue only on the host (user) | by design until now | `BossText` / `BossTextEnd`: the guest shows the host's set and closes it when the host's closes |
+| Host's boon god random instead of the door's god (online) | the coop fork set `ForceLootName = nil` when no per-player loot had been chosen | kept online |
+
+### Results
+
+| Check | Result |
+|---|---|
+| Player list, 2 and 4 players | top right on every PC: `P1 Player 150/150`, ... own line gold with `*`; votes next to the names while the doors are open |
+| Door vote, 4 players, a full Tartarus (13 rooms to A_PreBoss01) | every room: 4 votes, one drawn at random (e.g. `1:Hammer 2:Hammer 3:Obols 4:Obols` drew Hammer; `1:Artemis 2:Artemis 3:Chaos 4:Artemis` drew Chaos, the Chaos gate the guests spawned themselves, and all four went through) |
+| Per-player rewards, 4 players | each guest got its own 7 rewards (boons, hammer, Centaur hearts); Darkness, keys, gems and the shop the host's alone |
+| Independent boon options, 4 players, the same Ares room | host `AresRanged AresRush AresSecondary`; P2 `AresRanged AresRush AresSecondary`; P3 `AresRanged AresRush AresSecondary(Rare)`; P4 `AresRanged(Rare) AresSecondary AresWeapon(Rare)` - rolled on each PC from its own boons and its own offset |
+| Boss room, 4 players (jump to A_Boss02) | Alecto exists on all three guests (unit 510595), the host's dialogue `Fury2WinStreak02` on all three, closed on all three 3 s after the host's |
+| Lua errors | 0 on all four instances in every run |
+| Slot 1 | unchanged after every session |
+
+### Not verified
+
+- A boss fought to its end with 4 players (defeat dialogue, sisters' attacks on guests).
+- Real hands: a guest choosing a boon in the menu (the autopilot rolls the options and drops the reward).
+- Elysium and later (doors, rewards and bosses there), Styx temple doors.
+- Two or more PCs (all tests on one PC).

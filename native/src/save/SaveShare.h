@@ -51,6 +51,7 @@ std::filesystem::path SaveDir();
 
 constexpr const char *kGuestFolder = "HadesOnline";
 constexpr const char *kGuestBase = "Guest";
+std::string GuestBase();                    // "Guest" (dev instances 3 and 4: "Guest3", "Guest4")
 std::string GuestProfileName();             // "HadesOnline\Guest"
 std::string GuestSaveFileName();            // "HadesOnline\Guest.sav" (relative to SaveDir)
 std::filesystem::path GuestDir();           // <SaveDir>\HadesOnline
@@ -106,6 +107,12 @@ struct StoreInfo {
 // Writes the completed transfer of `slot` to the guest folder (Guest.sav,
 // Guest.sjson) and removes older guest files (Guest_Temp.sav, Guest.v.sav).
 bool StoreGuestSave(int slot, StoreInfo &info, std::string &error);
+// 0.6.0: the engine's side files of the guest copy (checkpoint marker Guest.v.sav and
+// its backup Guest.v.sav.bak - written on every InvalidateCheckpoint, i.e. any damage -,
+// the room checkpoint Guest_Temp.sav and its backups). Removed when a new copy is stored
+// and when the guest mode ends, so only Guest.sav / Guest.sjson and their .bak stay.
+// Returns the number of files removed.
+int RemoveGuestExtras(const std::string &why);
 // Guest protection on (from the moment this PC is the guest of a session):
 // remembers the engine's current profile (this PC's own) to put it back later.
 void BeginGuestMode();

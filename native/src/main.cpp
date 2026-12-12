@@ -357,6 +357,17 @@ __declspec(dllexport) void __cdecl HadesModLuaCreated(lua_State *L) {
         lua_pushnumber(Ls, ho::app::GiveUpBlocked());
         return 1;
     });
+    // 0.6.0: OnlineReturnToMainMenu(why) -> true if the engine goes back to the main menu
+    // at the start of the next frame (app/EngineFocus.h); OnlineReturnToMainMenu() with no
+    // argument -> the request state (0 none, 1 pending, 2 done, -1 not available).
+    lua_register(L, "OnlineReturnToMainMenu", [](lua_State *Ls) -> int {
+        if (lua_type(Ls, 1) == LUA_TSTRING) {
+            lua_pushboolean(Ls, ho::app::engine::RequestMainMenu(lua_tostring(Ls, 1)) ? 1 : 0);
+            return 1;
+        }
+        lua_pushnumber(Ls, ho::app::engine::MainMenuRequestState());
+        return 1;
+    });
     lua_register(L, "OnlineNativeTick", [](lua_State *Ls) -> int {
         const bool on = lua_toboolean(Ls, 1) != 0;
         if (on != gNativeTickEnabled)

@@ -1,5 +1,6 @@
 // Hades Online - MIT License, Copyright (c) Hades Online contributors
 #include "save/SaveShare.h"
+#include "app/Instance.h"
 
 #include <windows.h>
 
@@ -106,7 +107,13 @@ const Engine &GetEngine() { return gEngine; }
 void SetSaveDir(const std::filesystem::path &dir) { gSaveDir = dir; }
 std::filesystem::path SaveDir() { return gSaveDir; }
 
-std::string GuestProfileName() { return std::string(kGuestFolder) + "\\" + kGuestBase; }
+std::string GuestBase() {
+    // 0.6.0: dev-only games 3 and 4 on one PC (four-player tests) each keep their own copy;
+    // the first two (and every real PC) use "Guest" as before.
+    const int n = ho::instance::Number();
+    return n >= 3 ? std::string(kGuestBase) + std::to_string(n) : std::string(kGuestBase);
+}
+std::string GuestProfileName() { return std::string(kGuestFolder) + "\\" + GuestBase(); }
 std::string GuestSaveFileName() { return GuestProfileName() + ".sav"; }
 std::filesystem::path GuestDir() { return gSaveDir / kGuestFolder; }
 
@@ -276,6 +283,33 @@ HostStats GetHostStats() { return gHost; }
 
 Receiver &SlotReceiver(int slot) { return gReceivers[net::ValidSlot(slot) ? slot - 1 : 0]; }
 
+int RemoveGuestExtras(const std::string &why) {
+    if (gSaveDir.empty())
+        return 0;
+    std::error_code ec;
+    if (!std::filesystem::is_directory(GuestDir(), ec))
+        return 0;
+    const std::string vsav = Lower(GuestBase() + ".v.sav");
+    const std::string temp = Lower(GuestBase() + "_Temp.sav");
+    int removed = 0;
+    std::string names;
+    for (const auto &e : std::filesystem::directory_iterator(GuestDir(), ec)) {
+        if (!e.is_regular_file(ec))
+            continue;
+        const std::string name = ToUtf8(e.path().filename());
+        const std::string low = Lower(name);
+        if (low.rfind(vsav, 0) != 0 && low.rfind(temp, 0) != 0)
+            continue;
+        if (DeleteFileW(e.path().c_str())) {
+            ++removed;
+            names += (names.empty() ? "" : ", ") + name;
+        }
+    }
+    if (removed > 0)
+        Logf("[save] guest: removed %d side file(s) of the guest copy (%s): %s", removed, why.c_str(), names.c_str());
+    return removed;
+}
+
 bool StoreGuestSave(int slot, StoreInfo &info, std::string &error) {
     Receiver &r = SlotReceiver(slot);
     if (r.GetState() != Receiver::State::Complete) {
@@ -307,16 +341,13 @@ bool StoreGuestSave(int slot, StoreInfo &info, std::string &error) {
         }
     }
     const std::string merged = MergeOptions(sjson, r.CurrentOffer().options);
-    info.saveFile = GuestDir() / (std::string(kGuestBase) + ".sav");
-    info.optionsFile = GuestDir() / (std::string(kGuestBase) + ".sjson");
+    info.saveFile = GuestDir() / (GuestBase() + ".sav");
+    info.optionsFile = GuestDir() / (GuestBase() + ".sjson");
     info.baseProfile = base;
     info.size = r.Bytes().size();
     info.sha256 = r.CurrentOffer().sha256;
     // Earlier guest files: the engine must not see an older checkpoint next to the new copy.
-    for (const char *old : {"_Temp.sav", ".v.sav"}) {
-        const auto p = GuestDir() / (std::string(kGuestBase) + old);
-        DeleteFileW(p.c_str());
-    }
+    RemoveGuestExtras("a new copy is stored");
     if (!WriteFileAtomic(info.saveFile, r.Bytes().data(), r.Bytes().size(), error) ||
         !WriteFileAtomic(info.optionsFile, merged.data(), merged.size(), error)) {
         gGuest.lastError = error;
@@ -360,7 +391,7 @@ bool LoadGuestSave(std::string &error) {
         return false;
     }
     std::error_code ec;
-    if (!std::filesystem::is_regular_file(GuestDir() / (std::string(kGuestBase) + ".sav"), ec)) {
+    if (!std::filesystem::is_regular_file(GuestDir() / (GuestBase() + ".sav"), ec)) {
         error = "no stored guest save";
         return false;
     }
@@ -380,6 +411,7 @@ void EndGuestMode(const std::string &why) {
     if (gEngine.guestMode)
         gEngine.guestMode(false, gGuest.previousProfile);
     Logf("[save] guest mode OFF (%s): engine profile back to '%s'", why.c_str(), gGuest.previousProfile.c_str());
+    RemoveGuestExtras("guest mode off");
 }
 
 GuestStats GetGuestStats() { return gGuest; }

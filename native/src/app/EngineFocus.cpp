@@ -20,6 +20,8 @@
 
 #include <detours.h>
 
+#include <atomic>
+#include <cstdio>
 #include <cstring>
 
 #include "Log.h"
@@ -200,7 +202,59 @@ void __fastcall HookedPlayerHandleInput(void *player, float dt, void *handler) {
         RestoreMenu(menu);
 }
 
+// ---- back to the main menu (0.6.0) -------------------------------------------
+// Engine facts (EngineWin64s.dll disassembly): ScreenManager::GoToMainMenu(this):
+// returns at once if a LaunchScreen (0x2003) exists; with a MainMenuScreen
+// (0x20003) on the stack it only removes the screens above it; otherwise
+// AudioManager::Reset, World::Reset(true), new MainMenuScreen + AddScreen - the
+// same steps the pause menu's Give Up lambda takes after its SaveValidCheckpoint.
+using GoToMainMenuFn = void(__fastcall *)(void *screenManager);
+GoToMainMenuFn gGoToMainMenu = nullptr;
+std::atomic<int> gMenuRequest{0}; // 0 none, 1 pending, 2 done
+char gMenuWhy[160] = {};
+constexpr int kLoadScreenType = 0x4003, kLoadSaveScreenType = 0x10003, kLaunchScreenType = 0x2003,
+              kMainMenuScreenType = 0x20003;
+
+// No C++ objects in here (SEH). Returns 1 = called, 0 = not now (retry), -1 = fault.
+int TryGoToMainMenuUnsafe(void *sm) {
+    __try {
+        void **b = *reinterpret_cast<void ***>(static_cast<uint8_t *>(sm) + kSmScreensBegin);
+        void **e = *reinterpret_cast<void ***>(static_cast<uint8_t *>(sm) + kSmScreensEnd);
+        if (!b || e < b || e - b > 64)
+            return 0;
+        for (void **p = b; p < e; ++p) {
+            if (!*p)
+                continue;
+            const int t = ScreenType(*p);
+            if (t == kLoadScreenType || t == kLoadSaveScreenType || t == kLaunchScreenType)
+                return 0;
+            if (t == kMainMenuScreenType)
+                return 2; // already there
+        }
+        gGoToMainMenu(sm);
+        return 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
+void MenuPreUpdate(void *sm) {
+    if (gMenuRequest.load() != 1 || !gGoToMainMenu)
+        return;
+    const int r = TryGoToMainMenuUnsafe(sm);
+    if (r == 0)
+        return;
+    gMenuRequest = 2;
+    if (r == 1)
+        Logf("[focus] back to the main menu (%s): sgg::ScreenManager::GoToMainMenu called", gMenuWhy);
+    else if (r == 2)
+        Logf("[focus] back to the main menu (%s): the main menu is already open", gMenuWhy);
+    else
+        Logf("[focus] FAULT in sgg::ScreenManager::GoToMainMenu (%s)", gMenuWhy);
+}
+
 void __fastcall HookedScreenUpdate(void *self, float dt) {
+    MenuPreUpdate(self);
     PausePreUpdate(self);
     if (gPauseFaulted && !gPauseFaultLogged) {
         gPauseFaultLogged = true;
@@ -435,6 +489,9 @@ bool Install(SymbolResolver resolve) {
     }
     SetWindowActiveReader(&ReadWindowActive);
     SetHooked(true);
+    gGoToMainMenu = reinterpret_cast<GoToMainMenuFn>(resolve("sgg::ScreenManager::GoToMainMenu"));
+    if (!gGoToMainMenu)
+        Logf("[focus] sgg::ScreenManager::GoToMainMenu not found: a guest whose host left stays in its game");
     Logf("[focus] detour on sgg::ScreenManager::Update; RequireFocusToUpdate = %s, window active = %d: while an online "
          "session exists the game keeps running in the background",
          *gRequireFocus ? "true" : "false", ReadWindowActive());
@@ -479,5 +536,16 @@ bool Install(SymbolResolver resolve) {
          ReadMinimized());
     return true;
 }
+
+bool RequestMainMenu(const char *why) {
+    if (!gGoToMainMenu)
+        return false;
+    snprintf(gMenuWhy, sizeof(gMenuWhy), "%s", why ? why : "?");
+    gMenuRequest = 1;
+    Logf("[focus] back to the main menu requested (%s): at the start of the next frame", gMenuWhy);
+    return true;
+}
+
+int MainMenuRequestState() { return gGoToMainMenu ? gMenuRequest.load() : -1; }
 
 } // namespace ho::app::engine

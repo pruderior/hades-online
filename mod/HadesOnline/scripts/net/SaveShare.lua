@@ -115,6 +115,7 @@ local function OnTransferStatus(session, st, d)
 	if st.state == "receiving" then
 		if s.phase ~= "receiving" then
 			s.phase = "receiving"
+			s.hostLeft = nil
 			Save()
 		end
 		s.percent = st.percent
@@ -171,13 +172,31 @@ function SaveShare.GuestStatusText()
 	elseif p == "loading" or p == "loaded" then
 		return "Loading the host's save..."
 	elseif p == "failed" then
-		return "Error: " .. tostring(s.error) .. ". Press Back and Join again."
+		-- 0.6.0: the reason's first part only (the detail is in the log), the action on its own line
+		local short = tostring(s.error):match("^(.-):%s") or tostring(s.error)
+		return "Error: " .. short .. ".\nPress Back and Join again."
 	end
 	if s.error then
-		return "The host's save arrived damaged; asking the host again..."
+		return "The host's save arrived damaged.\nAsking the host again..."
+	end
+	if s.hostLeft then
+		return s.hostLeft .. "\nWaiting for the host to start again..."
 	end
 	-- 0.4.1: one short line (the page also lists up to 4 players under it)
 	return "Connected. Waiting for the host's save..."
+end
+
+-- 0.6.0: the host left its game while this guest played its save (SyncRoom). The
+-- copy is done with: the next "Start game" of the host sends a new save, which this
+-- PC takes like the first one (phase back to nothing; the page asks again).
+function SaveShare.GuestHostLeft(text)
+	s.phase = nil
+	s.tries = 0
+	s.error = nil
+	s.loadedId = nil
+	s.hostLeft = text or "The host left the game."
+	Save()
+	log("guest: the host left its game: the copy is closed; the next save of the host is taken again")
 end
 
 function SaveShare.GuestPhase()
@@ -238,6 +257,13 @@ end
 
 -- Session state changes (all Lua states).
 function SaveShare.OnSessionState(session, old, new)
+	-- 0.6.0: guest protection from the moment a join starts (not only once the save is
+	-- asked for): an exit before the save has loaded must not write this PC's own profile
+	-- files either (the engine's options write at exit left a ProfileN*.tmp behind).
+	if session.role == "guest" and not session.offlineTest and not SaveShare.inRun
+		and (new == "Connecting" or new == "Handshake" or new == "Connected") and type(OnlineGuestBegin) == "function" then
+		OnlineGuestBegin()
+	end
 	if new == "Connected" and session.role == "host" then
 		SaveShare.HostArm(true)
 	elseif new == "Idle" or new == "Error" then
@@ -245,7 +271,7 @@ function SaveShare.OnSessionState(session, old, new)
 		SaveShare.Clear("session " .. tostring(old) .. " -> " .. tostring(new))
 		-- Leaving the session at the main menu ends the guest mode (back to this
 		-- PC's own profile; nothing of the host's save is kept in use).
-		if new == "Idle" and not SaveShare.inRun then OnlineGuestEnd("left the session") end
+		if not SaveShare.inRun then OnlineGuestEnd("session " .. tostring(new)) end
 	elseif new == "Lost" and session.role == "guest" then
 		-- The copy stays in use until the main menu (see Online.lua); a new
 		-- session starts from scratch.

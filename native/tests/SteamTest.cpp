@@ -19,7 +19,9 @@
 
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -140,6 +142,206 @@ void TestSteamAbsent() {
     ho::steam::ResetLobbyForTest();
     ho::Logf("  ok: Steam absent: '%s'; Steam transport, lobby, invite, friends list fail cleanly; join requests",
              why.c_str());
+}
+
+// ---- 0.6.0 (hardening G): SteamTransport against a fake flat Steam API ----------
+// The transport's own network thread runs; the fake records every send it accepts and
+// refuses reliable sends with EResult 25 (send buffer full) while "full" is set for a
+// connection, as Steam did between two PCs with a 628 KB save (0.5.1 defect 1).
+namespace fakesteam {
+std::mutex mu;
+std::map<uint32_t, std::vector<uint8_t>> accepted; // connection -> first payload byte of each accepted reliable send
+std::map<uint32_t, int> refused25;
+std::map<uint32_t, int> capacity;                  // reliable sends still accepted before EResult 25 (-1 = unlimited)
+std::vector<uint32_t> closed;
+std::vector<uint32_t> sendsAfterClose;             // sends to a handle that was closed before
+uint32_t nextConn = 100;
+void *callback = nullptr;
+
+void SetIdentity(ho::steam::NetIdentity *self, uint64_t id) {
+    self->type = ho::steam::kIdentityTypeSteamID;
+    self->cbSize = 8;
+    self->steamId64 = id;
+}
+uint32_t ConnectP2P(void *, const ho::steam::NetIdentity *, int, int n, const ho::steam::NetConfigValue *opts) {
+    std::lock_guard lock(mu);
+    if (n > 0)
+        callback = opts[0].val.ptr;
+    const uint32_t c = nextConn++;
+    capacity[c] = -1;
+    return c;
+}
+bool CloseConnection(void *, uint32_t c, int, const char *, bool) {
+    std::lock_guard lock(mu);
+    closed.push_back(c);
+    return true;
+}
+bool CloseListen(void *, uint32_t) { return true; }
+int Send(void *, uint32_t c, const void *data, uint32_t size, int flags, int64_t *) {
+    std::lock_guard lock(mu);
+    for (uint32_t x : closed)
+        if (x == c)
+            sendsAfterClose.push_back(c);
+    if (!(flags & ho::steam::kSendReliableFlag))
+        return 1;
+    int &cap = capacity[c];
+    if (cap == 0) {
+        ++refused25[c];
+        return 25;
+    }
+    if (cap > 0)
+        --cap;
+    accepted[c].push_back(size ? static_cast<const uint8_t *>(data)[0] : 0);
+    return 1;
+}
+int Receive(void *, uint32_t, ho::steam::NetMessage **, int) { return 0; }
+void RunCallbacks(void *) {}
+
+void Status(uint32_t conn, int state) {
+    void *cb = nullptr;
+    {
+        std::lock_guard lock(mu);
+        cb = callback;
+    }
+    auto *p = new ho::steam::NetConnectionStatusChanged{};
+    p->conn = conn;
+    p->info.state = state;
+    p->info.identityRemote.type = ho::steam::kIdentityTypeSteamID;
+    p->info.identityRemote.steamId64 = 76561197960287930ull;
+    reinterpret_cast<void(__cdecl *)(ho::steam::NetConnectionStatusChanged *)>(cb)(p);
+    delete p;
+}
+} // namespace fakesteam
+
+bool WaitFor(const std::function<bool()> &cond, int ms) {
+    for (int i = 0; i < ms / 2; ++i) {
+        if (cond())
+            return true;
+        Sleep(2);
+    }
+    return cond();
+}
+
+void TestSteamTransportFake() {
+    using namespace fakesteam;
+    using ho::net::NetEvent;
+    ho::steam::Api api{};
+    api.Identity_SetSteamID64 = &SetIdentity;
+    api.Ns_ConnectP2P = &ConnectP2P;
+    api.Ns_CloseConnection = &CloseConnection;
+    api.Ns_CloseListenSocket = &CloseListen;
+    api.Ns_SendMessageToConnection = &Send;
+    api.Ns_ReceiveMessagesOnConnection = &Receive;
+    api.Ns_RunCallbacks = &RunCallbacks;
+    static int fakeSockets = 0;
+    ho::steam::UseApiForTest(api, &fakeSockets);
+    auto t = ho::net::CreateSteamTransport();
+    std::vector<NetEvent> ev;
+    auto connected = [&](uint32_t &peer) {
+        return WaitFor([&] {
+            t->Poll(ev);
+            for (auto &e : ev)
+                if (e.type == NetEvent::Type::Connected)
+                    peer = e.peer;
+            return peer != 0;
+        }, 2000);
+    };
+    // 1. backlog: 5 reliable sends fit, then EResult 25 until the buffer "drains"
+    bool ok = t->Connect("steam:76561197960287930", 0);
+    const uint32_t c1 = 100;
+    Status(c1, ho::steam::kConnConnected);
+    uint32_t peer1 = 0;
+    ok = ok && connected(peer1);
+    Check(ok && t->GetState() == ho::net::TransportState::Connected, "fake Steam: connected");
+    {
+        std::lock_guard lock(mu);
+        capacity[c1] = 5;
+    }
+    constexpr int kN = 21; // like the 21 save chunks
+    for (int i = 1; i <= kN; ++i) {
+        t->Send(ho::net::kAllPeers, 0, true, {static_cast<uint8_t>(i), 0, 0});
+        if (i % 4 == 0)
+            t->Send(ho::net::kAllPeers, 1, false, {0xEE}); // unreliable in between: never held
+    }
+    WaitFor([&] {
+        std::lock_guard lock(mu);
+        return refused25[c1] >= 1 && accepted[c1].size() == 5;
+    }, 1000);
+    Sleep(30);
+    size_t whileFull = 0;
+    int refusedWhileFull = 0;
+    {
+        std::lock_guard lock(mu);
+        whileFull = accepted[c1].size();
+        refusedWhileFull = refused25[c1];
+        capacity[c1] = 7; // some room: the oldest waiting ones go first
+    }
+    WaitFor([&] {
+        std::lock_guard lock(mu);
+        return accepted[c1].size() >= 12;
+    }, 1000);
+    Sleep(30);
+    {
+        std::lock_guard lock(mu);
+        capacity[c1] = -1; // drained
+    }
+    WaitFor([&] {
+        std::lock_guard lock(mu);
+        return accepted[c1].size() >= static_cast<size_t>(kN);
+    }, 2000);
+    std::string order;
+    bool inOrder = true;
+    {
+        std::lock_guard lock(mu);
+        for (size_t i = 0; i < accepted[c1].size(); ++i) {
+            order += (i ? "," : "") + std::to_string(accepted[c1][i]);
+            if (accepted[c1][i] != i + 1)
+                inOrder = false;
+        }
+        inOrder = inOrder && accepted[c1].size() == static_cast<size_t>(kN);
+    }
+    Check(whileFull == 5 && refusedWhileFull >= 1, "backlog: 5 sent, then held while Steam refuses with EResult 25");
+    Check(inOrder, "backlog: every reliable message sent exactly once, in order: " + order);
+    // 2. Close leaves no stale id: a new connection in the same transport gets the sends, the old handle none
+    t->Close();
+    Check(t->GetState() == ho::net::TransportState::Idle, "Close -> Idle");
+    ok = t->Connect("steam:76561197960287930", 0);
+    const uint32_t c2 = 101;
+    Status(c2, ho::steam::kConnConnected);
+    uint32_t peer2 = 0;
+    ev.clear();
+    ok = ok && connected(peer2);
+    for (int i = 1; i <= 3; ++i) {
+        t->Send(ho::net::kAllPeers, 0, true, {static_cast<uint8_t>(50 + i)});
+        t->Send(ho::net::kAllPeers, 1, false, {0xEE});
+    }
+    WaitFor([&] {
+        std::lock_guard lock(mu);
+        return accepted[c2].size() >= 3;
+    }, 1000);
+    Sleep(30);
+    size_t oldAfter = 0, newCount = 0, stale = 0;
+    bool closedOld = false;
+    {
+        std::lock_guard lock(mu);
+        oldAfter = accepted[c1].size();
+        newCount = accepted[c2].size();
+        stale = sendsAfterClose.size();
+        for (uint32_t x : closed)
+            if (x == c1)
+                closedOld = true;
+    }
+    Check(ok && closedOld && newCount == 3 && oldAfter == static_cast<size_t>(kN) && stale == 0,
+          "Close + new connection: old handle closed, " + std::to_string(stale) + " send(s) to it afterwards, new one got " +
+              std::to_string(newCount));
+    t->Close();
+    t.reset();
+    ho::steam::ResetForTest();
+    ho::Logf("  %s: SteamTransport with a fake Steam API: %d reliable messages, buffer full after 5 (EResult 25 x%d), "
+             "then room for 7, then drained: sent once each in order (%s); unreliable ones never held; after Close and a "
+             "new connection: %zu send(s) to the closed handle, %zu to the new one (peer ids %u then %u)",
+             inOrder && stale == 0 && newCount == 3 ? "ok" : "FAIL", kN, refusedWhileFull, order.c_str(), stale, newCount,
+             peer1, peer2);
 }
 
 // A child transport whose events the test injects and whose sends it records.
@@ -356,7 +558,21 @@ const char *kPure = R"LUA(
     eq(S.ChooseName(nil, "SteamAnna"), "SteamAnna", "no config name -> persona")
     eq(S.ChooseName("Player", nil), "Player", "no persona -> Player")
     eq(S.ChooseName("Player", ""), "Player", "empty persona -> Player")
-    eq(S.ChooseName("Player", "A very long Steam persona name here"), "A very long Steam pe", "persona cut to 20 bytes")
+    eq(S.ChooseName("Player", "A very long Steam persona name here"), "A very long Steam pe", "persona cut to 20 characters")
+    -- 0.6.0 (item D): a 9-character CJK name (27 bytes) is kept whole; longer names are cut
+    -- between whole UTF-8 characters (20 characters, at most 64 bytes)
+    local cjk9 = "\229\188\160\228\184\137\230\157\142\229\155\155\231\142\139\228\186\148\232\181\181\229\133\173\229\173\153"
+    eq(#cjk9, 27, "9 CJK characters are 27 bytes")
+    eq(S.CleanName(cjk9), cjk9, "9-character CJK name kept whole")
+    eq(S.ChooseName("Player", cjk9), cjk9, "9-character CJK persona kept whole")
+    local cjk25 = cjk9 .. cjk9 .. cjk9:sub(1, 21)
+    local cut = S.CleanName(cjk25)
+    eq(#cut, 60, "25 CJK characters cut to 20 characters (60 bytes)")
+    eq(cut, cjk25:sub(1, 60), "cut on a character boundary")
+    eq(S.CleanName("ab" .. cjk9 .. cjk9 .. cjk9), ("ab" .. cjk9 .. cjk9):sub(1, 2 + 18 * 3), "mixed: 2 ASCII + 18 CJK = 20 characters")
+    local emoji = string.rep("\240\159\152\128", 20) -- 20 four-byte characters = 80 bytes
+    eq(#S.CleanName(emoji), 64, "4-byte characters: at most 64 bytes, whole characters")
+    eq(S.CleanName("abc\228\184"), "abc", "a truncated character at the end is dropped")
     eq(S.ChooseName(" Player ", "X"), "X", "spaces around the default")
     eq(S.CompareVersions("0.5.0", "0.4.1"), 1, "0.5.0 > 0.4.1")
     eq(S.CompareVersions("0.4.10", "0.4.9"), 1, "0.4.10 > 0.4.9")
@@ -394,7 +610,7 @@ const char *kPure = R"LUA(
 const char *kCompositeSession = R"LUA(
     local h = Session.new{ slot = 2, tag = "host", stashKey = false }
     local g = Session.new{ slot = 3, tag = "guest", stashKey = false }
-    h:Host(27041, "127.0.0.1")
+    h:Host(39141, "127.0.0.1")
     local ti = OnlineTransportInfo(2)
     if ti.kind ~= "composite" or not ti.enet.hosting or ti.steam.hosting then
         return false, "transport info: " .. tostring(ti.kind) .. " enet " .. tostring(ti.enet and ti.enet.hosting)
@@ -404,13 +620,13 @@ const char *kCompositeSession = R"LUA(
     local noSteamText = h:StatusText()
     h.bindAddr = "127.0.0.1"
     -- a forced Steam listen fails without Steam, ENet still hosts
-    local ok4 = OnlineHost(27042, 4, "127.0.0.1", true)
+    local ok4 = OnlineHost(39142, 4, "127.0.0.1", true)
     local t4 = OnlineTransportInfo(4)
     OnlineDisconnect(4)
     if not ok4 or not t4.enet.hosting or t4.steam.hosting or not tostring(t4.steam.error):find("Steam not available", 1, true) then
         return false, "forced steam host: " .. tostring(ok4) .. " " .. tostring(t4.steam and t4.steam.error)
     end
-    g:Join("127.0.0.1", 27041)
+    g:Join("127.0.0.1", 39141)
     if not pump({ h, g }, 4000, function() return h:IsConnected() and g:IsConnected() end) then
         return false, "not connected over the composite: " .. h.state .. "/" .. g.state
     end
@@ -424,7 +640,7 @@ const char *kCompositeSession = R"LUA(
     s:Join("steam:76561197960287930")
     local errText = s:StatusText()
     h:Leave() s:Leave()
-    if not noSteamText:find("No Steam: IP join only (UDP 27041)", 1, true) then return false, noSteamText end
+    if not noSteamText:find("No Steam: IP join only (UDP 39141)", 1, true) then return false, noSteamText end
     if h.state ~= "Idle" or not afterText:find("Hosting (0 guests): last player left", 1, true) then return false, afterText end
     if s.state ~= "Idle" or not errText:find("no Steam on this PC", 1, true) then return false, errText end
     return true, string.format("composite: ENet hosts, Steam child off for a loopback bind; forced Steam host -> ENet "
@@ -439,17 +655,17 @@ const char *kZeroGuests = R"LUA(
     local h = Session.new{ slot = 2, tag = "host", stashKey = false }
     local changes = {}
     h.onStateChanged = function(_, old, new) changes[#changes + 1] = old .. ">" .. new end
-    h:Host(27043, "127.0.0.1")
+    h:Host(39143, "127.0.0.1")
     if h.state ~= "Hosting" or h:PlayerCount() ~= 1 then return false, "host " .. h.state end
     pump({ h }, 300)
     local t0 = h:StatusText()
     local g = Session.new{ slot = 3, tag = "guest", stashKey = false }
-    g:Join("127.0.0.1", 27043)
+    g:Join("127.0.0.1", 39143)
     if not pump({ h, g }, 4000, function() return h:IsConnected() and g:IsConnected() end) then return false, "join 1" end
     g:Leave("quit")
     pump({ h }, 3000, function() return h.state == "Hosting" end)
     local t1 = h:StatusText()
-    g:Join("127.0.0.1", 27043)
+    g:Join("127.0.0.1", 39143)
     if not pump({ h, g }, 4000, function() return h:IsConnected() and g:IsConnected() end) then return false, "join 2" end
     -- the guest's connection drops without a Bye
     OnlineDisconnect(3)
@@ -457,7 +673,7 @@ const char *kZeroGuests = R"LUA(
     pump({ h }, 4000, function() return h.state == "Hosting" end)
     local t2 = h:StatusText()
     local lost = h.state
-    g:Join("127.0.0.1", 27043)
+    g:Join("127.0.0.1", 39143)
     local ok3 = pump({ h, g }, 4000, function() return h:IsConnected() and g:IsConnected() end)
     h:Leave() g:Leave()
     local seq = table.concat(changes, " ")
@@ -466,7 +682,7 @@ const char *kZeroGuests = R"LUA(
         t1:gsub("\n", " / "), t2:gsub("\n", " / "))
 )LUA";
 
-// 0.4.1 <-> 0.6.0-dev over IP with the real 0.4.1 Session.lua (dist\HadesOnline-0.4.1):
+// 0.4.1 <-> 0.6.0 over IP with the real 0.4.1 Session.lua (dist\HadesOnline-0.4.1):
 // protocol 6 (M2) no longer talks to protocol 5, in both directions, with the
 // version-mismatch text (0.5.0 accepted 0.4.1 through its 0.4.1-compatible Hello).
 const char *kInterop041 = R"LUA(
@@ -478,8 +694,8 @@ const char *kInterop041 = R"LUA(
     -- 0.4.1 host, new guest
     local h = Old.new{ slot = 2, tag = "0.4.1 host", stashKey = false, info = oldInfo }
     local g = Session.new{ slot = 3, tag = "new guest", stashKey = false }
-    h:Host(27044, "127.0.0.1")
-    g:Join("127.0.0.1", 27044)
+    h:Host(39144, "127.0.0.1")
+    g:Join("127.0.0.1", 39144)
     pump({ h, g }, 6000, function() return g.state == "Error" or (h:IsConnected() and g:IsConnected()) end)
     local ok1 = g.state == "Error" and not h:IsConnected() and tostring(g.error):find("protocol mismatch", 1, true) ~= nil
     out[#out + 1] = string.format("0.4.1 host %s / new guest %s ('%s'; host refusal '%s')", h.state, g.state,
@@ -488,8 +704,8 @@ const char *kInterop041 = R"LUA(
     -- new host, 0.4.1 guest
     local H = Session.new{ slot = 2, tag = "new host", stashKey = false }
     local G = Old.new{ slot = 3, tag = "0.4.1 guest", stashKey = false, info = oldInfo }
-    H:Host(27045, "127.0.0.1")
-    G:Join("127.0.0.1", 27045)
+    H:Host(39145, "127.0.0.1")
+    G:Join("127.0.0.1", 39145)
     pump({ H, G }, 6000, function() return G.state == "Error" or (H:IsConnected() and G:IsConnected()) end)
     local ok2 = G.state == "Error" and not H:IsConnected() and tostring(H.lastRefusal):find("protocol mismatch", 1, true) ~= nil
     out[#out + 1] = string.format("new host %s / 0.4.1 guest %s ('%s'; host refusal '%s')", H.state, G.state,
@@ -509,6 +725,7 @@ void TestSteam(const std::string &sessionLuaPath) {
     TestParsing();
     TestGate();
     TestSteamAbsent();
+    TestSteamTransportFake();
     TestComposite();
     TestFocusProbe();
 
@@ -545,8 +762,8 @@ void TestSteam(const std::string &sessionLuaPath) {
             } else {
                 const bool ok = lua_toboolean(L, -2) != 0;
                 const char *msg = lua_tostring(L, -1);
-                Check(ok, std::string("0.4.1 <-> 0.6.0-dev over IP refused: ") + (msg ? msg : ""));
-                ho::Logf("  %s: 0.4.1 <-> 0.6.0-dev over IP refused (real 0.4.1 Session.lua): %s", ok ? "ok" : "FAIL",
+                Check(ok, std::string("0.4.1 <-> 0.6.0 over IP refused: ") + (msg ? msg : ""));
+                ho::Logf("  %s: 0.4.1 <-> 0.6.0 over IP refused (real 0.4.1 Session.lua): %s", ok ? "ok" : "FAIL",
                          msg ? msg : "");
             }
             lua_settop(L, 0);

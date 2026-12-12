@@ -18,6 +18,7 @@
 // The shim table (lua/LuaApi.h) is bound to the real Lua 5.2 library here; in
 // the game the same table is bound to the engine's Lua by PDB symbol.
 // Usage: net_selftest.exe [path\to\SelfTest.lua]
+#include <winsock2.h>
 #include <windows.h>
 
 #include <lua.hpp>
@@ -276,20 +277,20 @@ bool WaitFor(ho::net::ITransport &t, std::vector<ho::net::NetEvent> &log, ho::ne
 }
 
 void TestTransport() {
-    ho::Log::Write("[2] ENet transport on 127.0.0.1:27017");
+    ho::Log::Write("[2] ENet transport on 127.0.0.1:39117");
     using namespace ho::net;
     auto host = CreateEnetTransport();
     auto client = CreateEnetTransport();
     std::vector<NetEvent> hostLog, clientLog;
 
-    Check(host->Host(27017, 4, "127.0.0.1"), "host on 27017: " + host->GetLastError());
+    Check(host->Host(39117, 4, "127.0.0.1"), "host on 39117: " + host->GetLastError());
     {
         auto clash = CreateEnetTransport();
-        Check(!clash->Host(27017, 4, "127.0.0.1"), "second host on the same port must fail");
+        Check(!clash->Host(39117, 4, "127.0.0.1"), "second host on the same port must fail");
         ho::Logf("  ok: second Host() on the same port fails: %s", clash->GetLastError().c_str());
     }
     const ULONGLONG t0 = GetTickCount64();
-    Check(client->Connect("127.0.0.1", 27017), "connect: " + client->GetLastError());
+    Check(client->Connect("127.0.0.1", 39117), "connect: " + client->GetLastError());
     NetEvent hostConn, clientConn;
     Check(WaitFor(*host, hostLog, NetEvent::Type::Connected, 3000, &hostConn), "host sees connect");
     Check(WaitFor(*client, clientLog, NetEvent::Type::Connected, 3000, &clientConn), "client sees connect");
@@ -340,7 +341,7 @@ void TestTransport() {
 
     // connecting to a port nobody listens on must end up "disconnected"
     auto lonely = CreateEnetTransport();
-    lonely->Connect("127.0.0.1", 27018);
+    lonely->Connect("127.0.0.1", 39118);
     const ULONGLONG d2 = GetTickCount64() + 8000;
     while (lonely->GetState() == TransportState::Connecting && GetTickCount64() < d2)
         Sleep(10);
@@ -379,8 +380,8 @@ void TestQueuePolicy() {
     {
         auto host = CreateEnetTransport(20);
         auto client = CreateEnetTransport();
-        Check(host->Host(27033, 2, "127.0.0.1"), "queue test host");
-        Check(client->Connect("127.0.0.1", 27033), "queue test connect");
+        Check(host->Host(39133, 2, "127.0.0.1"), "queue test host");
+        Check(client->Connect("127.0.0.1", 39133), "queue test connect");
         const ULONGLONG d = GetTickCount64() + 3000;
         while (GetTickCount64() < d && client->GetState() != TransportState::Connected)
             Sleep(2);
@@ -523,6 +524,27 @@ int main(int argc, char **argv) {
     cfg.gameBuild = "scripts-test";
     ho::lua::SetConfig(cfg);
 
+    // 0.6.0 (hardening F): the tests bind UDP 127.0.0.1:39117-39152. Until 0.6.0 they used
+    // 27017-27052, inside the Steam client's own range (27015-27036: game traffic, Remote Play):
+    // with Steam running (and a game hosting) one of them could be taken and a test failed.
+    // Say which test port is taken by another program, if any (the test that needs it fails).
+    {
+        WSADATA wsa;
+        WSAStartup(MAKEWORD(2, 2), &wsa);
+        std::string busy;
+        for (int port = 39117; port <= 39152; ++port) {
+            SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+            sockaddr_in a{};
+            a.sin_family = AF_INET;
+            a.sin_port = htons(static_cast<u_short>(port));
+            a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            if (s != INVALID_SOCKET && bind(s, reinterpret_cast<sockaddr *>(&a), sizeof(a)) != 0)
+                busy += (busy.empty() ? "" : ",") + std::to_string(port);
+            if (s != INVALID_SOCKET)
+                closesocket(s);
+        }
+        ho::Logf("[0] test ports UDP 127.0.0.1:39117-39152: %s", busy.empty() ? "all free" : ("IN USE by another program: " + busy).c_str());
+    }
     TestShim();
     TestCodec();
     TestTransport();

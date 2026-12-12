@@ -131,9 +131,25 @@ end
 local Track = {}
 Track.__index = Track
 
--- max: samples kept; extrapMs: how far Sample may run past the newest sample.
-function EnemyLogic.NewTrack(max, extrapMs)
-	return setmetatable({ s = {}, max = max or 10, extrapMs = extrapMs or 100 }, Track)
+-- 0.6.0: two consecutive samples further apart than this are a jump (a teleport,
+-- a blink, a boss leaping off screen): Sample does not interpolate across it (the
+-- position changes at once at the later sample) and does not extrapolate from it.
+EnemyLogic.JUMP_DISTANCE = 200
+
+-- max: samples kept; extrapMs: how far Sample may run past the newest sample;
+-- jump: the jump distance (default EnemyLogic.JUMP_DISTANCE).
+function EnemyLogic.NewTrack(max, extrapMs, jump)
+	return setmetatable({ s = {}, max = max or 10, extrapMs = extrapMs or 100, jump = jump or EnemyLogic.JUMP_DISTANCE,
+		jumps = 0 }, Track)
+end
+
+local function MarkJump(self, i)
+	local s = self.s
+	local cur, prev = s[i], s[i - 1]
+	if not cur then return end
+	local was = cur.jump
+	cur.jump = prev ~= nil and ((cur.x - prev.x) ^ 2 + (cur.y - prev.y) ^ 2) > self.jump * self.jump or nil
+	if cur.jump and not was then self.jumps = self.jumps + 1 end
 end
 
 -- Adds a sample (t in ms). Out-of-order samples are inserted in place; a sample
@@ -144,10 +160,15 @@ function Track:Push(t, x, y, a)
 	while i >= 1 and s[i].t > t do i = i - 1 end
 	if i >= 1 and s[i].t == t then
 		s[i].x, s[i].y, s[i].a = x, y, a
+		MarkJump(self, i)
+		MarkJump(self, i + 1)
 		return
 	end
 	table.insert(s, i + 1, { t = t, x = x, y = y, a = a })
+	MarkJump(self, i + 1)
+	MarkJump(self, i + 2)
 	while #s > self.max do table.remove(s, 1) end
+	if s[1] then s[1].jump = nil end
 end
 
 function Track:Newest() return self.s[#self.s] end
@@ -166,11 +187,17 @@ function Track:Sample(t)
 		local b = s[i]
 		if t <= b.t then
 			local a = s[i - 1]
+			if b.jump then
+				-- no interpolation across a jump: the earlier position until the later sample's time
+				if t < b.t then return a.x, a.y, a.a, "jumpwait" end
+				return b.x, b.y, b.a, "jump"
+			end
 			local f = (t - a.t) / (b.t - a.t)
 			return a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, lerpAngle(a.a, b.a, f), "interp"
 		end
 	end
 	local last = s[n]
+	if last.jump then return last.x, last.y, last.a, "hold" end
 	if n >= 2 and t - last.t <= self.extrapMs then
 		local prev = s[n - 1]
 		local dt = last.t - prev.t
@@ -180,6 +207,26 @@ function Track:Sample(t)
 		end
 	end
 	return last.x, last.y, last.a, "hold"
+end
+
+---------------------------------------------------------------- mirror correction
+
+-- 0.6.0: what a mirror does with its distance `err` to the interpolated position
+-- (SyncEnemy.MoveMirror). Returns action, residual error after this frame's correction:
+--   "snap"  err > snap (or a jump in the stream and err > deadband): teleport there;
+--   "walk"  err > deadband: engine locomotion toward it; above pull also 30% closer;
+--   "stop"  err < stop while walking; "none" otherwise.
+EnemyLogic.MOVE = { deadband = 30, pull = 60, stop = 12, snap = 150 }
+
+function EnemyLogic.MoveAction(err, moving, jumped, cfg)
+	cfg = cfg or EnemyLogic.MOVE
+	if err > cfg.snap or (jumped and err > cfg.deadband) then return "snap", 0 end
+	if err > cfg.deadband then
+		if err > cfg.pull then return "pull", err * 0.7 end
+		return "walk", err
+	end
+	if moving and err < cfg.stop then return "stop", err end
+	return "none", err
 end
 
 ---------------------------------------------------------------- clock

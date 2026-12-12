@@ -49,7 +49,7 @@
 #                            game start on this PC (hd.ps1 start -Instance 2); it is guest-only and reads <name>.2.flag:
 #                            -Instance2MenuTest = menutest.2.flag "join" (instance 2 opens the Online page and joins
 #                            127.0.0.1), -Instance2Diag = diag.2.flag)
-#              [-Autopilot "rooms=5 runs=2 die=1 start=8"] [-Instance2DevDown "room=2 delay=6 weapon=SwordWeapon gates=1"]
+#              [-Autopilot "rooms=5 runs=2 die=1 start=8 jump=A_Boss01"] [-Instance2DevDown "room=2 delay=6 weapon=SwordWeapon gates=1"]
 #                            (M2 stage 1 dev, scripts/net/DevAutopilot.lua: autopilot.flag drives the host through
 #                            runs - StartOver, Kill() the required enemies, remove the reward, use a door, KillHero
 #                            after N rooms; devdown.2.flag: the guest instance downs its hero in the Nth followed room,
@@ -125,7 +125,7 @@ param(
     [switch]$MultiInstance,
     [switch]$Instance2MenuTest,
     [AllowEmptyString()][string]$Instance2Diag = $null,
-    [ValidatePattern('^[a-z0-9= ]*$')]
+    [ValidatePattern('^[A-Za-z0-9_=@ ]*$')]
     [string]$Autopilot = '',
     [ValidatePattern('^[a-z0-9= ]*$')]
     [string]$Instance2DevDown = '',

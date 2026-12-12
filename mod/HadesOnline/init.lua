@@ -69,6 +69,9 @@ local function Load()
 		-- M2 stage 2 (decisions 21, 22): enemy mirroring.
 		local SyncEnemy = ModRequire "scripts/net/SyncEnemy.lua"
 		SyncEnemy.Init(SyncRoom, SyncHero)
+		-- 0.6.0 (M3 part 1): player list, door vote, per-player room rewards.
+		local SyncParty = ModRequire "scripts/net/SyncParty.lua"
+		SyncParty.Init(SyncRoom, SyncHero)
 		-- Dev switches autopilot.flag / devdown.flag (one-PC tests only).
 		local DevAutopilot = ModRequire "scripts/net/DevAutopilot.lua"
 		DevAutopilot.Init()

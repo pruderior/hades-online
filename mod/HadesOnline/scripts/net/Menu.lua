@@ -96,8 +96,29 @@ local function SetStatus(text)
 		return
 	end
 	s.lastText = text
-	s.status:SetText(WrapText(text))
+	-- 0.6.0: one text box per line (a box with three or more lines drew its lines over each other)
+	local lines = {}
+	for line in (Menu.FitStatus(text) .. "\n"):gmatch("(.-)\n") do lines[#lines + 1] = line end
+	for i, box in ipairs(s.statusLines) do box:SetText(lines[i] or "") end
 	OnlineLog("[menu] status: " .. text)
+end
+
+-- 0.6.0: the status has STATUS_LINES text boxes above the player list (a longer text
+-- was drawn over the players and the buttons). Longer texts are cut
+-- with "..." (the whole text is in HadesOnline.log).
+local STATUS_LINES = 4
+Menu.STATUS_LINES = STATUS_LINES
+
+function Menu.FitStatus(text)
+	local lines = {}
+	for line in (WrapText(text) .. "\n"):gmatch("(.-)\n") do lines[#lines + 1] = line end
+	if #lines > STATUS_LINES then
+		local last = lines[STATUS_LINES]
+		if #last > WRAP_COLUMNS - 3 then last = last:sub(1, WRAP_COLUMNS - 3):gsub("[\128-\191]+$", ""):gsub("[\192-\255]$", "") end
+		lines[STATUS_LINES] = last .. "..."
+		for i = #lines, STATUS_LINES + 1, -1 do lines[i] = nil end
+	end
+	return table.concat(lines, "\n")
 end
 
 local function Proceed()
@@ -405,6 +426,11 @@ function Menu.OpenPage(name)
 
 	local status = CreateGUIComponentTextBox(menu)
 	menu:AddReflection("mMessageText", status)
+	local statusLines = { status }
+	for i = 2, STATUS_LINES do
+		statusLines[i] = CreateGUIComponentTextBox(menu)
+		menu:AddReflection("mMessage" .. i .. "Text", statusLines[i])
+	end
 	local playerBoxes = {}
 	for i = 1, PLAYER_LINES do
 		playerBoxes[i] = CreateGUIComponentTextBox(menu)
@@ -514,7 +540,7 @@ function Menu.OpenPage(name)
 	local defs = dev and "OnlineMenuScreenDev.sjson" or "OnlineMenuScreen.sjson"
 	menu:LoadDefenitions("../Mods/HadesOnline/scripts/net/" .. defs)
 
-	Menu.screen = { menu = menu, status = status, players = playerBoxes, playerTexts = {}, proceeded = false, lastText = nil,
+	Menu.screen = { menu = menu, status = status, statusLines = statusLines, players = playerBoxes, playerTexts = {}, proceeded = false, lastText = nil,
 		hostBtn = hostBtn, joinBtn = joinBtn, friendBtns = friendBtns, btnTexts = {}, friends = {}, friendsAt = 0 }
 	Menu.notice = nil
 	-- A session that is still connected from before (e.g. back from a run) stays;
@@ -548,8 +574,24 @@ Online.Deferred.WhenDefined("main menu hook", { "OnMenuOpened" }, function()
 		function(triggerArgs)
 			Online.Ticker.Install("main menu opened")
 			Online.Ticker.EnableNative("main menu opened")
+			-- 0.6.0: a guest whose host left came back here (SyncRoom.HostGone): open
+			-- the Online page by itself once the main menu has settled.
+			if OnlineUnstash("HadesOnline.HostGone") then
+				Menu.hostGoneOpenAt = OnlineTimeMs() + 1500
+			end
 		end
 	}
+end)
+
+-- 0.6.0: see above (ticker; also runs at the main menu through the native tick)
+Online.Ticker.Add("menu: host gone", function()
+	if not Menu.hostGoneOpenAt or OnlineTimeMs() < Menu.hostGoneOpenAt then return end
+	Menu.hostGoneOpenAt = nil
+	local hg = OnlineUnstash("HadesOnline.HostGone")
+	OnlineStash("HadesOnline.HostGone", nil)
+	OnlineLog(string.format("[menu] back at the main menu after '%s' (%s); session %s: opening the Online page",
+		tostring(hg and hg.text), tostring(hg and hg.why), tostring(Online.Session.state)))
+	if not Menu.screen then Menu.OpenPage("the host left") end
 end)
 
 -- Dev switch steamtest.flag: the one-PC Steam self-test at the main menu.

@@ -21,6 +21,10 @@
 --   called (the guest's downed rule must catch it). "weapon=SwordWeapon": in the
 --   courtyard, pick up that weapon kit once (PickupWeaponKit, what the rack does).
 --
+--   autopilot.flag "jump=A_Boss01": the first exit door of the run leads straight to that room
+--     (any RoomData name, e.g. A_PreBoss01, A_Boss02); no Kill() in that room. The weapon is the
+--     sword unless "weapon=<Name>" (or "weapon=none": the one the save has).
+--
 -- M2 stage 2 (enemy mirroring) additions:
 --   autopilot.flag "mode=fight": in a run room the host's hero FIGHTS instead of
 --     Kill(): every 0.3 s it stands ~130 units from the nearest live enemy, faces
@@ -56,12 +60,27 @@ local P = {
 	start = num(pilot, "start", 8),
 	mode = pilot and pilot:match("mode=(%a+)") or "kill", god = num(pilot, "god", 0) == 1,
 	timeout = num(pilot, "timeout", 150), kill = num(pilot, "kill", 1) == 1,
-	weapon = pilot and pilot:match("weapon=(%w+)") or nil,
+	-- 0.6.0: the sword unless weapon= says otherwise (a save's bow fights slowly and badly)
+	weapon = pilot and pilot:match("weapon=(%w+)") or "SwordWeapon",
 	downat = num(pilot, "hostdown", -1), alldownat = num(pilot, "alldown", -1),
+	-- 0.6.0: "jump=A_Boss01": the first exit door of the run leads straight to that room
+	-- (the game's own CreateRoom + AssignRoomToExitDoor, as its debug key "Force Next Room"
+	-- does); in that room the autopilot never Kill()s (mode kill = stand still there).
+	jump = pilot and pilot:match("jump=([%w_]+)") or nil,
 }
+if P.weapon == "none" then P.weapon = nil end
+-- 0.6.0 hardening: autopilot "elite=HeavyMeleeElite@2" spawns one elite enemy of that type with
+-- the game's own SpawnUnit + SetupEnemyObject (an elite attribute put into the room's list
+-- first, "Blink" if eligible) 8 s into the encounter of run room 2; devdown "keys=1" logs this
+-- PC's control presses (Attack1 = Cast, Attack2 = Attack, Attack3 = Special, Rush = Dash), its
+-- cast ammo and the ammo lodged in mirrors.
+P.elite, P.eliteRoom = (pilot and pilot:match("elite=(%w+)")), tonumber(pilot and pilot:match("elite=%w+@(%d+)")) or 2
 local D = { room = num(down, "room", 2), delay = num(down, "delay", 6), done = num(down, "nodown", 0) == 1,
 	fight = num(down, "fight", 0) == 1, approach = num(down, "approach", 0) == 1, god = num(down, "god", 0) == 1,
-	followDown = num(down, "dieonhostdown", 0) == 1, dieRoom = num(down, "dieroom", 1) }
+	followDown = num(down, "dieonhostdown", 0) == 1, dieRoom = num(down, "dieroom", 1),
+	-- 0.6.0: "vote=host|random": when the doors open the guest drops its own room reward (not
+	-- taken) and votes the door the host voted (once it has) or a random one
+	vote = down and down:match("vote=(%a+)") or nil }
 local GOD_FLAG = "HadesOnlineDevGod"
 local RUNS_STASH = "HadesOnline.devAutopilotRuns"
 
@@ -93,7 +112,7 @@ local function DoorScore(door)
 		return nil
 	end
 	-- stage 2: mode fight / idle goes on to the boss (out of scope, reported); mode kill never does
-	if P.mode == "kill" and (name:find("Boss") or door.ForceRoomName == "D_Boss01") then return nil end
+	if P.mode == "kill" and (name:find("^%a_Boss") or door.ForceRoomName == "D_Boss01") then return nil end
 	if CheckSpecialDoorRequirement and CheckSpecialDoorRequirement(door) ~= nil then return nil end
 	for _, n in ipairs(NONCOMBAT) do
 		if name:find(n) then return 2 end
@@ -207,18 +226,58 @@ local function GodOn(hero, why)
 	end
 end
 
+local function SpawnElite(map)
+	local name = P.elite
+	local data = EnemyData and EnemyData[name]
+	local hero = CurrentRun and CurrentRun.Hero
+	if not data or not hero or not hero.ObjectId then
+		log("%s: elite=%s: no such enemy (or no hero)", map, tostring(name))
+		return
+	end
+	local room = CurrentRun.CurrentRoom
+	room.EliteAttributes = room.EliteAttributes or {}
+	if not room.EliteAttributes[name] then
+		local pick
+		for _, a in ipairs(data.EliteAttributeOptions or {}) do
+			if data.EliteAttributeData and data.EliteAttributeData[a] and IsEliteAttributeEligible(data, a) then
+				if a == "Blink" then pick = a break end
+				pick = pick or a
+			end
+		end
+		room.EliteAttributes[name] = pick and { pick } or {}
+	end
+	local id = SpawnUnit({ Name = name, Group = "Standing", DestinationId = hero.ObjectId, OffsetX = 350, OffsetY = 0,
+		ForceToValidLocation = true, DoActivatePresentation = true })
+	local e = DeepCopyTable(data)
+	e.ObjectId = id
+	SetupEnemyObject(e, CurrentRun, {})
+	log("%s: elite=%s: spawned unit %s with the game's SpawnUnit + SetupEnemyObject: elite attributes [%s], health %s, "
+		.. "armour %s (dev switch)", map, name, tostring(id), table.concat(e.EliteAttributes or {}, ","), tostring(e.Health),
+		tostring(e.HealthBuffer))
+end
+
 local function RunRoom(gen, map)
 	wait(4)
+	local eliteDone = false
 	if P.god then GodOn(CurrentRun and CurrentRun.Hero, map) end
 	local t, moved, lastStatus, released, completedFor = 0, false, 0, false, 0
 	local fightUntil = P.timeout
 	local downDone, encFor = false, 0
+	-- the room jump= leads to: no Kill() there (mode kill stands still; mode fight fights and
+	-- never Kill()s after the timeout), so the room can be watched as it plays
+	local mode = P.mode
+	local target = P.jump ~= nil and map == P.jump
+	if target then
+		if mode == "kill" then mode = "idle" end
+		fightUntil = math.huge
+		log("%s: jump target reached: mode %s, no Kill() in this room", map, mode)
+	end
 	while Current(gen) and t < 300 do
 		local room = CurrentRun and CurrentRun.CurrentRoom
 		local enc = room and room.Encounter
 		local killed = 0
 		local fighting = false
-		if P.mode == "fight" and t < fightUntil then
+		if mode == "fight" and t < fightUntil then
 			-- 0.3 s steps for one second
 			for _ = 1, 3 do
 				if not Current(gen) then return end
@@ -226,7 +285,7 @@ local function RunRoom(gen, map)
 				wait(0.3)
 			end
 			fighting = true
-		elseif P.mode == "kill" or (P.kill and t >= fightUntil) then
+		elseif mode == "kill" or (mode ~= "idle" and P.kill and t >= fightUntil) then
 			for id, enemy in pairs(RequiredKillEnemies or {}) do
 				if not enemy.IsDead then
 					killed = killed + 1
@@ -259,6 +318,8 @@ local function RunRoom(gen, map)
 			if completedFor == 3 then
 				local names = {}
 				for id, obj in pairs(ActivatedObjects or {}) do
+					-- 0.6.0: roll a boon's options first (SyncParty logs them: per-player rewards)
+					if obj and type(obj.Name) == "string" and LootData and LootData[obj.Name] then pcall(SetTraitsOnLoot, obj) end
 					names[#names + 1] = tostring(obj and obj.Name) .. "(" .. tostring(id) .. ")"
 					pcall(Destroy, { Id = id })
 					ActivatedObjects[id] = nil
@@ -281,6 +342,15 @@ local function RunRoom(gen, map)
 				KillHero(hero, {})
 			end
 		end
+		if P.elite and not eliteDone and st.roomsInRun >= P.eliteRoom and enc and enc.InProgress and t >= 8 then
+			eliteDone = true
+			if OnlineUnstash("HadesOnline.devEliteDone") then P.elite = nil end
+			if P.elite then
+				OnlineStash("HadesOnline.devEliteDone", true)
+				local ok, err = pcall(SpawnElite, map)
+				if not ok then log("%s: elite spawn failed: %s", map, tostring(err)) end
+			end
+		end
 		if not moved and t >= 2 and killed == 0 and not (room and room.ExitsUnlocked) then
 			moved = true
 			MoveToEncounterStart(map)
@@ -301,9 +371,19 @@ local function RunRoom(gen, map)
 		-- a door that never becomes ready (seen in a shop): after 40 s with open exits, any door with a room
 		if room and room.ExitsUnlocked and not best and t >= 40 then
 			for _, door in pairs(OfferedExitDoors or {}) do
-				if door.Room and (P.mode ~= "kill" or not (door.Room.Name or ""):find("Boss")) then best = door break end
+				if door.Room and (P.mode ~= "kill" or not (door.Room.Name or ""):find("^%a_Boss")) then best = door break end
 			end
 			if best then log("%s: no door ready after %d s: taking the door to %s anyway", map, t, tostring(best.Room.Name)) end
+		end
+		-- jump=: the first door of the run is pointed at the target room
+		if P.jump and not st.jumped and not target and room and room.ExitsUnlocked and best then
+			st.jumped = true
+			if RoomData and RoomData[P.jump] then
+				local ok, err = pcall(function() AssignRoomToExitDoor(best, CreateRoom(RoomData[P.jump])) end)
+				log("%s: jump=%s: this door now leads there%s", map, P.jump, ok and "" or (" - FAILED: " .. tostring(err)))
+			else
+				log("%s: jump=%s: no such room in RoomData", map, P.jump)
+			end
 		end
 		if room and room.ExitsUnlocked and best and (IsInputAllowed({}) or t >= 40) then
 			wait(2) -- let the room's own end-of-encounter presentation run
@@ -323,6 +403,11 @@ local function RunRoom(gen, map)
 				wait(0.3)
 			end
 			AttemptUseDoor(best)
+			-- 0.6.0: with guests the door is a vote (SyncParty): wait for the draw, never force it
+			if Online.DoorVoteActive then
+				log("%s: voted for the door to %s; waiting for the other players' votes", map, tostring(best.Room.Name))
+				return
+			end
 			-- AttemptUseDoor gives up silently when the door is not ready (CannotUseDoorPresentation);
 			-- then the game's LeaveRoom, which the door would have called.
 			wait(8)
@@ -362,6 +447,7 @@ local function Courtyard(gen, map)
 	end
 	OnlineStash(RUNS_STASH, runs + 1)
 	st.roomsInRun = 0
+	st.jumped = false
 	log("%s: StartOver (run %d of %d; waited %.1f s for input)", map, runs + 1, P.runs, waited)
 	StartOver()
 end
@@ -434,6 +520,42 @@ local function OnMap(map)
 			end
 		end)
 	end
+	if down and down:find("keys=1") then
+		thread(function()
+			local prev, prevAmmo, prevLodged = {}, nil, nil
+			local controls = { "Attack1", "Attack2", "Attack3", "Rush" }
+			while Current(gen) do
+				for _, c in ipairs(controls) do
+					local okC, isDown = pcall(IsControlDown, { Name = c })
+					isDown = okC and isDown and true or false
+					if isDown ~= (prev[c] or false) then
+						prev[c] = isDown
+						if isDown then log("%s: keys: control %s pressed (real input)", map, c) end
+					end
+				end
+				local hero = CurrentRun and CurrentRun.Hero
+				if hero and hero.ObjectId then
+					local okA, ammo = pcall(GetWeaponProperty, { Id = hero.ObjectId, WeaponName = "RangedWeapon", Property = "Ammo" })
+					ammo = okA and ammo or nil
+					if ammo ~= prevAmmo then
+						log("%s: keys: cast ammo %s -> %s", map, tostring(prevAmmo), tostring(ammo))
+						prevAmmo = ammo
+					end
+					local lodged = 0
+					for _, e in pairs(ActiveEnemies or {}) do
+						if type(e) == "table" and e.HadesOnlineMirror and type(e.StoredAmmo) == "table" then
+							lodged = lodged + TableLength(e.StoredAmmo)
+						end
+					end
+					if lodged ~= prevLodged then
+						log("%s: keys: cast ammo lodged in mirrors: %s", map, tostring(lodged))
+						prevLodged = lodged
+					end
+				end
+				wait(0.02)
+			end
+		end)
+	end
 	if down and IsRunRoom(map) and Online.Session.role == "guest" then
 		thread(function()
 			wait(12)
@@ -443,6 +565,44 @@ local function OnMap(map)
 			log("%s (guest): 12 s after the load: encounter %s in progress %s, exits unlocked %s, active enemies %d; "
 				.. "waits: %s", map, tostring(enc and enc.Name), tostring(enc and enc.InProgress),
 				tostring(room and room.ExitsUnlocked), TableLength and TableLength(ActiveEnemies or {}) or -1, PendingWaits())
+		end)
+	end
+	-- 0.6.0 devdown "vote=host|random": the guest takes part in the door vote (SyncParty)
+	if down and D.vote and IsRunRoom(map) and Online.Session.role == "guest" then
+		thread(function()
+			local Party = ModRequire "SyncParty.lua"
+			local t = 0
+			while Current(gen) and t < 600 do
+				local ps = Party.state
+				if ps.applied and ps.doors and not ps.chosen then
+					local dropped = {}
+					for id, obj in pairs(ActivatedObjects or {}) do
+						if obj and type(obj.Name) == "string" and LootData and LootData[obj.Name] then pcall(SetTraitsOnLoot, obj) end
+						dropped[#dropped + 1] = tostring(obj and obj.Name) .. "(" .. tostring(id) .. ")"
+						pcall(Destroy, { Id = id })
+						ActivatedObjects[id] = nil
+					end
+					if #dropped > 0 then log("%s (guest): own room reward dropped (not taken): %s", map, table.concat(dropped, ",")) end
+					local target
+					if D.vote == "host" then
+						target = ps.votes[1]
+					else
+						local ids = {}
+						for id in pairs(ps.doors) do ids[#ids + 1] = id end
+						table.sort(ids)
+						target = ids[math.random(#ids)]
+					end
+					local door = target and Party.LocalDoor(target)
+					if door then
+						wait(0.5 + math.random() * 2)
+						log("%s (guest): vote=%s: using door %s", map, D.vote, tostring(target))
+						AttemptUseDoor(door)
+						return
+					end
+				end
+				wait(0.5)
+				t = t + 1
+			end
 		end)
 	end
 	-- devdown "gates=1": the guest uses the map-changing functions itself, the way
@@ -511,9 +671,9 @@ function Dev.Init()
 	Online.Deferred.WhenDefined("dev autopilot", { "OnAnyLoad" }, function()
 		OnAnyLoad { function(triggerArgs) OnMap(triggerArgs and triggerArgs.name) end }
 	end)
-	log("DEV switches: autopilot %s (rooms=%d runs=%d die=%s start=%d mode=%s god=%s timeout=%d kill=%s weapon=%s), devdown %s "
+	log("DEV switches: autopilot %s (rooms=%d runs=%d die=%s start=%d mode=%s god=%s timeout=%d kill=%s weapon=%s jump=%s), devdown %s "
 		.. "(room=%d delay=%d%s fight=%s approach=%s god=%s dieonhostdown=%s dieroom=%d; host hostdown=%d alldown=%d)", pilot and "ON" or "off", P.rooms, P.runs,
-		tostring(P.die), P.start, P.mode, tostring(P.god), P.timeout, tostring(P.kill), tostring(P.weapon), down and "ON" or "off",
+		tostring(P.die), P.start, P.mode, tostring(P.god), P.timeout, tostring(P.kill), tostring(P.weapon), tostring(P.jump), down and "ON" or "off",
 		D.room, D.delay, D.done and " nodown" or "", tostring(D.fight), tostring(D.approach), tostring(D.god), tostring(D.followDown), D.dieRoom, P.downat, P.alldownat)
 	return true
 end

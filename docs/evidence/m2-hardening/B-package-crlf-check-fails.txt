@@ -1,0 +1,11 @@
+﻿# tools\package.ps1 -SkipBuild with a temporary CRLF copy of mod\HadesOnline\init.lua (restored afterwards: same SHA-256 27E1FD22F895966ECE879071A72C317CDD22E99FC4021D05FC462D8A6FA1440A)
+  mod/HadesOnline/init.lua: CR in the package, the repository copy has none (i/lf)
+line-ending check FAILED: 1 of 65 packaged text file(s) (check the checkout: core.autocrlf must be false)
+At C:\Users\89718\workspace\hades-online\tools\package.ps1:113 char:5
++     throw "line-ending check FAILED: $($bad.Count) of $($checks.Count ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : OperationStopped: (line-ending che... must be false):String) [], RuntimeException
+    + FullyQualifiedErrorId : line-ending check FAILED: 1 of 65 packaged text file(s) (check the checkout: core.autocr 
+   lf must be false)
+ 
+exit code 1

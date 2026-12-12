@@ -767,7 +767,7 @@ void TestEcho() {
     auto &m = InputModule::Instance();
     m.ResetForTest();
     EchoOptions opt;
-    opt.port = 27031;
+    opt.port = 39131;
     opt.delayMs = 80;
     opt.lossPercent = 10;
     m.SetSource(Source::Echo, opt);
@@ -834,8 +834,8 @@ void TestSessionRouting() {
         else
             InputModule::Instance().OnRawPacket(slot, 0, data, size);
     });
-    Check(SlotTransport(1).Host(27032, 2, "127.0.0.1"), "slot 1 hosts");
-    Check(SlotTransport(4).Connect("127.0.0.1", 27032), "slot 4 connects");
+    Check(SlotTransport(1).Host(39132, 2, "127.0.0.1"), "slot 1 hosts");
+    Check(SlotTransport(4).Connect("127.0.0.1", 39132), "slot 4 connects");
     const ULONGLONG deadline = GetTickCount64() + 3000;
     while (GetTickCount64() < deadline && (SlotTransport(1).GetState() != TransportState::Connected ||
                                            SlotTransport(4).GetState() != TransportState::Connected))
@@ -917,8 +917,8 @@ void TestPauseBurst() {
         if (slot == 1)
             InputModule::Instance().OnRawPacket(slot, 0, data, size);
     });
-    Check(SlotTransport(1).Host(27034, 2, "127.0.0.1"), "burst: slot 1 hosts");
-    Check(SlotTransport(4).Connect("127.0.0.1", 27034), "burst: slot 4 connects");
+    Check(SlotTransport(1).Host(39134, 2, "127.0.0.1"), "burst: slot 1 hosts");
+    Check(SlotTransport(4).Connect("127.0.0.1", 39134), "burst: slot 4 connects");
     const ULONGLONG deadline = GetTickCount64() + 3000;
     while (GetTickCount64() < deadline && (SlotTransport(1).GetState() != TransportState::Connected ||
                                            SlotTransport(4).GetState() != TransportState::Connected))

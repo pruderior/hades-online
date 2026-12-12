@@ -150,6 +150,16 @@ namespace {
 
 void GuestMode(bool on, const std::string &restore) {
     dev::SetGuestProtection(on);
+    if (on) {
+        // 0.6.0 (two-PC finding): a guest that quit the game before the host's save had
+        // loaded left the engine's temp file "<own profile>xxxx.tmp" of the options write
+        // at exit (ProfileManager::SaveProfile -> ACTIVE_PROFILE.sjson through a temp file;
+        // the guard refused the rename, not the temp write). From the moment this PC is a
+        // guest the engine profile is the guest copy's, so that write goes to
+        // HadesOnline\Guest.sjson; guest mode off puts this PC's own name back.
+        UseGuestProfileName("guest mode on");
+        return;
+    }
     if (!on && dev::GuestProtectionForced()) {
         // Instance 2+: the engine profile stays the guest copy's (its own options file is never written).
         UseGuestProfileName("guest mode off on a guest-only instance");

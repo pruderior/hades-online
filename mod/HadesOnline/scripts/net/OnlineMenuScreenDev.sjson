@@ -29,7 +29,7 @@
     }
     TitleText = {
       X = 960
-      Y = 400
+      Y = 385
       Justification = "Center"
       VerticalJustification = "Center"
       HelpTextId = "HadesOnline_MenuHeader"
@@ -57,13 +57,121 @@
     MessageText =
 	{
       X = 560
-      Y = 420
+      Y = 405
       Justification = "Left"
       VerticalJustification = "Top"
       Font = "AlegreyaSansRegular"
       FontSize = 24
       TextSymbolScale = 0.8
-      Height = 70
+      Height = 30
+      Width = 820
+      LineSpacingBottom = 3
+      VariableAutoFormat = "NameFormat"
+      HighlightFormat = "NameHighlightFormat"
+      TextRed = 0.812
+      TextGreen = 0.884
+      TextBlue = 0.849
+      FlashMin = 0.0
+      FlashMax = 0.8
+      FlashSpeed = 3.0
+      FlashRed = 1.0
+      FlashGreen = 0.4
+      FlashBlue = 0.1
+      TextOutlineRed = 0.204
+      TextOutlineGreen = 0.2
+      TextOutlineBlue = 0.192
+      ShadowRed = 0.204
+      ShadowGreen = 0.2
+      ShadowBlue = 0.192
+      ShadowAlpha = 1
+      ShadowBlur = 0
+      ShadowOffsetY = 4
+      OutlineThickness = 4
+      NonEnglishScaleModifier = 0.7
+    }
+
+    Message2Text =
+	{
+      X = 560
+      Y = 437
+      Justification = "Left"
+      VerticalJustification = "Top"
+      Font = "AlegreyaSansRegular"
+      FontSize = 24
+      TextSymbolScale = 0.8
+      Height = 30
+      Width = 820
+      LineSpacingBottom = 3
+      VariableAutoFormat = "NameFormat"
+      HighlightFormat = "NameHighlightFormat"
+      TextRed = 0.812
+      TextGreen = 0.884
+      TextBlue = 0.849
+      FlashMin = 0.0
+      FlashMax = 0.8
+      FlashSpeed = 3.0
+      FlashRed = 1.0
+      FlashGreen = 0.4
+      FlashBlue = 0.1
+      TextOutlineRed = 0.204
+      TextOutlineGreen = 0.2
+      TextOutlineBlue = 0.192
+      ShadowRed = 0.204
+      ShadowGreen = 0.2
+      ShadowBlue = 0.192
+      ShadowAlpha = 1
+      ShadowBlur = 0
+      ShadowOffsetY = 4
+      OutlineThickness = 4
+      NonEnglishScaleModifier = 0.7
+    }
+
+    Message3Text =
+	{
+      X = 560
+      Y = 469
+      Justification = "Left"
+      VerticalJustification = "Top"
+      Font = "AlegreyaSansRegular"
+      FontSize = 24
+      TextSymbolScale = 0.8
+      Height = 30
+      Width = 820
+      LineSpacingBottom = 3
+      VariableAutoFormat = "NameFormat"
+      HighlightFormat = "NameHighlightFormat"
+      TextRed = 0.812
+      TextGreen = 0.884
+      TextBlue = 0.849
+      FlashMin = 0.0
+      FlashMax = 0.8
+      FlashSpeed = 3.0
+      FlashRed = 1.0
+      FlashGreen = 0.4
+      FlashBlue = 0.1
+      TextOutlineRed = 0.204
+      TextOutlineGreen = 0.2
+      TextOutlineBlue = 0.192
+      ShadowRed = 0.204
+      ShadowGreen = 0.2
+      ShadowBlue = 0.192
+      ShadowAlpha = 1
+      ShadowBlur = 0
+      ShadowOffsetY = 4
+      OutlineThickness = 4
+      NonEnglishScaleModifier = 0.7
+    }
+
+    Message4Text =
+	{
+      X = 560
+      Y = 501
+      Justification = "Left"
+      VerticalJustification = "Top"
+      Font = "AlegreyaSansRegular"
+      FontSize = 24
+      TextSymbolScale = 0.8
+      Height = 30
       Width = 820
       LineSpacingBottom = 3
       VariableAutoFormat = "NameFormat"
@@ -93,7 +201,7 @@
     Player1Text =
 	{
       X = 560
-      Y = 497
+      Y = 548
       Justification = "Left"
       VerticalJustification = "Center"
       Font = "AlegreyaSansRegular"
@@ -127,7 +235,7 @@
     Player2Text =
 	{
       X = 560
-      Y = 524
+      Y = 575
       Justification = "Left"
       VerticalJustification = "Center"
       Font = "AlegreyaSansRegular"
@@ -161,7 +269,7 @@
     Player3Text =
 	{
       X = 560
-      Y = 551
+      Y = 602
       Justification = "Left"
       VerticalJustification = "Center"
       Font = "AlegreyaSansRegular"
@@ -195,7 +303,7 @@
     Player4Text =
 	{
       X = 560
-      Y = 578
+      Y = 629
       Justification = "Left"
       VerticalJustification = "Center"
       Font = "AlegreyaSansRegular"
@@ -228,7 +336,7 @@
 
     HostButton = {
       X = 960
-      Y = 610
+      Y = 660
       Justification = "Center"
       VerticalJustification = "Center"
       TextOffsetX = 0
@@ -268,7 +376,7 @@
 
     JoinButton = {
       X = 960
-      Y = 650
+      Y = 694
       Justification = "Center"
       VerticalJustification = "Center"
       TextOffsetX = 0
@@ -308,7 +416,7 @@
 
     TestButton = {
       X = 960
-      Y = 690
+      Y = 728
       Justification = "Center"
       VerticalJustification = "Center"
       TextOffsetX = 0
@@ -348,7 +456,7 @@
 
     Friend1Button = {
       X = 960
-      Y = 730
+      Y = 762
       Justification = "Center"
       VerticalJustification = "Center"
       TextOffsetX = 0
@@ -388,7 +496,7 @@
 
     Friend2Button = {
       X = 960
-      Y = 765
+      Y = 794
       Justification = "Center"
       VerticalJustification = "Center"
       TextOffsetX = 0
@@ -428,7 +536,7 @@
 
     Friend3Button = {
       X = 960
-      Y = 800
+      Y = 826
       Justification = "Center"
       VerticalJustification = "Center"
       TextOffsetX = 0

@@ -194,13 +194,83 @@ const char *kLedger = R"LUA(
     return true, "per player and total: " .. L:Text() .. "; distribution n/mean/p95/max over a window; angle deltas"
 )LUA";
 
+// 0.6.0 (hardening item 3): jumps in the stream are not interpolated across, and a
+// mirror far from its target is snapped. A host enemy walks 250 u/s, blinks 700 units,
+// walks on, leaps 420 units; the guest's mirror follows with the stage-2 rules (walk,
+// pull 30% above 60, teleport above 250) and with the 0.6.0 rules (MoveAction).
+const char *kJump = R"LUA(
+    local tr = EL.NewTrack(12, 120, 200)
+    tr:Push(0, 0, 0, 0) tr:Push(66, 16, 0, 0) tr:Push(133, 716, 0, 0) tr:Push(200, 733, 0, 0)
+    if tr.jumps ~= 1 then return false, "jumps counted " .. tr.jumps end
+    local x, _, _, m = tr:Sample(100)
+    if not (x == 16 and m == "jumpwait") then return false, "before the jump: " .. tostring(x) .. " " .. tostring(m) end
+    x, _, _, m = tr:Sample(133)
+    if not (x == 716 and m == "jump") then return false, "at the jump: " .. tostring(x) .. " " .. tostring(m) end
+    x, _, _, m = tr:Sample(166)
+    if not (math.abs(x - (716 + 17 * 33 / 67)) < 1e-9 and m == "interp") then return false, "after the jump " .. tostring(x) end
+    local t2 = EL.NewTrack(12, 120, 200)
+    t2:Push(0, 0, 0, 0) t2:Push(66, 500, 0, 0)
+    x, _, _, m = t2:Sample(150)
+    if not (x == 500 and m == "hold") then return false, "no extrapolation from a jump: " .. tostring(x) .. " " .. tostring(m) end
+    -- MoveAction
+    local function a(err, mv, j) local r, res = EL.MoveAction(err, mv, j) return r .. ":" .. string.format("%.0f", res) end
+    local got = table.concat({ a(10, false), a(10, true), a(40, false), a(100, true), a(151, true), a(40, true, true) }, " ")
+    if got ~= "none:10 stop:10 walk:40 pull:70 snap:0 snap:0" then return false, "MoveAction " .. got end
+    -- simulation: the host's path with a blink and a leap, 15 Hz, 100 ms render delay
+    local function host(t)
+        if t < 2000 then return t * 0.25 end
+        if t < 4000 then return 700 + 500 + (t - 2000) * 0.25 end -- blink +700 at 2 s
+        return 1200 + 500 + 420 + (t - 4000) * 0.25               -- leap +420 at 4 s
+    end
+    local function run(rules)
+        local track = EL.NewTrack(12, 120, rules == "new" and 200 or 1e9)
+        local mx, moving, lastMode = 0, false, nil
+        local before, after = EL.NewDist(4096), EL.NewDist(4096)
+        for t = 0, 6000, 16 do
+            if t % 66 < 16 then track:Push(t, host(t), 0, 0) end
+            local tx, _, _, mode = track:Sample(t - 100)
+            if tx then
+                local err = math.abs(tx - mx)
+                before:Add(err)
+                if rules == "old" then
+                    if err > 250 then mx = tx
+                    elseif err > 30 then
+                        mx = mx + math.max(-5, math.min(5, tx - mx)) -- walk 300 u/s
+                        if err > 60 then mx = mx + (tx - mx) * 0.3 end
+                    end
+                else
+                    local act = EL.MoveAction(err, moving, mode == "jump" and lastMode ~= "jump")
+                    lastMode = mode
+                    if act == "snap" then mx = tx moving = false
+                    elseif act == "walk" or act == "pull" then
+                        moving = true
+                        mx = mx + math.max(-5, math.min(5, tx - mx))
+                        if act == "pull" then mx = mx + (tx - mx) * 0.3 end
+                    elseif act == "stop" then moving = false end
+                end
+                after:Add(math.abs(tx - mx))
+            end
+        end
+        return before, after
+    end
+    local ob, oa = run("old")
+    local nb, na = run("new")
+    if na.max >= oa.max or na:Pct(0.95) > oa:Pct(0.95) + 1e-9 then
+        return false, string.format("new rules not better: old after %s, new after %s", oa:Text(), na:Text())
+    end
+    return true, string.format("1 jump in 4 samples, no interpolation / extrapolation across it, MoveAction %s; "
+        .. "path with a 700 blink and a 420 leap: stage-2 rules error before/after correction %s | %s; 0.6.0 rules %s | %s",
+        got, ob:Text(), oa:Text(), nb:Text(), na:Text())
+)LUA";
+
 const char *kCompile = R"LUA(
     local base = OnlineModDir() .. "/scripts/net/"
-    for _, f in ipairs({ "SyncEnemy.lua", "SyncRoom.lua", "EnemyLogic.lua" }) do
+    for _, f in ipairs({ "SyncEnemy.lua", "SyncRoom.lua", "EnemyLogic.lua", "Menu.lua", "SaveShare.lua", "Online.lua",
+        "DevAutopilot.lua", "Session.lua", "SyncHero.lua" }) do
         local chunk, err = loadfile(base .. f)
         if not chunk then return false, f .. ": " .. tostring(err) end
     end
-    return true, "SyncEnemy.lua, SyncRoom.lua, EnemyLogic.lua compile"
+    return true, "SyncEnemy, SyncRoom, EnemyLogic, Menu, SaveShare, Online, DevAutopilot, Session, SyncHero compile"
 )LUA";
 
 } // namespace
@@ -215,6 +285,7 @@ void TestEnemy() {
         RunChunk(L, "11b EnemySnap codec", kCodec);
         RunChunk(L, "11c interpolation + host clock", kInterp);
         RunChunk(L, "11d hit ledger, distribution", kLedger);
+        RunChunk(L, "11f jumps and snapping (0.6.0)", kJump);
         RunChunk(L, "11e compile", kCompile);
     }
     lua_close(L);

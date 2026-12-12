@@ -215,9 +215,19 @@ std::string RelayStatusText(int s) {
     return "status " + std::to_string(s);
 }
 
+void UseApiForTest(const Api &api, void *sockets) {
+    std::lock_guard lock(gMutex);
+    gApi = api;
+    gSockets = sockets;
+    gResolved = gAvailable = true;
+    gReason.clear();
+    gLastTry = 1;
+}
+
 void ResetForTest() {
     std::lock_guard lock(gMutex);
     gApi = {};
+    gSockets = nullptr;
     gResolved = gAvailable = false;
     gReason = "not checked yet";
     gLoggedReason.clear();

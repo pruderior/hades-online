@@ -128,6 +128,6 @@ return {
 		EnemySnapHz = 15,            -- enemy position/health snapshots per second (host)
 		EnemyRenderDelayMs = 100,    -- guests show enemies this far behind the host
 		EnemyMoveMode = "move",      -- "move" (walk animation) or "teleport"
-		EnemyTeleportDistance = 250, -- above this a guest's enemy jumps to its place
+		EnemyTeleportDistance = 150, -- above this a guest's enemy jumps to its place (0.6.0: was 250)
 	},
 }

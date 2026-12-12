@@ -77,8 +77,8 @@ const char *kConnect = R"LUA(
     host = Session.new{ slot = 2, tag = "host", stashKey = "test.host" }
     guest = Session.new{ slot = 3, tag = "guest", stashKey = "test.guest" }
     local t0 = OnlineTimeMs()
-    assert(host:Host(27021, "127.0.0.1"))
-    assert(guest:Join("127.0.0.1", 27021))
+    assert(host:Host(39121, "127.0.0.1"))
+    assert(guest:Join("127.0.0.1", 39121))
     local ok = pump({ host, guest }, 4000, function() return host:IsConnected() and guest:IsConnected() end)
     if not ok then return false, "not connected: host " .. host.state .. " guest " .. guest.state .. " " .. tostring(guest.error) end
     if host.localPlayerId ~= 1 or guest.localPlayerId ~= 2 then return false, "bad player ids" end
@@ -127,8 +127,8 @@ const char *kMismatch = R"LUA(
     for _, case in ipairs({ { protocol = 1 }, { protocol = 2 }, { protocol = 999 }, { build = "scripts-0000000000000000" } }) do
         local h = Session.new{ slot = 2, tag = "host", stashKey = false }
         local g = Session.new{ slot = 3, tag = "guest", stashKey = false, info = silentInfo(case) }
-        h:Host(27022, "127.0.0.1")
-        g:Join("127.0.0.1", 27022)
+        h:Host(39122, "127.0.0.1")
+        g:Join("127.0.0.1", 39122)
         pump({ h, g }, 4000, function() return h.lastRefusal ~= nil and g.state == "Error" end)
         -- 0.4.0 (decision 12): a refused peer never ends the host's session; the host keeps waiting
         if h.state ~= "Hosting" or g.state ~= "Error" or not h.lastRefusal then
@@ -165,8 +165,8 @@ const char *kOfflineRestore = R"LUA(
 const char *kHandshakeTimeout = R"LUA(
     local h = Session.new{ slot = 2, tag = "host", stashKey = false, testSilent = true }
     local g = Session.new{ slot = 3, tag = "guest", stashKey = false, timeouts = { HandshakeTimeoutMs = 600 } }
-    h:Host(27023, "127.0.0.1")
-    g:Join("127.0.0.1", 27023)
+    h:Host(39123, "127.0.0.1")
+    g:Join("127.0.0.1", 39123)
     local t0 = OnlineTimeMs()
     pump({ h, g }, 3000, function() return g.state == "Error" end)
     local dt = OnlineTimeMs() - t0
@@ -182,14 +182,14 @@ const char *kHandshakeTimeout = R"LUA(
 const char *kConnectTimeout = R"LUA(
     local g = Session.new{ slot = 3, tag = "guest", stashKey = false, timeouts = { ConnectTimeoutMs = 800 } }
     local t0 = OnlineTimeMs()
-    g:Join("127.0.0.1", 27029) -- nobody listens
+    g:Join("127.0.0.1", 39129) -- nobody listens
     pump({ g }, 3000, function() return g.state == "Error" end)
     local dt = OnlineTimeMs() - t0
     local err = g.error
     local text = g:StatusText()
     g:Leave()
     if not err then return false, "no error" end
-    if not text:find("no answer from the host at 127.0.0.1:27029", 1, true) or not text:find("firewall", 1, true) then
+    if not text:find("no answer from the host at 127.0.0.1:39129", 1, true) or not text:find("firewall", 1, true) then
         return false, "status text: " .. text
     end
     return true, string.format("no host -> Error after %d ms (%s); page text '%s'", dt, err, text)
@@ -199,7 +199,7 @@ const char *kConnectTimeout = R"LUA(
 // and 0.2.1 (protocol 2) are refused with the version-mismatch text, whichever side runs the older
 // build; the same protocol with another mod version too.
 const char *kModVersion = R"LUA(
-    if OnlineModVersion() ~= "0.6.0-dev" then return false, "OnlineModVersion() = " .. tostring(OnlineModVersion()) end
+    if OnlineModVersion() ~= "0.6.0" then return false, "OnlineModVersion() = " .. tostring(OnlineModVersion()) end
     if Session.PROTOCOL_VERSION ~= 7 then return false, "protocol " .. tostring(Session.PROTOCOL_VERSION) end
     local out = {}
     for _, case in ipairs({ { who = "guest", mod = "0.2.1", protocol = 2, expect = "protocol mismatch" },
@@ -216,8 +216,8 @@ const char *kModVersion = R"LUA(
         local old = silentInfo{ mod = case.mod, protocol = case.protocol }
         local h = Session.new{ slot = 2, tag = "host", stashKey = false, info = case.who == "host" and old or nil }
         local g = Session.new{ slot = 3, tag = "guest", stashKey = false, info = case.who == "guest" and old or nil }
-        h:Host(27024, "127.0.0.1")
-        g:Join("127.0.0.1", 27024)
+        h:Host(39124, "127.0.0.1")
+        g:Join("127.0.0.1", 39124)
         pump({ h, g }, 4000, function() return h.lastRefusal ~= nil and g.state == "Error" end)
         local ok = h.state == "Hosting" and g.state == "Error" and tostring(h.lastRefusal):find(case.expect, 1, true)
             and tostring(g.error):find(case.expect, 1, true) and g:StatusText():find("version mismatch", 1, true)
@@ -231,14 +231,14 @@ const char *kModVersion = R"LUA(
         local other = silentInfo{ mod = "0.6.1", protocol = 7 }
         local h = Session.new{ slot = 2, tag = "host", stashKey = false, info = who == "host" and other or nil }
         local g = Session.new{ slot = 3, tag = "guest", stashKey = false, info = who == "guest" and other or nil }
-        h:Host(27024, "127.0.0.1")
-        g:Join("127.0.0.1", 27024)
+        h:Host(39124, "127.0.0.1")
+        g:Join("127.0.0.1", 39124)
         local ok = pump({ h, g }, 4000, function() return h:IsConnected() and g:IsConnected() end)
         out[#out + 1] = string.format("%s 0.6.1 (protocol 7): %s/%s", who, h.state, g.state)
         h:Leave() g:Leave()
         if not ok then return false, table.concat(out, "; ") end
     end
-    return true, "0.6.0-dev (protocol 7) <-> stage-1 0.6.0-dev (protocol 6) / 0.5.0 / 0.4.0 / 0.3.1 / 0.2.1 refused both ways with the version-mismatch text; same protocol 7 with "
+    return true, "0.6.0 (protocol 7) <-> stage-1 0.6.0-dev (protocol 6) / 0.5.0 / 0.4.0 / 0.3.1 / 0.2.1 refused both ways with the version-mismatch text; same protocol 7 with "
         .. "another mod version accepted: " .. table.concat(out, "; ")
 )LUA";
 
@@ -304,8 +304,8 @@ const char *kStall = R"LUA(
     local calls = {}
     local g = Session.new{ slot = 3, tag = "guest", stashKey = false, timeouts = T,
         onPeerStall = function(s, stalled, ms) calls[#calls + 1] = { stalled = stalled, ms = ms } end }
-    h:Host(27025, "127.0.0.1")
-    g:Join("127.0.0.1", 27025)
+    h:Host(39125, "127.0.0.1")
+    g:Join("127.0.0.1", 39125)
     if not pump({ h, g }, 4000, function() return h:IsConnected() and g:IsConnected() end) then
         return false, "not connected: " .. h.state .. "/" .. g.state
     end
@@ -349,8 +349,8 @@ const char *kNoPeerTimeout = R"LUA(
     local h = Session.new{ slot = 2, tag = "host", stashKey = false, timeouts = T }
     local g = Session.new{ slot = 3, tag = "guest", stashKey = false, timeouts = T }
     if g.t.PeerTimeoutMs ~= 0 then return false, "default PeerTimeoutMs " .. tostring(g.t.PeerTimeoutMs) end
-    h:Host(27030, "127.0.0.1")
-    g:Join("127.0.0.1", 27030)
+    h:Host(39130, "127.0.0.1")
+    g:Join("127.0.0.1", 39130)
     if not pump({ h, g }, 4000, function() return h:IsConnected() and g:IsConnected() end) then
         return false, "not connected"
     end
@@ -382,15 +382,15 @@ const char *kNoPeerTimeout = R"LUA(
 const char *kRejoin = R"LUA(
     local h = Session.new{ slot = 2, tag = "host", stashKey = false }
     local g = Session.new{ slot = 3, tag = "guest", stashKey = false }
-    h:Host(27036, "127.0.0.1")
-    g:Join("127.0.0.1", 27036)
+    h:Host(39136, "127.0.0.1")
+    g:Join("127.0.0.1", 39136)
     if not pump({ h, g }, 4000, function() return h:IsConnected() and g:IsConnected() end) then return false, "not connected" end
     g:Leave("test")
     pump({ h }, 3000, function() return h.state == "Hosting" end)
     if h.state ~= "Hosting" then return false, "host state after guest left: " .. h.state end
     local lostText = h:StatusText()
     local g2 = Session.new{ slot = 4, tag = "guest2", stashKey = false }
-    g2:Join("127.0.0.1", 27036)
+    g2:Join("127.0.0.1", 39136)
     local ok = pump({ h, g2 }, 4000, function() return h:IsConnected() and g2:IsConnected() end)
     local st = h.state .. "/" .. g2.state
     h:Leave() g2:Leave()
@@ -407,37 +407,37 @@ const char *kHostNoop = R"LUA(
     local h = Session.new{ slot = 2, tag = "host", stashKey = false }
     local changes = 0
     h.onStateChanged = function() changes = changes + 1 end
-    local ok1, why1 = h:Host(27037, "127.0.0.1")
+    local ok1, why1 = h:Host(39137, "127.0.0.1")
     if h.state ~= "Hosting" or why1 ~= nil then return false, "first Host: " .. h.state end
     local c0 = changes
-    for i = 1, 12 do h:Host(27037, "127.0.0.1") end
-    local _, why2 = h:Host(27037, "127.0.0.1")
+    for i = 1, 12 do h:Host(39137, "127.0.0.1") end
+    local _, why2 = h:Host(39137, "127.0.0.1")
     if h.state ~= "Hosting" or changes ~= c0 or why2 ~= "ignored" or OnlineState(2) ~= "listening" then
         return false, string.format("13 presses while Hosting: state %s, %d state changes, transport %s",
             h.state, changes - c0, OnlineState(2))
     end
     local g = Session.new{ slot = 3, tag = "guest", stashKey = false }
-    g:Join("127.0.0.1", 27037)
+    g:Join("127.0.0.1", 39137)
     if not pump({ h, g }, 4000, function() return h:IsConnected() and g:IsConnected() end) then
         return false, "not connected: " .. h.state .. "/" .. g.state
     end
     local c1 = changes
-    for i = 1, 5 do h:Host(27037, "127.0.0.1") end
+    for i = 1, 5 do h:Host(39137, "127.0.0.1") end
     pump({ h, g }, 600)
     if not (h:IsConnected() and g:IsConnected()) or changes ~= c1 then
         return false, string.format("Host while Connected: host %s guest %s, %d state changes", h.state, g.state, changes - c1)
     end
     -- the guest pressing Host while connected does not drop its session either
-    local _, why3 = g:Host(27038, "127.0.0.1")
+    local _, why3 = g:Host(39138, "127.0.0.1")
     pump({ h, g }, 300)
     if why3 ~= "ignored" or not g:IsConnected() or not h:IsConnected() then return false, "guest Host while Connected" end
     g:Leave("test")
     pump({ h }, 3000, function() return h.state == "Hosting" end)
     if h.state ~= "Hosting" then return false, "host state after the guest left: " .. h.state end
-    local _, why4 = h:Host(27037, "127.0.0.1")
+    local _, why4 = h:Host(39137, "127.0.0.1")
     local st = h.state
     h:Leave()
-    local _, why5 = h:Host(27037, "127.0.0.1")
+    local _, why5 = h:Host(39137, "127.0.0.1")
     local st5 = h.state
     h:Leave()
     if why4 ~= "ignored" or st ~= "Hosting" or why5 == "ignored" or st5 ~= "Hosting" then
@@ -455,8 +455,8 @@ const char *kOwnPause = R"LUA(
     local T = { PeerStallMs = 300, PeerTimeoutMs = 1000, OwnPauseMs = 500, HeartbeatIntervalMs = 100 }
     local h = Session.new{ slot = 2, tag = "host", stashKey = false, timeouts = T }
     local g = Session.new{ slot = 3, tag = "guest", stashKey = false, timeouts = T }
-    h:Host(27026, "127.0.0.1")
-    g:Join("127.0.0.1", 27026)
+    h:Host(39126, "127.0.0.1")
+    g:Join("127.0.0.1", 39126)
     if not pump({ h, g }, 4000, function() return h:IsConnected() and g:IsConnected() end) then
         return false, "not connected"
     end
@@ -490,9 +490,9 @@ const char *kLateHello = R"LUA(
     end
     local h = Session.new{ slot = 2, tag = "host", stashKey = false }
     local g = Session.new{ slot = 3, tag = "guest", stashKey = false, timeouts = { HandshakeTimeoutMs = 6000, HandshakeHintMs = 300 } }
-    h:Host(27027, "127.0.0.1")
+    h:Host(39127, "127.0.0.1")
     h:Tick()
-    g:Join("127.0.0.1", 27027)
+    g:Join("127.0.0.1", 39127)
     -- host not ticked for 1500 ms (its window in the background)
     pump({ g }, 1500)
     if g.state ~= "Handshake" then return false, "guest state while host paused: " .. g.state .. " " .. tostring(g.error) end
@@ -532,8 +532,8 @@ const char *kLoadoutMenu = R"LUA(
     local Session = ModRequire "Session.lua"
     if type(Online.Handlers.Loadout) ~= "function" then return false, "no Loadout handler in the menu Lua state" end
     host = Session.new{ slot = 2, tag = "peer", stashKey = false }
-    host:Host(27028, "127.0.0.1")
-    Online.Session:Join("127.0.0.1", 27028)
+    host:Host(39128, "127.0.0.1")
+    Online.Session:Join("127.0.0.1", 39128)
     if not pump({ host, Online.Session }, 4000, function() return host:IsConnected() and Online.Session:IsConnected() end) then
         return false, "not connected: " .. host.state .. "/" .. Online.Session.state
     end
@@ -615,9 +615,9 @@ const char *kFourConnect = R"LUA(
             onMessage = function(s, t, d) table.insert(got[gi], { t = t, p = d.p, seq = d.seq }) end }
     end
     all = { H, G[1], G[2], G[3] }
-    assert(H:Host(27040, "127.0.0.1"))
+    assert(H:Host(39140, "127.0.0.1"))
     for i = 1, 3 do
-        assert(G[i]:Join("127.0.0.1", 27040))
+        assert(G[i]:Join("127.0.0.1", 39140))
         if not pump(all, 4000, function() return G[i]:IsConnected() end) then
             return false, "guest " .. i .. " not connected: " .. G[i].state .. " " .. tostring(G[i].error)
         end
@@ -683,7 +683,7 @@ const char *kFourFullLeaveJoin = R"LUA(
     X = Session.new{ slot = 6, tag = "fifth", name = "Xia", stashKey = false,
         onMessage = function(s, t, d) table.insert(got[5], { t = t, p = d.p, seq = d.seq })
             if t == "SaveOffer" or t == "SaveChunk" then OnlineSaveReceive(6, t, d) end end }
-    X:Join("127.0.0.1", 27040)
+    X:Join("127.0.0.1", 39140)
     pump({ H, G[1], G[2], G[3], X }, 4000, function() return X.state == "Error" end)
     local fullText = X:StatusText()
     if X.state ~= "Error" or not fullText:find("session is full", 1, true) then return false, "5th: " .. X.state .. " '" .. fullText .. "'" end
@@ -699,7 +699,7 @@ const char *kFourFullLeaveJoin = R"LUA(
     local why = table.concat(events, " / ")
     if not why:find("G1 +{} -{3} left (test leave)", 1, true) then return false, "guest 1 saw: " .. why end
     -- X joins mid-session: lowest free id = 3
-    X:Join("127.0.0.1", 27040)
+    X:Join("127.0.0.1", 39140)
     pump({ H, G[1], G[3], X }, 4000, function() return X:IsConnected() and G[1].players[3] ~= nil and G[3].players[3] ~= nil end)
     if not X:IsConnected() or X.localPlayerId ~= 3 then return false, "rejoin: " .. X.state .. " id " .. tostring(X.localPlayerId) end
     if G[1].players[3].name ~= "Xia" then return false, "roster name of the new player 3" end
@@ -831,7 +831,7 @@ void TestSession(const std::string &sessionLuaPath) {
     }
     RunChunk(A, "offline restore", kOfflineRestore);
     RunChunk(A, "version mismatch", kMismatch);
-    RunChunk(A, "0.6.0-dev (protocol 7) vs stage-1 0.6.0-dev, 0.5.0, 0.4.0, 0.3.1, 0.2.1 (refused) and 0.6.1 (same protocol, accepted)", kModVersion);
+    RunChunk(A, "0.6.0 (protocol 7) vs stage-1 0.6.0-dev, 0.5.0, 0.4.0, 0.3.1, 0.2.1 (refused) and 0.6.1 (same protocol, accepted)", kModVersion);
     RunChunk(A, "handshake timeout", kHandshakeTimeout);
     RunChunk(A, "connect timeout", kConnectTimeout);
     RunChunk(A, "peer stall (soft) and timeout (PeerTimeoutMs non-zero)", kStall);

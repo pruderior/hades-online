@@ -292,5 +292,8 @@ std::string RelayStatusText(int status);
 
 // Test hook (net_selftest): pretend steam_api64.dll is not loaded.
 void ResetForTest();
+// Test hook (net_selftest, 0.6.0): a fake flat API (only the functions a test fills in are
+// called) and a fake sockets interface pointer; Get() returns it until ResetForTest().
+void UseApiForTest(const Api &api, void *sockets);
 
 } // namespace ho::steam

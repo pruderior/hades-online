@@ -117,12 +117,35 @@ local function IsHost()
 	return s.role == "host" and not s.offlineTest and (s.state == "Connected" or s.state == "Hosting" or s.state == "Handshake")
 end
 
--- A guest connected to a host: the host decides the map.
+-- A guest connected to a host: the host decides the map. 0.6.0: not at the main
+-- menu (this Lua state survives "back to the main menu"; a RoomState arriving there
+-- must not load a map).
 local function Following()
 	local s = Session()
-	return s.role == "guest" and not s.offlineTest and s:IsConnected()
+	return s.role == "guest" and not s.offlineTest and s:IsConnected() and not state.atMainMenu
 end
 SyncRoom.Following = Following
+
+-- Called by SyncEnemy when a mirror is made on the guest. A Fury boss whose room-start
+-- event (MultiFuryActivations) ran before its mirror existed: activate the figures of the
+-- sisters the host rolled (e.SupportAINames, from the host's EnemySpawn), as the game does.
+function SyncRoom.OnBossMirror(e)
+	local p = state.furyPending
+	if not p or type(e) ~= "table" or e.ObjectId ~= p.bossId then return end
+	state.furyPending = nil
+	if p.map ~= state.map then return end
+	e.MultiFuryObstacleIds = {}
+	local names = {}
+	for _, name in ipairs(e.SupportAINames or {}) do
+		local id = p.ids[name]
+		if id and pcall(Activate, { Id = id }) then
+			e.MultiFuryObstacleIds[name] = id
+			names[#names + 1] = name
+		end
+	end
+	log("guest: boss %s on %s: sisters' figures from the host's list: %s", tostring(e.ObjectId), tostring(state.map),
+		#names > 0 and table.concat(names, "+") or "none")
+end
 
 local function GuestCount()
 	local s = Session()
@@ -150,16 +173,17 @@ local function HideText()
 	state.textId = nil
 end
 
-function SyncRoom.ShowText(text)
+function SyncRoom.ShowText(text, ms, group)
 	if type(CreateScreenObstacle) ~= "function" or type(CreateTextBox) ~= "function" then return end
 	HideText()
 	local ok, err = pcall(function()
-		local id = CreateScreenObstacle({ Name = "BlankObstacle", Group = "Combat_UI", X = ScreenCenterX or 960, Y = 200 })
+		local id = CreateScreenObstacle({ Name = "BlankObstacle", Group = group or "Combat_UI", X = ScreenCenterX or 960,
+			Y = group and (ScreenCenterY or 540) or 200 })
 		CreateTextBox({ Id = id, Text = text, FontSize = 28, Font = "AlegreyaSansSCBold", Color = { 1, 0.85, 0.55, 1 },
 			ShadowColor = { 0, 0, 0, 1 }, ShadowOffset = { 0, 2 }, ShadowBlur = 0, OutlineThickness = 2,
 			OutlineColor = { 0, 0, 0, 1 }, Justification = "Center" })
 		state.textId = id
-		state.textUntil = OnlineTimeMs() + TEXT_MS
+		state.textUntil = OnlineTimeMs() + (ms or TEXT_MS)
 	end)
 	if not ok then log("could not show the text '%s': %s", text, tostring(err)) end
 end
@@ -625,7 +649,8 @@ end
 -- Guest: the encounter is the host's.
 local function EncounterGate(name)
 	Wrap(name, function(base, ...)
-		if Following() and InRunRoom() then
+		-- 0.6.0: a guest's own copy of a per-player room reward (SyncParty) passes
+		if Following() and InRunRoom() and not (name == "SpawnRoomReward" and SyncRoom.allowReward) then
 			state.gated[name] = (state.gated[name] or 0) + 1
 			if state.gated[name] <= 3 then
 				log("guest: %s skipped on %s (the encounter runs on the host; #%d)", name, tostring(state.map),
@@ -717,9 +742,30 @@ local function Install(why)
 		if Following() and InRunRoom() and type(newEnemy) == "table" and not SyncRoom.mirrorSetup
 			and not LocalThing(newEnemy.Name, newEnemy) then
 			state.gated.SetupEnemyObject = (state.gated.SetupEnemyObject or 0) + 1
+			local id = newEnemy.ObjectId
+			if type(id) == "number" and id < 1000000 then
+				-- a unit of the map itself (a boss, the pre-placed enemies of a room): the host's
+				-- EnemySpawn names the same ObjectId and its mirror takes this very unit. Until
+				-- 0.6.0 it was destroyed here, so the mirror of a boss was a unit that no longer
+				-- existed: the guest saw no boss at all, only the sisters' figures standing. Now it
+				-- is left alone; if no mirror has taken it 6 s later it goes.
+				local map = state.map
+				log("guest: enemy %s (%s) set up on %s although the encounter is the host's: a unit of the map, kept for "
+					.. "the host's mirror (#%d)", tostring(newEnemy.Name), tostring(id), tostring(map), state.gated.SetupEnemyObject)
+				thread(function()
+					wait(6)
+					if state.map ~= map then return end
+					local e = ActiveEnemies and ActiveEnemies[id]
+					if e and e.HadesOnlineMirror then return end
+					log("guest: unit %s %s on %s: the host has no such enemy: destroyed", tostring(id),
+						tostring(newEnemy.Name), tostring(map))
+					pcall(Destroy, { Id = id })
+				end)
+				return
+			end
 			log("guest: enemy %s (%s) set up on %s although the encounter is the host's: destroyed (#%d)",
-				tostring(newEnemy.Name), tostring(newEnemy.ObjectId), tostring(state.map), state.gated.SetupEnemyObject)
-			if newEnemy.ObjectId then pcall(Destroy, { Id = newEnemy.ObjectId }) end
+				tostring(newEnemy.Name), tostring(id), tostring(state.map), state.gated.SetupEnemyObject)
+			if id then pcall(Destroy, { Id = id }) end
 			return
 		end
 		Hook("BeginSetup", newEnemy)
@@ -741,6 +787,74 @@ local function Install(why)
 			end
 		end
 		return base(victim, triggerArgs, ...)
+	end)
+	-- 0.6.0: boss rooms on the guest. The boss is the host's: its mirror is made when
+	-- the host's EnemySpawn arrives (after the map load), so the room-start events that
+	-- index the boss table found nothing (RoomPresentation.lua:5316 "attempt to index
+	-- local 'boss'"), and the error ended the guest's StartRoom early (no room art, no
+	-- entrance presentation, the "StartRoom" input block left on). BossIntro would also
+	-- start the boss's AI on the mirror (SetupBoss -> SetupAI).
+	-- The figures of the boss's sisters are shown only for the sisters the host rolled
+	-- (SelectHarpySupportAIs: none without the Extreme Measures pact). Until 0.6.0 the
+	-- guest activated every figure of the room, so a guest saw two extra Furies standing
+	-- in every Fury fight. The host's list comes with the boss's EnemySpawn (SyncEnemy),
+	-- so the figures are activated when the boss mirror is made (SyncRoom.OnBossMirror).
+	Wrap("MultiFuryActivations", function(base, eventSource, args, ...)
+		if Following() and InRunRoom() and type(args) == "table" and not (ActiveEnemies and ActiveEnemies[args.BossId]) then
+			state.furyPending = { map = state.map, bossId = args.BossId, ids = args.ObstacleIds or {} }
+			log("guest: MultiFuryActivations on %s: boss %s is the host's (no mirror yet): the sisters' figures wait "
+				.. "for the host's list", tostring(state.map), tostring(args.BossId))
+			return
+		end
+		return base(eventSource, args, ...)
+	end)
+	Wrap("MultiFuryIntro", function(base, eventSource, args, ...)
+		if Following() and InRunRoom() and type(args) == "table" then
+			local boss = ActiveEnemies and ActiveEnemies[args.BossId]
+			if not boss or type(boss.SupportAINames) ~= "table" then
+				log("guest: MultiFuryIntro on %s skipped (boss %s: %s)", tostring(state.map), tostring(args.BossId),
+					boss and "no support names on the mirror" or "no mirror yet")
+				return
+			end
+		end
+		return base(eventSource, args, ...)
+	end)
+	Wrap("BossIntro", function(base, eventSource, args, ...)
+		if not (Following() and InRunRoom() and type(args) == "table") then return base(eventSource, args, ...) end
+		-- guest: wait (up to 6 s) for the mirrors of the boss(es), then the health bar;
+		-- no dialogue of its own: the host sends the set its boss speaks (SyncEnemy BossText, shown
+		-- here too and closed with the host's) and no AI (the host's boss drives the mirror)
+		local ids = args.SetupBossIds or args.ProcessTextLinesIds or {}
+		local waited = 0
+		local function AllThere()
+			for _, id in ipairs(ids) do
+				if not (ActiveEnemies and ActiveEnemies[id]) then return false end
+			end
+			return true
+		end
+		while not AllThere() and waited < 6 do
+			wait(0.2, RoomThreadName)
+			waited = waited + 0.2
+		end
+		local bars = 0
+		for _, id in ipairs(ids) do
+			local boss = ActiveEnemies and ActiveEnemies[id]
+			if boss then
+				local ok, err = pcall(CreateBossHealthBar, boss)
+				if ok then bars = bars + 1 else log("guest: boss health bar for %s failed: %s", tostring(id), tostring(err)) end
+				if CurrentRun and CurrentRun.CurrentRoom then CurrentRun.CurrentRoom.BossId = id end
+			end
+		end
+		if not args.SkipBossMusic then pcall(StartBossRoomMusic) end
+		-- as the game's BossIntro ends: the camera follows this PC's hero again (the boss room's
+		-- entrance leaves it free; without this the guest's camera stood still for the whole fight)
+		local hero = CurrentRun and CurrentRun.Hero
+		if hero and hero.ObjectId then
+			pcall(LockCamera, { Id = hero.ObjectId, Duration = args.DurationOut or 1.25, EaseIn = 0.04, EaseOut = 0.275 })
+		end
+		if args.DelayedStart then pcall(StartEncounterEffects, CurrentRun) end
+		log("guest: BossIntro on %s: %d boss health bar(s) after %.1f s (boss ids %s); intro dialogue from the host (BossText), boss AI the "
+			.. "host's", tostring(state.map), bars, waited, table.concat(ids, ","))
 	end)
 	-- the seed each room start really used (both PCs; compare host and guest)
 	Wrap("RandomInit", function(base, rngId, ...)
@@ -773,9 +887,87 @@ local function CheckAllDown()
 	thread(function() KillHero(hero, triggerArgs) end)
 end
 
+---------------------------------------------------------------- 0.6.0: the host goes away
+
+-- Every way the host can go away while this guest plays: the host's "HostMenu"
+-- message (it went back to its main menu: Give Up, Quit, or its save unloaded), its
+-- heartbeat saying it is not in a game, its hero snapshots stopping while the
+-- connection still stands, or the session ending (the host quit the game: Bye, or
+-- the connection broke). The guest shows a text, then goes back to the main menu,
+-- where the Online page opens: still connected -> waiting for the host's next save
+-- (as before the host pressed "Start game"); session over -> the session's text.
+SyncRoom.HOST_SNAP_SILENCE_MS = 10000
+SyncRoom.HOST_NOT_IN_GAME_MS = 1500
+SyncRoom.HOST_GONE_MENU_DELAY_S = 3
+
+local HOST_GONE_STASH = "HadesOnline.HostGone"
+
+local function InGame()
+	return state.map ~= nil and not state.atMainMenu
+end
+
+function SyncRoom.HostGone(why, text)
+	local s = Session()
+	if s.role ~= "guest" or s.offlineTest or state.hostGone or not InGame() then return false end
+	state.hostGone = { why = why, at = OnlineTimeMs() }
+	text = text or "The host left the game."
+	log("guest: the host went away (%s) on %s: \"%s\" on screen, back to the main menu in %d s", why, tostring(state.map),
+		text, SyncRoom.HOST_GONE_MENU_DELAY_S)
+	-- "Overlay": above the HUD, menus and full-screen presentations (the room-start portrait hid a Combat_UI text)
+	SyncRoom.ShowText(text .. "\nBack to the main menu...", (SyncRoom.HOST_GONE_MENU_DELAY_S + 5) * 1000, "Overlay")
+	OnlineStash(HOST_GONE_STASH, { text = text, why = why, connected = s:IsConnected() })
+	-- the game keeps running in the background / minimised until it is back at the main
+	-- menu (a session that just ended would otherwise pause it before the text and the return)
+	if type(OnlineBackgroundRun) == "function" then OnlineBackgroundRun(true, "the host went away: until the main menu") end
+	if Online.SaveShare.GuestHostLeft then Online.SaveShare.GuestHostLeft(text) end
+	state.pending, state.incoming = nil, nil
+	thread(function()
+		wait(SyncRoom.HOST_GONE_MENU_DELAY_S)
+		local ok = type(OnlineReturnToMainMenu) == "function" and OnlineReturnToMainMenu("guest: " .. why)
+		log("guest: back to the main menu (%s): %s", why, ok and "requested from the engine" or "NOT available")
+	end)
+	return true
+end
+
+local function HostGoneTick()
+	local s = Session()
+	if s.role ~= "guest" or s.offlineTest or state.hostGone or not InGame() then return end
+	if not s:IsConnected() then return end -- Lost / Error: OnSessionGone below
+	if state.following or state.pending then return end
+	local t = OnlineTimeMs()
+	if s.hostInGame == false and s.hostInGameAt and t - s.hostInGameAt < 3000 then
+		state.notInGameSince = state.notInGameSince or t
+		if t - state.notInGameSince >= SyncRoom.HOST_NOT_IN_GAME_MS then
+			SyncRoom.HostGone("the host's heartbeat says it is not in a game")
+			return
+		end
+	else
+		state.notInGameSince = nil
+	end
+	-- hero snapshots stopped while the connection stands and the host's loop runs
+	if s.peerStalled or not state.mapAt or t - state.mapAt < SyncRoom.HOST_SNAP_SILENCE_MS then return end
+	local ps = SyncRoom.HostSnapAt and SyncRoom.HostSnapAt()
+	local since = math.max(ps or 0, state.mapAt)
+	if t - since > SyncRoom.HOST_SNAP_SILENCE_MS then
+		SyncRoom.HostGone(string.format("no hero snapshot from the host for %d s while connected", math.floor((t - since) / 1000)))
+	end
+end
+
+-- Session state changes (Online.OnSessionState chain, set in Init).
+local function OnSessionGone(session, old, new)
+	if session.role ~= "guest" or old ~= "Connected" then return end
+	if new ~= "Lost" and new ~= "Error" then return end
+	local err = tostring(session.error or "")
+	local text = (err:find("peer left", 1, true) or err:find("Bye", 1, true)) and "The host left the game."
+		or "The connection to the host was lost."
+	SyncRoom.HostGone("session " .. tostring(old) .. " -> " .. tostring(new) .. " (" .. err .. ")", text)
+end
+
 ---------------------------------------------------------------- tick, init
 
 function SyncRoom.Tick()
+	local okG, errG = pcall(HostGoneTick)
+	if not okG then log("host-gone check failed: %s", tostring(errG)) end
 	if state.textId and OnlineTimeMs() > state.textUntil then HideText() end
 	local following = Following()
 	if type(OnlineGiveUpGate) == "function" and following ~= state.giveUpGate then
@@ -802,6 +994,33 @@ function SyncRoom.Init()
 	Online.Handlers.RunChunk = function(d, session) OnRunMessage("RunChunk", d, session) end
 	Online.Handlers.RoomLeave = OnRoomLeave
 	Online.Handlers.RoomRequest = OnRoomRequest
+	-- 0.6.0: the host went back to its main menu
+	Online.Handlers.HostMenu = function(d, session)
+		if session.role ~= "guest" or d.p ~= 1 then return end
+		log("guest: HostMenu from the host (%s)", tostring(d.why))
+		if not SyncRoom.HostGone("the host went back to its main menu (" .. tostring(d.why) .. ")") then
+			log("guest: HostMenu while not in a game (map %s, at main menu %s): nothing to leave", tostring(state.map),
+				tostring(state.atMainMenu))
+		end
+	end
+	local previousState = Online.OnSessionState
+	Online.OnSessionState = function(session, old, new)
+		if previousState then previousState(session, old, new) end
+		local ok, err = pcall(OnSessionGone, session, old, new)
+		if not ok then log("session-gone check failed: %s", tostring(err)) end
+	end
+	Online.Deferred.WhenDefined("room sync: main menu", { "OnMenuOpened" }, function()
+		OnMenuOpened {
+			"MainMenuScreen",
+			function(triggerArgs)
+				state.atMainMenu = true
+				state.map = nil
+				state.pending, state.incoming, state.following = nil, nil, nil
+				if state.textId then state.textId = nil end
+				log("main menu opened: no map follow until a save is loaded again")
+			end
+		}
+	end)
 	-- After the fork's own hooks (its OnPreThingCreation handler was registered first).
 	Online.Deferred.WhenDefined("room sync install", { "OnPreThingCreation" }, function()
 		OnPreThingCreation { function() pcall(Install, "map loading") end }
@@ -812,6 +1031,8 @@ function SyncRoom.Init()
 				local map = triggerArgs and triggerArgs.name
 				state.map = map
 				state.mapAt = OnlineTimeMs()
+				state.atMainMenu = false
+				state.hostGone = nil
 				pcall(Install, "map loaded")
 				state.textId = nil -- the previous map's obstacles are gone
 				local ok, err = true, nil

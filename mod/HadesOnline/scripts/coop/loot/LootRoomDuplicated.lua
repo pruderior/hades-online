@@ -220,8 +220,13 @@ function LootRoomDuplicated.SpawnRoomReward(baseFun, eventSource, args)
         -- PC's own hero only (a puppet's copy waited forever for its pickup and held
         -- the host's room start: 0.6.0 test); the others' rewards are M3.
         if not hero.IsDead and (playerId == 1 or not CoopPlayers.OnlinePuppets) then
-            room.ChangeReward = lootParams.rewardType
-            room.ForceLootName = lootParams.lootName
+            -- HadesOnline (0.6.0): online nobody chose a reward per player here (no door
+            -- loop), so the room's own reward stays: before, ForceLootName became nil and
+            -- a door showing Zeus gave a boon of a random god.
+            if lootParams.rewardType ~= nil or not CoopPlayers.OnlinePuppets then
+                room.ChangeReward = lootParams.rewardType
+                room.ForceLootName = lootParams.lootName
+            end
             LootRoomDuplicated.TagNextLootForPlayer = not LootRoomDuplicated.CanBeUsedByAnyPlayer[rewardType] and playerId or nil
             HeroContext.RunWithHeroContextAwait(hero, baseFun, eventSource, args)
         end

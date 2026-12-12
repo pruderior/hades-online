@@ -432,8 +432,8 @@ const char *kTransfer = R"LUA(
             statuses[#statuses + 1] = st.state .. ":" .. st.percent
         end
     end
-    assert(host:Host(27033, "127.0.0.1"))
-    assert(guest:Join("127.0.0.1", 27033))
+    assert(host:Host(39133, "127.0.0.1"))
+    assert(guest:Join("127.0.0.1", 39133))
     if not pump({ host, guest }, 4000, function() return host:IsConnected() and guest:IsConnected() end) then
         return false, "not connected"
     end
@@ -558,8 +558,8 @@ const char *kGuestMenu = R"LUA(
             results = (results or "") .. tostring(d.ok) .. ";"
         end
     end
-    assert(fakeHost:Host(27034, "127.0.0.1"))
-    assert(Online.Session:Join("127.0.0.1", 27034))
+    assert(fakeHost:Host(39134, "127.0.0.1"))
+    assert(Online.Session:Join("127.0.0.1", 39134))
     gamemodePage("test")      -- the Online page
     pump({ fakeHost, tickAll }, 4000, function() return Online.Session:IsConnected() and requests >= 1 end)
     if not Online.Session:IsConnected() then return false, "guest not connected: " .. Online.Session.state end
@@ -614,8 +614,8 @@ const char *kHostMenu = R"LUA(
     fakeGuest.onMessage = function(s, t, d)
         if t == "SaveOffer" or t == "SaveChunk" then OnlineSaveReceive(2, t, d) end
     end
-    assert(Online.Session:Host(27035, "127.0.0.1"))
-    assert(fakeGuest:Join("127.0.0.1", 27035))
+    assert(Online.Session:Host(39135, "127.0.0.1"))
+    assert(fakeGuest:Join("127.0.0.1", 39135))
     gamemodePage("test")
     pump({ fakeGuest, tickAll }, 4000, function() return calls.profiles > 0 end)
     local hi = OnlineSaveHostInfo()

@@ -19,6 +19,7 @@
 #include "input/FakePeer.h"
 #include "net/Slots.h"
 #include "net/SteamLobby.h"
+#include "save/SaveShare.h"
 
 namespace ho::app {
 
@@ -31,6 +32,9 @@ std::atomic<bool> gExiting{false};
 void ByeNow() {
     SayByeOnExit("the game was closed");
     ho::steam::LeaveOnExit();
+    // 0.6.0: a guest copy leaves no engine side files (Guest.v.sav*, Guest_Temp.sav*) behind.
+    if (save::GetGuestStats().mode)
+        save::RemoveGuestExtras("process exit");
 }
 
 // 0.5.0: the game calls SteamAPI_Shutdown (sgg::HadesMainApp::Exit) before the

@@ -60,7 +60,10 @@ local SyncEnemy = {}
 local cfg = Online.Config.Sync or {}
 local SNAP_HZ = tonumber(cfg.EnemySnapHz) or 15
 local RENDER_DELAY_MS = tonumber(cfg.EnemyRenderDelayMs) or 100
-local TELEPORT_DISTANCE = tonumber(cfg.EnemyTeleportDistance) or 250
+-- 0.6.0: a mirror further than this from its interpolated position is snapped there (stage 2: 250)
+local TELEPORT_DISTANCE = tonumber(cfg.EnemySnapDistance) or tonumber(cfg.EnemyTeleportDistance) or 150
+local MOVE_CFG = { deadband = 30, pull = 60, stop = 12, snap = TELEPORT_DISTANCE }
+local JUMP_DISTANCE = tonumber(cfg.EnemyJumpDistance) or EnemyLogic.JUMP_DISTANCE
 local MOVE_MODE = cfg.EnemyMoveMode == "teleport" and "teleport" or "move"
 local STATS_LOG_MS = 5000
 local ORPHAN_REMOVE_MS = 5000   -- a mirror absent from the host's snapshots this long is removed
@@ -103,6 +106,8 @@ local state = {
 	-- counters (per room and total)
 	c = {}, room = {},
 	posErr = EnemyLogic.NewDist(2048), roomPosErr = EnemyLogic.NewDist(2048),
+	-- 0.6.0: the same after this frame's correction (a snapped mirror is 0 off)
+	posErrAfter = EnemyLogic.NewDist(2048), roomPosErrAfter = EnemyLogic.NewDist(2048),
 	snapBytes = EnemyLogic.NewDist(256),
 	lastStats = 0,
 }
@@ -205,12 +210,19 @@ local function RoomSummary(why)
 			tostring(state.roomMap), why,
 			C("mirrorMade", true), C("mirrorPre", true), C("mirrorSync", true), C("mirrorDied", true), C("mirrorGone", true),
 			C("orphanRemoved", true), C("firePlayed", true), C("fireUnknown", true), C("animPlayed", true),
-			C("snapRecv", true), state.roomPosErr:Text(), C("hitSent", true), tostring(C("hitSentDmg", true)),
+			C("snapRecv", true), state.roomPosErr:Text() .. " / after correction " .. state.roomPosErrAfter:Text() .. ", snaps " .. C("teleportFar", true) .. " far + " .. C("snapJump", true) .. " at jumps", C("hitSent", true), tostring(C("hitSentDmg", true)),
 			C("mirrorHitIgnored", true), C("moveCmd", true), C("nudge", true), C("teleportFar", true), #left,
 			#left > 0 and (" [" .. table.concat(left, ",") .. "]") or "")
 	end
+	local pe = {}
+	for k, v in pairs(state.puppetEffects or {}) do pe[#pe + 1] = k .. " x" .. v end
+	table.sort(pe)
+	log("ROOM %s serial %d %s: effects on puppets (not from their own weapons) %d (since start: %s); the puppets' own "
+		.. "weapon effects (*Disable*, *Rush*) %d",Session().role == "host" and "host" or "guest", state.serial, tostring(state.roomMap),
+		C("puppetEffect", true), #pe > 0 and table.concat(pe, ", ") or "none", C("puppetEffectOwn", true))
 	state.room = {}
 	state.roomPosErr = EnemyLogic.NewDist(2048)
+	state.roomPosErrAfter = EnemyLogic.NewDist(2048)
 	state.snapBytes = EnemyLogic.NewDist(256)
 end
 
@@ -224,9 +236,16 @@ local function SpawnMsg(n, e, sync)
 		el = {}
 		for i, v in ipairs(e.EliteAttributes) do el[i] = tostring(v) end
 	end
+	-- Fury bosses: the sisters the host rolled to support this boss (SelectHarpySupportAIs; none
+	-- without the Extreme Measures pact). The guest shows only these figures.
+	local sup
+	if type(e.SupportAINames) == "table" and #e.SupportAINames > 0 then
+		sup = {}
+		for i, v in ipairs(e.SupportAINames) do sup[i] = tostring(v) end
+	end
 	return {
 		n = n, nm = e.Name, id = e.HadesOnlinePre and e.ObjectId or nil, x = x or 0, y = y or 0, a = Ang(e.ObjectId),
-		h = e.Health, mh = e.MaxHealth, hb = e.HealthBuffer, w = e.WeaponName, el = el,
+		h = e.Health, mh = e.MaxHealth, hb = e.HealthBuffer, w = e.WeaponName, el = el, sup = sup,
 		fl = state.flips[e.ObjectId] or nil, spd = e.MoveSpeed, sc = e.Scale,
 		act = (sp == nil or sp.act) and true or false, sy = sync and 1 or nil, t = Now(),
 	}
@@ -460,15 +479,18 @@ local function MakeMirror(d)
 	end
 	local unit
 	if d.id then
-		unit = d.id
-		local ok, name = pcall(GetName, { Id = unit, CheckInactive = true })
-		if not ok or name == nil then
-			log("guest: EnemySpawn %d %s: pre-placed unit %s does not exist on this map", d.n, tostring(d.nm), tostring(unit))
+		local ok, name = pcall(GetName, { Id = d.id, CheckInactive = true })
+		if ok and name ~= nil and name ~= "" then
+			unit = d.id
+			pcall(Activate, { Id = unit, DoPresentation = d.act and not d.sy })
+		else
+			-- the map's unit is gone on this PC (GetName gives "" for a destroyed unit): a new one
+			log("guest: EnemySpawn %d %s: pre-placed unit %s does not exist on this map: spawned anew", d.n, tostring(d.nm),
+				tostring(d.id))
 			Count("spawnNoUnit")
-			return nil
 		end
-		pcall(Activate, { Id = unit, DoPresentation = d.act and not d.sy })
-	else
+	end
+	if not unit then
 		local at = HeroUnit()
 		if not at then return nil end
 		unit = SpawnUnit({ Name = d.nm, Group = "Standing", DestinationId = at, DoActivatePresentation = d.act and not d.sy })
@@ -523,12 +545,46 @@ local function MakeMirror(d)
 	e.MaxHealth = d.mh or e.MaxHealth
 	e.Health = d.h or e.Health
 	if d.hb ~= nil then e.HealthBuffer = d.hb end
+	if e.SupportAIWeaponSetOptions ~= nil or d.sup then
+		-- a Fury boss: the host's support sisters (an empty list = none), never this PC's roll
+		e.SupportAINames = {}
+		for i, v in ipairs(d.sup or {}) do e.SupportAINames[i] = v end
+	end
 	pcall(SetAngle, { Id = unit, Angle = d.a or 0 })
-	local m = { e = e, unit = unit, track = EnemyLogic.NewTrack(12, 120), born = Now(), lastSeen = Now() }
+	local m = { e = e, unit = unit, track = EnemyLogic.NewTrack(12, 120, JUMP_DISTANCE), born = Now(), lastSeen = Now() }
 	m.track:Push(LocalTime(d.t), d.x, d.y, d.a or 0)
 	state.mirrors[d.n] = m
 	state.ids:Map(d.n, unit)
 	state.missingSince[d.n] = nil
+	if SyncRoom and SyncRoom.OnBossMirror then pcall(SyncRoom.OnBossMirror, e) end
+	if e.IsBoss then
+		-- every unit of this type on this PC (a boss must exist once: the mirror)
+		local name, mirrorUnit = d.nm, unit
+		thread(function()
+			for _, after in ipairs({ 0, 2, 8 }) do
+				if after > 0 then wait(after) end
+				local okA, active = pcall(GetIdsByType, { Name = name })
+				local list = {}
+				for _, id in pairs(okA and active or {}) do
+					local x, y = Loc(id)
+					list[#list + 1] = string.format("%s%s@%.0f,%.0f", tostring(id), id == mirrorUnit and "(mirror)" or "",
+						x or -1, y or -1)
+				end
+				local okN, nm = pcall(GetName, { Id = mirrorUnit })
+				local mx, my = Loc(mirrorUnit)
+				log("guest: boss %s: units of this type on this PC %d s after the mirror: %d [%s]; mirror unit %s name %s at %s,%s",
+					tostring(name), after, #list, table.concat(list, " "), tostring(mirrorUnit), tostring(okN and nm),
+					tostring(mx), tostring(my))
+				if after == 2 and OnlineFlag("devbosscam") then
+					-- DEV: show the boss's spot on this PC for 6 s
+					pcall(PanCamera, { Ids = mirrorUnit, Duration = 0.5 })
+					wait(6)
+					local hero = CurrentRun and CurrentRun.Hero
+					if hero then pcall(LockCamera, { Id = hero.ObjectId, Duration = 0.5 }) end
+				end
+			end
+		end)
+	end
 	Count("mirrorMade")
 	if d.id then Count("mirrorPre") end
 	if d.sy then Count("mirrorSync") end
@@ -549,6 +605,11 @@ end
 -- The host said this enemy died (or left: gone).
 local function MirrorDie(n, m, gone)
 	state.mirrors[n] = nil
+	-- a boss speaks after its death (its defeat dialogue): keep its table for BossText
+	if m.e and m.e.IsBoss then
+		state.deadMirrors = state.deadMirrors or {}
+		state.deadMirrors[n] = m.e
+	end
 	state.ids:Remove(n)
 	DestroyWaypoint(m)
 	local e = m.e
@@ -579,6 +640,11 @@ local function MirrorDie(n, m, gone)
 		log("guest: mirror %d %s: %d lodged ammo of this PC's hero dropped", n, tostring(e.Name), ammo)
 	end
 	pcall(thread, HandleTetherParentDeath, e)
+	if type(e.MultiFuryObstacleIds) == "table" then
+		-- as the game's Kill does for a Fury boss: the sisters' figures go with it
+		for _, fid in pairs(e.MultiFuryObstacleIds) do pcall(Destroy, { Ids = fid }) end
+		e.MultiFuryObstacleIds = nil
+	end
 	if ActiveEnemies then ActiveEnemies[id] = nil end
 	Count(gone and "mirrorGone" or "mirrorDied")
 	if gone then
@@ -778,20 +844,25 @@ local function MoveMirror(m, rt)
 	local err = math.sqrt((cx - x) ^ 2 + (cy - y) ^ 2)
 	state.posErr:Add(err)
 	state.roomPosErr:Add(err)
-	if err > TELEPORT_DISTANCE or MOVE_MODE == "teleport" then
-		if err > 2 then
-			Teleport({ Id = m.unit, OffsetX = x, OffsetY = y })
-			if err > TELEPORT_DISTANCE then Count("teleportFar") end
-		end
-		if MOVE_MODE == "teleport" or err > TELEPORT_DISTANCE then
-			if math.abs(EnemyLogic.AngleDelta(Ang(m.unit), a)) > 3 then pcall(SetAngle, { Id = m.unit, Angle = a }) end
-		end
+	-- 0.6.0: a jump in the host's stream, or a mirror too far from its target, is snapped
+	-- there at once (stage 2 walked / pulled up to 250 units; teleporting and flying
+	-- enemies were 408 / 720 units off for a moment)
+	local action, residual = EnemyLogic.MoveAction(err, m.moving, mode == "jump" and m.lastMode ~= "jump", MOVE_CFG)
+	m.lastMode = mode
+	if MOVE_MODE == "teleport" then action, residual = err > 2 and "snap" or "none", 0 end
+	state.posErrAfter:Add(residual)
+	state.roomPosErrAfter:Add(residual)
+	if action == "snap" then
+		Teleport({ Id = m.unit, OffsetX = x, OffsetY = y })
+		Count(err > MOVE_CFG.snap and "teleportFar" or "snapJump")
+		if math.abs(EnemyLogic.AngleDelta(Ang(m.unit), a)) > 3 then pcall(SetAngle, { Id = m.unit, Angle = a }) end
+		if m.moving then pcall(Stop, { Id = m.unit }) end
 		m.moving = false
 		return
 	end
 	-- "move": the engine's own locomotion (walk animation) toward a waypoint at the
 	-- interpolated position; small errors are left alone, a standing enemy faces as on the host
-	if err > 30 then
+	if action == "walk" or action == "pull" then
 		if not m.wp then
 			local ok, id = pcall(SpawnObstacle, { Name = "InvisibleTarget", Group = "Standing", DestinationId = m.unit })
 			if ok and id then m.wp = id end
@@ -806,12 +877,12 @@ local function MoveMirror(m, rt)
 			end
 		end
 		-- falling behind (a dash the engine walk cannot follow, a slower start): pull 30% closer
-		if err > 60 then
+		if action == "pull" then
 			Teleport({ Id = m.unit, OffsetX = cx + (x - cx) * 0.3, OffsetY = cy + (y - cy) * 0.3 })
 			Count("nudge")
 		end
 	else
-		if m.moving and err < 12 then
+		if action == "stop" then
 			pcall(Stop, { Id = m.unit })
 			m.moving = false
 		end
@@ -935,6 +1006,7 @@ function SyncEnemy.OnGuestFollow(meta)
 	state.roomMap = meta and meta.map
 	for _, m in pairs(state.mirrors) do DestroyWaypoint(m) end
 	state.mirrors = {}
+	state.deadMirrors = {}
 	state.ids:Clear()
 	state.queue = {}
 	state.dying = {}
@@ -1025,6 +1097,77 @@ end
 
 local FIRE_SKIP = { Weapon = true, Id = true, DestinationId = true }
 local ANIM_SKIP = { Name = true, DestinationId = true, Id = true }
+
+---------------------------------------------------------------- boss dialogue (0.6.0)
+-- The host's boss speaks (intro, defeat): the host sends which set of text lines it plays
+-- ("BossText", the set's name and the boss's net id) and when it is closed ("BossTextEnd").
+-- The guest plays the same set from its mirror's copy of the boss data, so both PCs see the
+-- same dialogue; each player advances it on their own PC. The host never waits for a guest:
+-- when the host's dialogue closes, the guest's is advanced to its end (the fight starts on
+-- the host then).
+
+local function FindTextLines(t, name)
+	for _, src in ipairs({ t, EnemyData and t.Name and EnemyData[t.Name] or {} }) do
+		for k, v in pairs(src) do
+			if type(k) == "string" and k:find("TextLineSets$") and type(v) == "table" and type(v[name]) == "table" then
+				return v[name]
+			end
+		end
+	end
+	return nil
+end
+
+local function OnBossText(d, session)
+	if session.role ~= "guest" or d.p ~= 1 or not Following() then return end
+	thread(function()
+		local waited = 0
+		local function Boss()
+			local m = state.mirrors[d.n]
+			return (m and m.e) or (state.deadMirrors and state.deadMirrors[d.n])
+		end
+		while not Boss() and waited < 5 do
+			wait(0.2)
+			waited = waited + 0.2
+		end
+		local e = Boss()
+		if not e then
+			log("guest: BossText %s: no mirror %s here: not shown", tostring(d.nm), tostring(d.n))
+			return
+		end
+		local tl = FindTextLines(e, d.nm)
+		if not tl then
+			log("guest: BossText %s: no such text lines in %s's data: not shown", tostring(d.nm), tostring(e.Name))
+			return
+		end
+		if PlayingTextLines then
+			log("guest: BossText %s: a dialogue is already open on this PC: not shown", tostring(d.nm))
+			return
+		end
+		local t = { nm = d.nm, lines = tl, at = Now() }
+		state.text = t
+		log("guest: BossText %s (%s): the host's dialogue, shown here too", tostring(d.nm), tostring(e.Name))
+		local ok, err = pcall(PlayTextLines, e, tl)
+		if not ok then log("guest: BossText %s failed: %s", tostring(d.nm), tostring(err)) end
+		if state.text == t then state.text = nil end
+		log("guest: BossText %s closed after %.1f s%s", tostring(d.nm), (Now() - t.at) / 1000,
+			t.ended and " (advanced to its end: the host's had closed)" or "")
+	end)
+end
+
+local function OnBossTextEnd(d, session)
+	if session.role ~= "guest" or d.p ~= 1 then return end
+	local t = state.text
+	if not t or t.nm ~= d.nm or t.ended then return end
+	t.ended = true
+	thread(function()
+		local n = 0
+		while state.text == t and n < 120 do
+			notifyExistingWaiters("NarrativeLineNextInput")
+			wait(0.25)
+			n = n + 1
+		end
+	end)
+end
 
 local function Install()
 	if state.installed then return end
@@ -1231,6 +1374,26 @@ local function Install()
 		end
 		return base(currentRun, currentRoom, currentEncounter, ...)
 	end)
+	-- boss dialogue: the host tells the guests which text lines its boss speaks
+	Wrap("PlayTextLines", function(base, source, textLines, ...)
+		local net = type(source) == "table" and source.HadesOnlineNet
+		local name = type(textLines) == "table" and textLines.Name
+		if not (net and name and IsHost() and InRunRoom() and GuestCount() > 0) or PlayingTextLines then
+			return base(source, textLines, ...)
+		end
+		Send("BossText", { n = net, nm = name, t = Now() }, true)
+		log("host: BossText %s (%s, net %d) sent", tostring(name), tostring(source.Name), net)
+		local r = { pcall(base, source, textLines, ...) }
+		Send("BossTextEnd", { n = net, nm = name, t = Now() }, true)
+		log("host: BossTextEnd %s sent", tostring(name))
+		if not r[1] then error(r[2], 0) end
+		return table.unpack(r, 2)
+	end)
+	-- guest: the host's set is played even if this PC's copy of the save would not choose it
+	Wrap("IsTextLineEligible", function(base, currentRun, textLines, ...)
+		if state.text and textLines == state.text.lines then return true end
+		return base(currentRun, textLines, ...)
+	end)
 	log("installed: host spawn/snapshot/anim/fire/death/encounter, guest mirrors (move mode %s, render delay %d ms, "
 		.. "snapshots %d Hz), hit rules", MOVE_MODE, RENDER_DELAY_MS, SNAP_HZ)
 end
@@ -1264,7 +1427,7 @@ local function StatsLog(t)
 			.. "without a mirror now %d, queue %d; fires played %d (unknown %d), anims %d; snaps recv %d; position error "
 			.. "(mirror vs interpolated stream) room %s; clock offset %s ms; hits: %s", state.serial, tostring(state.ready),
 			state.ids:Count(), C("mirrorMade"), C("mirrorDied"), C("mirrorGone"), orphans, missing, #state.queue,
-			C("firePlayed"), C("fireUnknown"), C("animPlayed"), C("snapRecv"), state.roomPosErr:Text(),
+			C("firePlayed"), C("fireUnknown"), C("animPlayed"), C("snapRecv"), state.roomPosErr:Text() .. " / after correction " .. state.roomPosErrAfter:Text(),
 			state.clock.offset and string.format("%.0f", state.clock.offset) or "?", state.ledger:Text())
 	end
 end
@@ -1332,6 +1495,11 @@ function SyncEnemy.Init(syncRoom, syncHero)
 	SyncRoom.Hooks.BeginSetup = SyncEnemy.BeginSetup
 	SyncRoom.Hooks.EndSetup = SyncEnemy.EndSetup
 	SyncRoom.RemoteUp = RemoteUp
+	-- 0.6.0: when the host's last HeroSnap arrived (SyncRoom's host-gone check)
+	SyncRoom.HostSnapAt = function()
+		local ps = SyncHero and SyncHero.state.players[1]
+		return ps and ps.snapAt or nil
+	end
 	SyncRoom.Hooks.OnSameMapRequest = SyncEnemy.OnSameMapRequest
 	Online.Handlers.EnemyRoom = OnEnemyRoom
 	Online.Handlers.EnemySpawn = function(d, s) GuestEvent("spawn", d, s) end
@@ -1343,7 +1511,35 @@ function SyncEnemy.Init(syncRoom, syncHero)
 	Online.Handlers.EnemySyncReq = OnSyncReq
 	Online.Handlers.EncounterStart = OnEncounterStart
 	Online.Handlers.EncounterEnd = OnEncounterEnd
+	Online.Handlers.BossText = OnBossText
+	Online.Handlers.BossTextEnd = OnBossTextEnd
 	if SyncRoom.state.installed then Install() end
+	-- 0.6.0: effects (stun, slow, ...) the engine puts on a puppet on a PC that does not own it,
+	-- counted per effect name (see the ROOM lines): what still happens there.
+	Online.Deferred.WhenDefined("puppet effects", { "OnEffectApply" }, function()
+		OnEffectApply {
+			function(triggerArgs)
+				if not CoopPlayers.OnlinePuppets or Session().offlineTest then return end
+				local victim = triggerArgs and triggerArgs.TriggeredByTable
+				if not victim or not CoopPlayers.IsOtherPlayerHero(victim) or not victim.ObjectId then return end
+				-- 0.6.0: counted and logged only. Clearing them here (ClearEffect inside the engine's
+				-- effect-apply notification) was tried in the hardening round and dropped: the trigger
+				-- carries no attacker, so the puppet's own weapon effects (SwordDisable* while it swings)
+				-- were cleared too, and two host crashes (heap corruption) happened in those sessions.
+				local name = tostring(triggerArgs.EffectName)
+				local own = name:find("Disable", 1, true) ~= nil or name:find("Rush", 1, true) ~= nil
+				Count(own and "puppetEffectOwn" or "puppetEffect")
+				if own then return end
+				state.puppetEffects = state.puppetEffects or {}
+				state.puppetEffects[name] = (state.puppetEffects[name] or 0) + 1
+				if C("puppetEffect") <= 30 then
+					log("%s: effect %s (%s, %s s) on the puppet of player %s (not cleared: the owner's PC decides its hero)",
+						Session().role == "host" and "host" or "guest", name, tostring(triggerArgs.EffectType),
+						tostring(triggerArgs.Duration), tostring(Online.NetIdOfCoop(CoopPlayers.GetPlayerByHero(victim) or 2)))
+				end
+			end
+		}
+	end)
 	Online.Ticker.Add("enemy", SyncEnemy.Tick)
 	log("initialised (role %s; snapshots %d Hz, render delay %d ms, move mode %s, teleport above %d)",
 		tostring(Session().role), SNAP_HZ, RENDER_DELAY_MS, MOVE_MODE, TELEPORT_DISTANCE)

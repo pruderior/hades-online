@@ -116,16 +116,24 @@ local function log(self, fmt, ...)
 	OnlineLog(string.format("[session%s] " .. fmt, self.tag ~= "" and (" " .. self.tag) or "", ...))
 end
 
--- A display name: no control characters, at most 20 bytes (whole UTF-8 characters).
+-- A display name: no control characters, at most NAME_MAX_CHARS characters and
+-- NAME_MAX_BYTES bytes, always cut between whole UTF-8 characters (0.6.0: before,
+-- 20 bytes = 6 CJK characters, Steam names are up to 32 characters).
+Session.NAME_MAX_CHARS = 20
+Session.NAME_MAX_BYTES = 64
+
 function Session.CleanName(name)
 	name = tostring(name or ""):gsub("%c", ""):gsub("^%s+", ""):gsub("%s+$", "")
-	if #name > 20 then
-		local cut = 20
-		while cut > 0 and name:byte(cut + 1) and name:byte(cut + 1) >= 0x80 and name:byte(cut + 1) < 0xC0 do
-			cut = cut - 1
-		end
-		name = name:sub(1, cut)
+	local chars, cut, i, n = 0, 0, 1, #name
+	while i <= n do
+		local b = name:byte(i)
+		local len = b < 0x80 and 1 or (b >= 0xF0 and 4) or (b >= 0xE0 and 3) or (b >= 0xC0 and 2) or 1
+		if i + len - 1 > n or i + len - 1 > Session.NAME_MAX_BYTES or chars >= Session.NAME_MAX_CHARS then break end
+		chars = chars + 1
+		cut = i + len - 1
+		i = i + len
 	end
+	name = name:sub(1, cut):gsub("%s+$", "")
 	if name == "" then name = Session.DEFAULT_NAME end
 	return name
 end
@@ -521,6 +529,7 @@ function Session:Join(addr, port, deferMs)
 	if deferMs then self.connectTimeoutMs = self.t.ConnectTimeoutMs + deferMs end
 	self.role = "guest"
 	self.localPlayerId = nil
+	self.hostInGame, self.hostInGameAt = nil, nil
 	self.address = addr
 	self.legacyMod = nil
 	self.port = port
@@ -883,7 +892,10 @@ local function HostTick(self, t)
 		if anyStalled ~= self.peerStalled then self.peerStalled = anyStalled end
 		if t - self.lastHeartbeat >= self.t.HeartbeatIntervalMs then
 			self.lastHeartbeat = t
-			OnlineSend(MSG.Heartbeat, false, { p = Session.HOST_ID, ms = t }, self.slot)
+			-- 0.6.0: g = 1 while the host plays a save, 0 at its main menu (nil: not known yet)
+			local g = nil
+			if self.inGame ~= nil then g = self.inGame and 1 or 0 end
+			OnlineSend(MSG.Heartbeat, false, { p = Session.HOST_ID, ms = t, g = g }, self.slot)
 		end
 	end
 end
@@ -921,6 +933,9 @@ local function GuestTick(self, t)
 					-- nobody speaks for us (the native slot check drops these already)
 				elseif msgType == MSG.Heartbeat then
 					if data.p == Session.HOST_ID then
+						if data.g ~= nil then
+							self.hostInGame, self.hostInGameAt = data.g == 1, t
+						end
 						if data.echo then
 							self.rttMs = t - data.echo
 						else
@@ -1101,7 +1116,10 @@ function Session:StatusText()
 				.. (OnlineState(self.slot) == "listening" and ". Players can join again." or "")
 		end
 		if left then
-			return "The host left the session (" .. left .. "). Press Back, then Join again when the host is back."
+			return "The host left the session\n(" .. left .. ").\nPress Back, then Join again\nwhen the host is back."
+		end
+		if self.role == "guest" then
+			return "The connection to the host was lost\n(" .. err .. ").\nPress Back, then Join again."
 		end
 		return "Connection lost: " .. err
 	end
@@ -1142,35 +1160,39 @@ function Session.ErrorText(err, address, port, info)
 	end
 	local target = string.format("%s:%s", tostring(address), tostring(port))
 	local mine = info and info.mod or "?"
+	-- 0.6.0: every text fits the page's status box (4 lines of about 38 characters,
+	-- Menu.FitStatus); the raw reason is in HadesOnline.log.
 	if err:find("connect timeout", 1, true) or err:find("could not connect", 1, true) then
-		return string.format("Error: no answer from the host at %s. Check: host pressed Host, Join.Address in "
-			.. "config.lua, host's firewall allows Hades (UDP %s).", target, tostring(port))
+		return string.format("Error: no answer from the host at %s.\nCheck: Host pressed, Join.Address,\nthe host's firewall "
+			.. "(UDP %s).", target, tostring(port))
 	end
 	if err:find("session full", 1, true) then
-		return string.format("Error: the host refused us: the session is full (%d players). Join again when a player "
-			.. "has left.", Session.MAX_PLAYERS)
+		return string.format("Error: the session is full (%d players).\nJoin again when a player has left.",
+			Session.MAX_PLAYERS)
 	end
 	if err:find("mismatch", 1, true) then
 		local side = err:find("host rejected us", 1, true) and "the host refused us"
 			or err:find("rejected peer", 1, true) and "a player was refused"
 			or "the host is incompatible"
 		local detail = err:match("(%a[%a ]*mismatch %b())") or err
-		return string.format("Error: %s, version mismatch: %s. Use the same Hades Online (this PC: %s) and Hades "
-			.. "version on every PC.%s", side, detail, mine,
-			err:find("rejected peer", 1, true) and " Press Host to wait again." or "")
+		local kind, ours, peer = detail:match("^(%a[%a ]-) mismatch %(ours ([^,]+), peer ([^)]+)%)")
+		local short = kind == "protocol" and ("protocol " .. ours .. " vs " .. peer) or kind or detail
+		return string.format("Error: %s:\nversion mismatch (%s).\nSame Hades Online (here %s) and\nHades version on "
+			.. "every PC.", side, short, mine)
 	end
 	if err:find("host rejected us", 1, true) then
-		return "Error: the host refused the connection (" .. err:gsub("^host rejected us: ", "") .. ")."
+		return "Error: the host refused the connection\n(" .. err:gsub("^host rejected us: ", "") .. ")."
 	end
 	if err:find("rejected peer", 1, true) then
-		return "Error: a player was refused (" .. err:gsub("^rejected peer: ", "") .. "). Press Host to wait again."
+		return "Error: a player was refused\n(" .. err:gsub("^rejected peer: ", "") .. ").\nPress Host to wait again."
 	end
 	if err:find("handshake timeout", 1, true) then
-		return string.format("Error: reached %s, but it did not answer as a Hades Online host (handshake timeout). "
-			.. "Is the host on the Online page with Host pressed, and its Hades window in the foreground?", target)
+		return string.format("Error: %s did not answer as a host\n(handshake timeout). Host pressed?\nIts Hades window in "
+			.. "front?", target)
 	end
 	if err:find("cannot host", 1, true) then
-		return "Error: " .. err .. ". Another program may be using the port; change Host.Port in config.lua."
+		return "Error: cannot host on UDP " .. tostring(port or "?") .. ".\nAnother program may use the port:\nchange "
+			.. "Host.Port in config.lua."
 	end
 	return "Error: " .. err
 end
