@@ -315,3 +315,10 @@ guests `devdown "nodown=1 god=1 vote=random|host"`.
 - Real hands: a guest choosing a boon in the menu (the autopilot rolls the options and drops the reward).
 - Elysium and later (doors, rewards and bosses there), Styx temple doors.
 - Two or more PCs (all tests on one PC).
+
+### Later the same night (02:35 - 02:50)
+
+| Check | Result |
+|---|---|
+| 4 players, Megaera fought (host sword, 40 s, then Kill()), then on into Elysium | Megaera and the sisters' support unit mirrored on all guests; after her death all four voted the post-boss doors and went on to B_Intro and two Elysium combat rooms (every room voted: e.g. `1:Hammer 2:Hammer 3:Heart 4:Heart` drew Heart); 0 Lua errors |
+| A guest choosing its boon in the game's menu (devdown `take=1` opens it with the game's HandleLootPickup, then real mouse clicks) | the guest's own Ares spoke to the guest about its bow; the menu offered the guest's own roll; the guest took `AresRangedTrait`, the host took nothing; the guest could vote only after taking it |

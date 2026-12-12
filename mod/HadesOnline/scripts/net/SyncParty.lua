@@ -30,6 +30,7 @@ local Online = ModRequire "Online.lua"
 
 local SyncParty = {}
 local SyncRoom, SyncHero -- set in Init
+local CoopPlayers = ModRequire "../coop/CoopPlayers.lua"
 
 local PER_PLAYER = {
 	Boon = true, StackUpgrade = true, WeaponUpgrade = true, HermesUpgrade = true, TrialUpgrade = true,
@@ -107,7 +108,7 @@ local function DoorText(info)
 	if info.rt == "Boon" and info.loot then return (info.loot:gsub("Upgrade$", "")) end
 	if info.room and info.room:find("^%a_Boss") then return "Boss" end
 	local rt = tostring(info.rt or ""):gsub("RunProgress$", "")
-	return REWARD_TEXT[rt] or (rt ~= "" and rt) or tostring(info.room or "?")
+	return REWARD_TEXT[rt] or (rt ~= "" and rt ~= "nil" and rt) or "Onward"
 end
 
 ---------------------------------------------------------------- player list
@@ -558,6 +559,19 @@ local function Install()
 			end
 			log("player %s: %s offers %s", tostring(Session().localPlayerId), tostring(lootData.Name),
 				#names > 0 and table.concat(names, " ") or "nothing")
+		end
+		return table.unpack(r)
+	end)
+	-- every PC: what this PC's hero takes (its own choice)
+	Wrap("AddTraitToHero", function(base, args, ...)
+		local r = { base(args, ...) }
+		-- boons, Poms, hammers (they have a rarity), taken by this PC's own hero (not a puppet's set-up)
+		local td = type(args) == "table" and args.TraitData
+		if Session():IsConnected() and type(td) == "table" and td.Rarity and CurrentRun
+			and (not CoopPlayers or CurrentRun.Hero == CoopPlayers.GetHero(1)) then
+			local name = args.TraitName or (type(args.TraitData) == "table" and args.TraitData.Name)
+			log("player %s takes %s%s", tostring(Session().localPlayerId), tostring(name),
+				type(args.TraitData) == "table" and args.TraitData.Rarity and (" (" .. args.TraitData.Rarity .. ")") or "")
 		end
 		return table.unpack(r)
 	end)

@@ -80,7 +80,10 @@ local D = { room = num(down, "room", 2), delay = num(down, "delay", 6), done = n
 	followDown = num(down, "dieonhostdown", 0) == 1, dieRoom = num(down, "dieroom", 1),
 	-- 0.6.0: "vote=host|random": when the doors open the guest drops its own room reward (not
 	-- taken) and votes the door the host voted (once it has) or a random one
-	vote = down and down:match("vote=(%a+)") or nil }
+	vote = down and down:match("vote=(%a+)") or nil,
+	-- 0.6.0: "take=1": open this PC's own room reward with the game's pickup (the boon menu
+	-- appears; choose by hand or hd.ps1) and vote only once it is taken
+	take = num(down, "take", 0) == 1 }
 local GOD_FLAG = "HadesOnlineDevGod"
 local RUNS_STASH = "HadesOnline.devAutopilotRuns"
 
@@ -268,9 +271,12 @@ local function RunRoom(gen, map)
 	local mode = P.mode
 	local target = P.jump ~= nil and map == P.jump
 	if target then
-		if mode == "kill" then mode = "idle" end
-		fightUntil = math.huge
-		log("%s: jump target reached: mode %s, no Kill() in this room", map, mode)
+		-- mode kill stands still there; mode fight fights and Kill()s after its timeout as usual
+		if mode == "kill" then
+			mode = "idle"
+			fightUntil = math.huge
+		end
+		log("%s: jump target reached: mode %s%s", map, mode, mode == "idle" and ", no Kill() in this room" or "")
 	end
 	while Current(gen) and t < 300 do
 		local room = CurrentRun and CurrentRun.CurrentRoom
@@ -574,7 +580,20 @@ local function OnMap(map)
 			local t = 0
 			while Current(gen) and t < 600 do
 				local ps = Party.state
-				if ps.applied and ps.doors and not ps.chosen then
+				-- take=1: open the own reward (the game's menu), vote once it is taken
+				local opened = false
+				if D.take and ps.applied and not ps.chosen and not IsEmpty(ActivatedObjects or {}) then
+					for id, obj in pairs(ActivatedObjects or {}) do
+						if obj and not obj.HadesOnlineDevOpened and type(obj.Name) == "string" and LootData and LootData[obj.Name] then
+							obj.HadesOnlineDevOpened = true
+							log("%s (guest): take=1: opening own %s (%s) with HandleLootPickup", map, obj.Name, tostring(id))
+							thread(HandleLootPickup, CurrentRun, obj)
+						end
+					end
+					opened = true
+				end
+				if D.take and IsScreenOpen and IsScreenOpen("BoonMenu") then opened = true end
+				if not opened and ps.applied and ps.doors and not ps.chosen then
 					local dropped = {}
 					for id, obj in pairs(ActivatedObjects or {}) do
 						if obj and type(obj.Name) == "string" and LootData and LootData[obj.Name] then pcall(SetTraitsOnLoot, obj) end
