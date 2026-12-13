@@ -24,6 +24,11 @@ constexpr size_t kSso = 23;
 uint8_t *gActive = nullptr;          // sgg::ProfileManager::ACTIVE_PROFILE
 bool *gValidCheckpoint = nullptr;    // sgg::ConfigOptions::ValidCheckpoint
 bool *gEasyMode = nullptr;           // sgg::ConfigOptions::EasyMode
+// 0.6.3: this PC's own values of the two options a guest takes over from the host's save, put
+// back when guest mode ends (two-PC test 0.6.2: after a session the host's EasyMode = true and
+// ValidCheckpoint = false stayed in the engine and the game's exit wrote them into the guest's
+// own Profile<n>.sjson).
+bool gOwnSaved = false, gOwnEasyMode = false, gOwnValidCheckpoint = false;
 void **gDefaultLoadDevice = nullptr; // sgg::ProgressManager::DefaultLoadDevice (set by the save-slot screen)
 void **gLocalSaveDevice = nullptr;   // sgg::PlatformService::LocalSaveDevice
 using SetDoLoadNameFn = void(__fastcall *)(void *nameByValue);
@@ -150,6 +155,21 @@ namespace {
 
 void GuestMode(bool on, const std::string &restore) {
     dev::SetGuestProtection(on);
+    if (on && !gOwnSaved && gEasyMode && gValidCheckpoint) {
+        gOwnSaved = true;
+        gOwnEasyMode = *gEasyMode;
+        gOwnValidCheckpoint = *gValidCheckpoint;
+        Logf("[save] engine: this PC's own options kept for after the session: EasyMode %s, ValidCheckpoint %s",
+             gOwnEasyMode ? "true" : "false", gOwnValidCheckpoint ? "true" : "false");
+    }
+    if (!on && gOwnSaved && gEasyMode && gValidCheckpoint) {
+        gOwnSaved = false;
+        Logf("[save] engine: guest mode off: EasyMode %s -> %s, ValidCheckpoint %s -> %s (this PC's own again)",
+             *gEasyMode ? "true" : "false", gOwnEasyMode ? "true" : "false", *gValidCheckpoint ? "true" : "false",
+             gOwnValidCheckpoint ? "true" : "false");
+        *gEasyMode = gOwnEasyMode;
+        *gValidCheckpoint = gOwnValidCheckpoint;
+    }
     if (on) {
         // 0.6.0 (two-PC finding): a guest that quit the game before the host's save had
         // loaded left the engine's temp file "<own profile>xxxx.tmp" of the options write

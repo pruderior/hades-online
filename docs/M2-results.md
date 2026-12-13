@@ -354,3 +354,21 @@ guest `take=1` chooses the first option itself, guest `door=1` stands at the doo
 Earlier in that session a slot-1 selection on pc1's slot screen (not by the test scripts) was
 stopped by the guard (game terminated before the call reached the file system); slot 1 checked
 unchanged.
+
+## 0.6.3 (2026-12-12 evening): two-PC test of 0.6.2
+
+pc1 host (autopilot, now taking its boons through the menu), pc2 guest played by its session,
+over Steam. Rooms 1-9 of Tartarus: the guest took its own boon, Centaur heart and Pom (each
+rolled on its own PC), voted by pressing E at the door every room; with different votes the
+draw picked one of them (`1:Key 2:Gems` drew Key, `1:Zeus 2:Obols` drew Zeus). The player list
+showed the 9-character Chinese name in full. Defects found and fixed in 0.6.3:
+
+| Defect | Cause | Fix |
+|---|---|---|
+| Black screen for the guest in Charon's shop (A_Shop01), `StoreScripts.lua:388 bad argument #1 to 'insert'` | the shop room's start event CheckForbiddenShopItem puts an item into the room's shop list, which on the guest only exists once its own shop has spawned (RoomReward); the error cut the guest's room start short (no fade-in) | the guest runs it after its own shop has spawned |
+| After a session, the host's `EasyMode = true` / `ValidCheckpoint = false` were written into the guest's own `Profile2.sjson` when it closed the game | guest mode restored the profile name but not the two engine options the host's save had set | the guest keeps its own values at guest mode on and puts them back at guest mode off |
+| "(down)" on players in the House / courtyard | the hero table says IsDead there | shown only in a run |
+| Vote texts over long names | column too close | moved left |
+
+pc2's `Profile2.sjson` (options only, no save) still has the host's EasyMode/ValidCheckpoint from
+that test: restoring it is the user's decision.

@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(HadesOnline VERSION 0.6.2 LANGUAGES C CXX)
+project(HadesOnline VERSION 0.6.3 LANGUAGES C CXX)
 # The version string the mod reports (handshake, logs, lobby data).
-set(HO_VERSION_STRING "0.6.2")
+set(HO_VERSION_STRING "0.6.3")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

@@ -133,11 +133,12 @@ local function PlayerLine(id)
 	if me then
 		local hero = CurrentRun and CurrentRun.Hero
 		hp, mhp = hero and hero.Health, hero and hero.MaxHealth
-		down = (hero and hero.IsDead) or (SyncRoom and SyncRoom.state and SyncRoom.state.downed) or false
+		-- the hero table says IsDead in the House (the shipped death flow); "down" only means something in a run
+		down = InRunRoom() and ((hero and hero.IsDead) or (SyncRoom and SyncRoom.state and SyncRoom.state.downed)) or false
 	else
 		local ps = SyncHero and SyncHero.state and SyncHero.state.players and SyncHero.state.players[id]
 		local snap = ps and ps.remoteSnap
-		if snap then hp, mhp, down, paused = snap.hp, snap.mhp, snap.dead, snap.pz end
+		if snap then hp, mhp, down, paused = snap.hp, snap.mhp, InRunRoom() and snap.dead or false, snap.pz end
 	end
 	local hpText = (hp and mhp) and string.format("%d/%d", math.floor(hp + 0.5), math.floor(mhp + 0.5)) or "-"
 	local text = string.format("P%d %s%s  %s", id, name, me and " *" or "", hpText)
@@ -162,7 +163,7 @@ local function NewRow(i)
 	CreateTextBox({ Id = row.name, Text = " ", FontSize = 20, Font = "AlegreyaSansSCBold", Color = COLOR_OK,
 		ShadowColor = { 0, 0, 0, 240 }, ShadowOffset = { 0, 2 }, ShadowBlur = 0, OutlineThickness = 2,
 		OutlineColor = { 0, 0, 0, 1 }, Justification = "Right" })
-	row.vote = CreateScreenObstacle({ Name = "BlankObstacle", Group = "Combat_UI", X = PANEL_X - 330, Y = y })
+	row.vote = CreateScreenObstacle({ Name = "BlankObstacle", Group = "Combat_UI", X = PANEL_X - 560, Y = y })
 	CreateTextBox({ Id = row.vote, Text = " ", FontSize = 18, Font = "AlegreyaSansSCBold", Color = COLOR_VOTE,
 		ShadowColor = { 0, 0, 0, 240 }, ShadowOffset = { 0, 2 }, ShadowBlur = 0, OutlineThickness = 2,
 		OutlineColor = { 0, 0, 0, 1 }, Justification = "Right" })
@@ -493,6 +494,12 @@ local function OnRoomReward(d, session)
 		log("guest: own copy of the room reward %s%s spawned for this PC's hero: %s", tostring(d.rt),
 			d.loot and ("/" .. d.loot) or "", ok and "ok" or tostring(err))
 		if not beforeLoot then room.ForceLootName = d.loot end
+		local fp = state.forbiddenPending
+		if fp and fp.map == state.map and state.baseForbidden and room.Store and room.Store.SpawnedStoreItems then
+			state.forbiddenPending = nil
+			local okF, errF = pcall(state.baseForbidden, fp.eventSource, fp.args)
+			log("guest: Charon's forbidden item for this PC's shop: %s", okF and "ok" or tostring(errF))
+		end
 	end)
 end
 
@@ -595,6 +602,19 @@ local function Install()
 				#names > 0 and table.concat(names, " ") or "nothing")
 		end
 		return table.unpack(r)
+	end)
+	-- 0.6.3: Charon's "forbidden" item (a shop room's start event) goes into the room's shop list,
+	-- which on a guest exists only once its own shop has spawned (RoomReward). Run at room start
+	-- it failed there (StoreScripts.lua:388, table expected, got nil), cut the guest's room start
+	-- short and left the screen black (two-PC test 0.6.2). The guest runs it after its shop.
+	state.baseForbidden = Wrap("CheckForbiddenShopItem", function(base, eventSource, args, ...)
+		local room = CurrentRun and CurrentRun.CurrentRoom
+		if Following() and InRunRoom() and room and not (room.Store and room.Store.SpawnedStoreItems) then
+			state.forbiddenPending = { map = state.map, eventSource = eventSource, args = args }
+			log("guest: Charon's forbidden item waits for this PC's own shop")
+			return
+		end
+		return base(eventSource, args, ...)
 	end)
 	-- every PC: obols this PC's hero spends (its own purse)
 	Wrap("SpendMoney", function(base, amount, source, ...)
