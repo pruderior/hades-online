@@ -131,7 +131,9 @@ What this version ({VERSION}) does and does NOT do
     door by walking into it (a vote; you can change it). When everybody has
     voted, one vote is drawn at random (a door more players chose is more
     likely) and everybody moves on through it. You can vote only after taking
-    your own room reward. Guests cannot use the courtyard window or Give Up.
+    your own room reward. A downed player does not vote; 2 minutes after the
+    first vote the vote closes without the others (a warning 30 s before).
+    Guests cannot use the courtyard window or Give Up.
   * Player list at the top right: every player's name and health (yours in
     gold with *), "(down)" / "(paused)", and while the doors are open each
     player's vote.
@@ -273,7 +275,8 @@ Logs (please send these back after a test)
 本版本（{VERSION}）能做什么、不能做什么
   * 客机跟随主机的地图：房间的门打开后，每个玩家走进一扇门就是投票（可以改票）。
     所有人都投完后，从所有票里随机抽一票（选同一扇门的人越多越可能），大家一起
-    从那扇门走。拿了自己的房间奖励之后才能投票。客机不能用庭院的窗户或「放弃」。
+    从那扇门走。拿了自己的房间奖励之后才能投票。倒地的玩家不用投；第一票之后 2 分钟
+    还没投的人不再等（最后 30 秒有提示）。客机不能用庭院的窗户或「放弃」。
   * 右上角的玩家列表：每个玩家的名字和血量（自己那行是金色并带 *），倒地/暂停会
     注明，门打开时显示每个人投的门。
   * 房间奖励每人一份：祝福、力量石榴、代达罗斯之锤、赫尔墨斯、混沌、半人马之心，

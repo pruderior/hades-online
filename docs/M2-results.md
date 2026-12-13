@@ -384,3 +384,18 @@ that test: restoring it is the user's decision.
 | Red gems: everybody should collect only their own; a gem stuck on another player | a puppet's casts lodged in this PC's enemies dropped as real ammo here; dropped ammo flew to the nearest hero, a puppet, which may not take it | only this PC's own hero's ammo drops (CheckAmmoDrop by AttackerId); ammo a puppet touches goes to this PC's hero (not at full ammo); tested: other players' ammo refused on host and guest, the guest's own ammo back (3/3), no ammo stuck on puppets |
 
 Two code-review passes (7 + 4 findings: late joiner in the reward wait, effects of other sources sent as own, ammo ping-pong at full ammo, delayed effect sent for the next room, ...) all fixed; a third pass found nothing significant. Tests on one PC with 3 games, 0 Lua errors.
+
+## 0.6.5 (2026-12-13): review of the door vote and the per-player rewards
+
+A review of SyncParty.lua found 11 problems; fixed:
+
+| Problem | Fix | Tested (3 games, one PC) |
+|---|---|---|
+| DoorChosen carried the drawn player in `p`, the sender field: guests dropped it unless the host's own vote was drawn (old logs: 26 of 94 votes) | drawn player in `who` | guests received all draws, also of guest votes (players 2, 3) |
+| DoorsOpen before the guest's map load: the load cleared the doors, the guest could never vote | ApplyDoors sets the doors again | - |
+| a downed / AFK / never-reached player blocked the vote forever | downed players do not vote; a guest that has not set the doors up (DoorsApplied) within 15 s does not vote; 2 min after the first vote it closes (warning at 90 s) | downed guest: drawn at once; never-voting guest: closed at the deadline; acks 15 ms after DoorsOpen |
+| a host door press after the draw: second LeaveRoom | swallowed | - |
+| a guest vote for a door the host cannot use (Chaos cost, Erebus Heat, the well): forced through for free 6 s later | only usable doors drawn, others dropped with "choose again"; the well blocks the draw; no forced exit through a door with a cost; guests pay the Chaos gate's health | Erebus door drawn from a guest vote: host went through |
+| door rerolls (Fated Persuasion) not synced | host's reroll sent (DoorReroll), votes for that door dropped; guests cannot reroll the host's doors | - |
+| the guests' reward gate open by a global flag while SpawnRoomReward waits | the own copy passes by its args | first-room wait 3.0 s |
+| ForceLootName not restored; a broken player list stayed on screen | restored; destroyed | - |

@@ -259,6 +259,8 @@ local function HostDoorsOpen()
 	-- who votes: the players in the session now (one who joins later sits this vote out)
 	state.voters = {}
 	for _, id in ipairs(PlayerIds()) do state.voters[id] = true end
+	-- 0.6.5: the guests that have set the doors up (DoorsApplied); the vote deadline
+	state.acked, state.voteAt, state.firstVoteAt, state.warned, state.blockedSaid = {}, OnlineTimeMs(), nil, false, nil
 	state.doorsMap = state.map
 	for id, door in pairs(OfferedExitDoors or {}) do
 		if door.Room and door.ReadyToUse ~= false then state.doors[id] = DoorInfo(door) end
@@ -267,35 +269,108 @@ local function HostDoorsOpen()
 	SendDoors("exits unlocked")
 end
 
+local VOTE_ACK_MS = 15000      -- a guest that has not set the doors up by then does not vote
+local VOTE_WARN_MS = 90000     -- after the first vote: "the vote closes in 30 s"
+local VOTE_DEADLINE_MS = 120000 -- after the first vote: drawn from the votes there are (a shop takes time)
+
+local function PartyText(text)
+	Send("PartyText", { text = text, map = state.map }, true)
+	if SyncRoom and SyncRoom.ShowText then SyncRoom.ShowText(text, 3000) end
+end
+
+-- A player who is down (or whose hero is dead) does not vote: the others go on without them.
+local function IsDown(id)
+	local s = Session()
+	if id == s.localPlayerId then
+		local hero = CurrentRun and CurrentRun.Hero
+		return (hero and hero.IsDead) or (SyncRoom and SyncRoom.state and SyncRoom.state.downed) and true or false
+	end
+	local ps = SyncHero and SyncHero.state and SyncHero.state.players and SyncHero.state.players[id]
+	return ps and ps.remoteSnap and ps.remoteSnap.dead and true or false
+end
+
+-- The game's "sell a boon at the well first" block (AttemptUseDoor; the Heat condition)
+local function SellWellBlocks()
+	local room = CurrentRun and CurrentRun.CurrentRoom
+	return room and room.SellTraitShrineUpgrade and room.SellTraitShop ~= nil
+		and GetNumMetaUpgrades("ForceSellShrineUpgrade") > 0 and not room.SoldTrait and not IsEmpty(room.SellOptions or {})
+		or false
+end
+
+-- a door the host's hero can go through now (the game's own checks in AttemptUseDoor)
+local function HostCanUse(door)
+	return door and door.ReadyToUse ~= false and CheckSpecialDoorRequirement(door) == nil
+end
+
 local function Decide()
 	local s = Session()
+	local now = OnlineTimeMs()
 	local need = {}
 	for _, id in ipairs(PlayerIds()) do
-		if not state.voters or state.voters[id] then need[#need + 1] = id end
+		local voter = not state.voters or state.voters[id]
+		-- a guest that never set the doors up (still loading, joined just now) cannot vote
+		local reached = id == s.localPlayerId or (state.acked and state.acked[id])
+			or now - (state.voteAt or now) < VOTE_ACK_MS
+		if voter and reached and not IsDown(id) then need[#need + 1] = id end
 	end
-	if #need == 0 then return false end
+	local missing = 0
 	for _, id in ipairs(need) do
-		if not state.votes[id] then return false end
+		if not state.votes[id] then missing = missing + 1 end
 	end
-	local pool = {}
-	for _, id in ipairs(need) do pool[#pool + 1] = { p = id, d = state.votes[id] } end
-	local pick = pool[math.random(#pool)]
-	local door = OfferedExitDoors and OfferedExitDoors[pick.d]
-	if not door then
-		log("host: drawn door %s is gone: drawing among the others", tostring(pick.d))
-		state.votes[pick.p] = nil
+	local late = state.firstVoteAt and now - state.firstVoteAt
+	if missing > 0 then
+		if not late then return false end
+		if late >= VOTE_WARN_MS and not state.warned then
+			state.warned = true
+			PartyText("Choose a door: the vote closes in 30 s")
+		end
+		if late < VOTE_DEADLINE_MS then return false end
+	end
+	if SellWellBlocks() then
+		if not state.blockedSaid then
+			state.blockedSaid = true
+			log("host: the vote is complete but the host must sell a boon at the well first")
+			if SyncRoom and SyncRoom.ShowText then SyncRoom.ShowText("Sell a boon at the well first", 3000) end
+		end
 		return false
 	end
+	-- the votes of the players here, for a door the host's hero can go through
+	local pool, dropped = {}, {}
+	for _, id in ipairs(PlayerIds()) do
+		local v = state.votes[id]
+		if v then
+			local door = OfferedExitDoors and OfferedExitDoors[v]
+			if HostCanUse(door) then pool[#pool + 1] = { p = id, d = v }
+			else dropped[#dropped + 1] = id end
+		end
+	end
+	if #dropped > 0 then
+		for _, id in ipairs(dropped) do
+			log("host: player %d's vote for door %s: that door cannot be used now (gone, or its cost): dropped", id,
+				tostring(state.votes[id]))
+			state.votes[id] = nil
+		end
+		BroadcastVotes()
+		PartyText("A chosen door cannot be used (its cost): choose again")
+		return false
+	end
+	if #pool == 0 then return false end
+	local pick = pool[math.random(#pool)]
+	local door = OfferedExitDoors[pick.d]
 	state.chosen, state.leaving = pick.d, true
 	local summary = {}
 	for _, v in ipairs(pool) do summary[#summary + 1] = string.format("%d:%s", v.p, DoorText(state.doors[v.d])) end
-	log("host: every player voted (%s): drew player %d's vote, door %s (%s)", table.concat(summary, " "), pick.p,
-		tostring(pick.d), DoorText(state.doors[pick.d]))
-	Send("DoorChosen", { d = pick.d, p = pick.p, map = state.doorsMap }, true)
+	log("host: %s (%s): drew player %d's vote, door %s (%s)", missing > 0 and
+		string.format("vote closed after %d s, %d player(s) without a vote", math.floor(late / 1000), missing)
+		or "every player voted", table.concat(summary, " "), pick.p, tostring(pick.d), DoorText(state.doors[pick.d]))
+	-- 0.6.5: the drawn player is "who": "p" is the sender (Session:Send keeps a given p, and the
+	-- guests drop a message whose p is not the host's)
+	Send("DoorChosen", { d = pick.d, who = pick.p, map = state.doorsMap }, true)
 	if SyncRoom and SyncRoom.ShowText then
 		SyncRoom.ShowText(string.format("Next: %s (drawn from %d votes)", DoorText(state.doors[pick.d]), #pool), 2500)
 	end
 	local map = state.map
+	local room = CurrentRun and CurrentRun.CurrentRoom
 	thread(function()
 		wait(1.2)
 		if state.map ~= map then return end
@@ -303,7 +378,17 @@ local function Decide()
 		local ok, err = pcall(baseAttemptUseDoor, door)
 		if not ok then log("host: AttemptUseDoor on the drawn door failed: %s", tostring(err)) end
 		wait(6)
-		if state.map == map and not (CurrentRun and CurrentRun.CurrentRoom and CurrentRun.CurrentRoom.HadesOnlineLeft) then
+		-- LeaveRoom replaces CurrentRoom: the flag is on the room this vote was in
+		if state.map == map and not (room and room.HadesOnlineLeft) then
+			if door.Cost or door.HealthCost or door.ShrinePointReq then
+				log("host: still here 6 s after AttemptUseDoor on a door with a cost: not forced")
+				state.chosen, state.leaving = nil, false
+				state.votes, state.firstVoteAt, state.warned = {}, nil, false
+				Online.DoorVoteActive = true
+				BroadcastVotes() -- the guests' vote opens again with it (OnDoorVotes)
+				PartyText("The drawn door refused the host: choose again")
+				return
+			end
 			log("host: still here 6 s after AttemptUseDoor (the door refused this hero?): LeaveRoom")
 			pcall(LeaveRoom, CurrentRun, door)
 		end
@@ -319,6 +404,7 @@ local function HostVote(pid, doorId, why)
 	end
 	local before = state.votes[pid]
 	state.votes[pid] = doorId
+	state.firstVoteAt = state.firstVoteAt or OnlineTimeMs()
 	log("host: player %d votes door %s (%s)%s (%s)", pid, tostring(doorId), DoorText(state.doors[doorId]),
 		before and before ~= doorId and (" instead of " .. tostring(before)) or "", why)
 	BroadcastVotes()
@@ -362,12 +448,56 @@ function SyncParty.LocalDoor(hostId)
 	return OfferedExitDoors and OfferedExitDoors[id]
 end
 
+-- the room behind one door, as the host's (also after the host rerolled that door)
+local function SetupDoorRoom(door, info)
+	local room = CreateRoom(RoomData[info.room], { SkipChooseReward = true, SkipChooseEncounter = true })
+	room.ChosenRewardType = info.rt
+	room.ForceLootName = info.loot
+	room.RewardStoreName = info.store
+	room.NeedsReward = false
+	AssignRoomToExitDoor(door, room)
+	-- the host rerolls doors (Fated Persuasion); a guest's own reroll would change only its own preview
+	door.CanBeRerolled = false
+	CreateDoorRewardPreview(door)
+	RefreshUseButton(door.ObjectId, door)
+end
+
+-- Guest: the host rerolled a door: its new room and reward preview here too.
+local function OnDoorReroll(d, session)
+	if session.role ~= "guest" or d.p ~= 1 or d.map ~= state.doorsMap or not state.doors then return end
+	local info = d.door
+	if type(info) ~= "table" or not info.id then return end
+	state.doors[info.id] = info
+	for pid, v in pairs(state.votes) do
+		if v == info.id then state.votes[pid] = nil end
+	end
+	if state.myVote == info.id then state.myVote = nil end
+	local door = SyncParty.LocalDoor(info.id)
+	if not (state.applied and door and info.room and RoomData and RoomData[info.room]) then return end
+	local ok, err = pcall(function()
+		-- the old preview goes (the game's PreRerollPresentation, without the host's screen effects)
+		if door.AdditionalIcons then Destroy({ Ids = door.AdditionalIcons }) end
+		door.AdditionalIcons = nil
+		if door.DoorIconId then
+			Destroy({ Id = door.DoorIconId })
+			SetAnimation({ Name = "RoomRewardShatterReRoll", DestinationId = door.DoorIconFront, Scale = 1 })
+		end
+		SetupDoorRoom(door, info)
+	end)
+	log("guest: the host rerolled door %s: now %s: %s", tostring(info.id), DoorText(info), ok and "ok" or tostring(err))
+	if SyncRoom and SyncRoom.ShowText then SyncRoom.ShowText("The host rerolled a door: " .. DoorText(info), 2500) end
+end
+
 local function ApplyDoors(d)
 	-- the doors of this map on this PC, set up like the host's: same room behind each, same reward preview
 	local n, missing = 0, {}
-	state.localToHost, state.hostToLocal = {}, {}
+	-- 0.6.5: the map load may have come after DoorsOpen (OnAnyLoad clears the doors): set again
+	state.doorsMap = d.map
+	state.doors = {}
+	for _, info in ipairs(d.doors or {}) do state.doors[info.id] = info end
+	state.localToHost, state.hostToLocal = state.localToHost or {}, state.hostToLocal or {}
 	for _, info in ipairs(d.doors or {}) do
-		local door = OfferedExitDoors and OfferedExitDoors[info.id]
+		local door = SyncParty.LocalDoor(info.id)
 		if not door and MapState and MapState.ActiveObstacles and info.id < 1000000 then
 			door = MapState.ActiveObstacles[info.id]
 			if door then pcall(Activate, { Id = info.id }) end
@@ -378,13 +508,7 @@ local function ApplyDoors(d)
 		end
 		if door and info.room and RoomData and RoomData[info.room] then
 			local ok, err = pcall(function()
-				local room = CreateRoom(RoomData[info.room], { SkipChooseReward = true, SkipChooseEncounter = true })
-				room.ChosenRewardType = info.rt
-				room.ForceLootName = info.loot
-				room.RewardStoreName = info.store
-				room.NeedsReward = false
-				AssignRoomToExitDoor(door, room)
-				CreateDoorRewardPreview(door)
+				SetupDoorRoom(door, info)
 				thread(ExitDoorUnlockedPresentation, door)
 				door.ReadyToUse = true
 			end)
@@ -419,6 +543,8 @@ local function ApplyDoors(d)
 	state.applied = true
 	log("guest: the host's %d door(s) set up here (%d ok%s); using one is a vote", #(d.doors or {}), n,
 		#missing > 0 and (", not: " .. table.concat(missing, " ")) or "")
+	-- 0.6.5: the host counts this PC's vote only once its doors are set up here
+	Send("DoorsApplied", { map = d.map }, true)
 end
 
 local function OnDoorsOpen(d, session)
@@ -428,7 +554,8 @@ local function OnDoorsOpen(d, session)
 	for _, info in ipairs(d.doors or {}) do state.doors[info.id] = info end
 	thread(function()
 		local waited = 0
-		while (state.map ~= d.map or not (CurrentRun and CurrentRun.CurrentRoom)) and waited < 20 do
+		-- a slow load: up to a minute (the host counts this PC's vote once the doors are set up)
+		while (state.map ~= d.map or not (CurrentRun and CurrentRun.CurrentRoom)) and waited < 60 do
 			wait(0.25)
 			waited = waited + 0.25
 		end
@@ -443,22 +570,31 @@ end
 local function OnDoorVotes(d, session)
 	if session.role ~= "guest" or d.p ~= 1 then return end
 	if d.map ~= state.doorsMap then return end
+	-- votes come only before the draw, or when the host opens the vote again (a drawn door refused it)
+	state.chosen = nil
 	state.votes = {}
 	for _, v in ipairs(d.v or {}) do state.votes[v.p] = v.d end
 	if SyncParty.OnVotesChanged then pcall(SyncParty.OnVotesChanged) end
 end
 
 local function OnDoorChosen(d, session)
-	if session.role ~= "guest" or d.p ~= 1 then return end
+	if session.role ~= "guest" or d.p ~= 1 or d.map ~= state.doorsMap then return end
 	state.chosen = d.d
 	local info = state.doors and state.doors[d.d]
-	log("guest: the host drew player %s's vote: door %s (%s)", tostring(d.p), tostring(d.d), DoorText(info))
+	log("guest: the host drew player %s's vote: door %s (%s)", tostring(d.who), tostring(d.d), DoorText(info))
 	if SyncRoom and SyncRoom.ShowText then SyncRoom.ShowText("Next: " .. DoorText(info), 2500) end
+	-- 0.6.5: a door with a health cost (the Chaos gate) costs every player who goes through it
+	local hero = CurrentRun and CurrentRun.Hero
+	if info and info.hcost and hero and not hero.IsDead and (hero.Health or 0) > info.hcost then
+		local ok, err = pcall(SacrificeHealth, { SacrificeHealthMin = info.hcost, SacrificeHealthMax = info.hcost, Silent = true })
+		log("guest: the drawn door costs %s health: %s", tostring(info.hcost), ok and "paid" or tostring(err))
+	end
 end
 
 -- Host side: a guest's vote.
 local function OnDoorVote(d, session, peer)
 	if session.role ~= "host" or not IsHost() then return end
+	if d.map ~= state.doorsMap then return end
 	HostVote(d.p, d.d, "guest")
 end
 
@@ -489,13 +625,13 @@ local function OnRoomReward(d, session)
 		room.ForceLootName = d.loot
 		local before = {}
 		for id in pairs(ActivatedObjects or {}) do before[id] = true end
-		SyncRoom.allowReward = true
-		local ok, err = pcall(SpawnRoomReward, room.Encounter or room, {})
-		SyncRoom.allowReward = false
+		-- 0.6.5: the guests' encounter gate (SyncRoom) lets this call through by its args, not by a
+		-- flag: SpawnRoomReward waits inside, and another (the game's own) must not pass meanwhile
+		local ok, err = pcall(SpawnRoomReward, room.Encounter or room, { HadesOnlineOwnCopy = true })
 		room.ChangeReward = beforeType
 		log("guest: own copy of the room reward %s%s spawned for this PC's hero: %s", tostring(d.rt),
 			d.loot and ("/" .. d.loot) or "", ok and "ok" or tostring(err))
-		if not beforeLoot then room.ForceLootName = d.loot end
+		room.ForceLootName = beforeLoot
 		-- 0.6.4: tell the host once this PC's own copy has been taken (a reward given before the
 		-- fight: the host starts the fight only when every player has taken theirs; the game
 		-- refuses a boon while enemies are around, and here the enemies are the host's)
@@ -554,10 +690,15 @@ local function Install()
 		if type(door) ~= "table" or not InRunRoom() then return base(door, ...) end
 		local hostId = (state.localToHost and state.localToHost[door.ObjectId]) or door.ObjectId
 		local voting = state.doors and state.doors[hostId] and not state.chosen
+		-- 0.6.5: the host's door is drawn and the host is leaving through it: another press of a
+		-- door of this vote would be a second LeaveRoom
+		if IsHost() and GuestCount() > 0 and state.doors and state.doors[hostId] and (state.chosen or state.leaving) then
+			return
+		end
 		if IsHost() and GuestCount() > 0 and voting then
 			if not door.ReadyToUse or not CheckRoomExitsReady(CurrentRun.CurrentRoom)
-				or CheckSpecialDoorRequirement(door) ~= nil then
-				return base(door, ...) -- the game's own refusal (reward not taken, cost, ...)
+				or CheckSpecialDoorRequirement(door) ~= nil or SellWellBlocks() then
+				return base(door, ...) -- the game's own refusal (reward not taken, cost, the well, ...)
 			end
 			HostVote(Session().localPlayerId or 1, door.ObjectId, "host")
 			return
@@ -589,6 +730,23 @@ local function Install()
 			return
 		end
 		return base(door, ...)
+	end)
+	-- 0.6.5: the host rerolled a door during the vote: the guests see the new reward, and the votes
+	-- for that door go (they were for the old reward)
+	Wrap("AttemptRerollDoor", function(base, run, door, ...)
+		local r = { base(run, door, ...) }
+		if IsHost() and GuestCount() > 0 and type(door) == "table" and state.doors and state.doors[door.ObjectId]
+			and not state.chosen and state.doorsMap == state.map then
+			local info = DoorInfo(door)
+			state.doors[door.ObjectId] = info
+			for pid, v in pairs(state.votes) do
+				if v == door.ObjectId then state.votes[pid] = nil end
+			end
+			Send("DoorReroll", { door = info, map = state.doorsMap }, true)
+			BroadcastVotes()
+			log("host: door %s rerolled during the vote: now %s", tostring(door.ObjectId), DoorText(info))
+		end
+		return table.unpack(r)
 	end)
 	Wrap("LeaveRoom", function(base, currentRun, door, ...)
 		if currentRun and currentRun.CurrentRoom then currentRun.CurrentRoom.HadesOnlineLeft = true end
@@ -739,15 +897,23 @@ local function Tick()
 		local ok, err = pcall(UpdatePanel)
 		if not ok then
 			log("player list update failed: %s", tostring(err))
-			state.panel = nil
+			pcall(DestroyPanel)
 		end
 	end
-	-- a guest left while the host waited for votes
+	-- the vote: a guest left, went down, or the deadline came while the host waited for votes
 	if IsHost() and state.doors and not state.leaving and not state.chosen and state.doorsMap == state.map then
+		local players = Session().players or {}
 		for pid in pairs(state.votes) do
-			if not Session().players[pid] then state.votes[pid] = nil end
+			if not players[pid] then state.votes[pid] = nil end
 		end
-		if next(state.votes) ~= nil then Decide() end
+		-- one who left is no voter any more (a new player may get the same id)
+		for pid in pairs(state.voters or {}) do
+			if not players[pid] then state.voters[pid] = nil; if state.acked then state.acked[pid] = nil end end
+		end
+		if next(state.votes) ~= nil and now - (state.decideAt or 0) >= 250 then
+			state.decideAt = now
+			Decide()
+		end
 	end
 end
 
@@ -758,6 +924,13 @@ function SyncParty.Init(syncRoom, syncHero)
 	Online.Handlers.DoorVotes = OnDoorVotes
 	Online.Handlers.DoorChosen = OnDoorChosen
 	Online.Handlers.RoomReward = OnRoomReward
+	Online.Handlers.DoorReroll = OnDoorReroll
+	-- host: a guest has set the doors of this vote up (its vote counts from now on)
+	Online.Handlers.DoorsApplied = function(d, session)
+		if session.role ~= "host" or not state.acked or d.map ~= state.doorsMap then return end
+		state.acked[d.p] = true
+		log("host: player %s has the doors of %s", tostring(d.p), tostring(d.map))
+	end
 	-- host: a guest has taken its own copy of the room reward
 	Online.Handlers.RewardTaken = function(d, session)
 		if session.role ~= "host" then return end
@@ -785,6 +958,7 @@ function SyncParty.Init(syncRoom, syncHero)
 				state.panel = nil -- the screen obstacles went with the old map
 				state.doors, state.votes, state.chosen, state.leaving, state.applied, state.myVote = nil, {}, nil, false, false, nil
 				state.localToHost, state.hostToLocal = {}, {}
+				state.firstVoteAt, state.warned, state.acked = nil, false, nil
 				local pt = state.pendingText
 				if pt and pt.map == state.map then
 					state.pendingText = nil

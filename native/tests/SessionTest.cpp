@@ -199,7 +199,7 @@ const char *kConnectTimeout = R"LUA(
 // and 0.2.1 (protocol 2) are refused with the version-mismatch text, whichever side runs the older
 // build; the same protocol with another mod version too.
 const char *kModVersion = R"LUA(
-    if OnlineModVersion() ~= "0.6.4" then return false, "OnlineModVersion() = " .. tostring(OnlineModVersion()) end
+    if OnlineModVersion() ~= "0.6.5" then return false, "OnlineModVersion() = " .. tostring(OnlineModVersion()) end
     if Session.PROTOCOL_VERSION ~= 7 then return false, "protocol " .. tostring(Session.PROTOCOL_VERSION) end
     local out = {}
     for _, case in ipairs({ { who = "guest", mod = "0.2.1", protocol = 2, expect = "protocol mismatch" },
@@ -228,7 +228,7 @@ const char *kModVersion = R"LUA(
     end
     -- 0.5.0: the same protocol with another mod version is accepted (decision 20)
     for _, who in ipairs({ "guest", "host" }) do
-        local other = silentInfo{ mod = "0.6.5", protocol = 7 }
+        local other = silentInfo{ mod = "0.6.6", protocol = 7 }
         local h = Session.new{ slot = 2, tag = "host", stashKey = false, info = who == "host" and other or nil }
         local g = Session.new{ slot = 3, tag = "guest", stashKey = false, info = who == "guest" and other or nil }
         h:Host(39124, "127.0.0.1")

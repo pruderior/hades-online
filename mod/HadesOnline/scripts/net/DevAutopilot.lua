@@ -707,6 +707,11 @@ local function OnMap(map)
 						if obj and not obj.HadesOnlineDevOpened and type(obj.Name) == "string" and LootData and LootData[obj.Name] then
 							obj.HadesOnlineDevOpened = true
 							AutoTakeLoot(obj, "guest", map)
+						elseif obj and not obj.HadesOnlineDevOpened and CurrentRun.Hero then
+							-- 0.6.5: obols, a heart, ...: picked up by walking over them; the hero goes there
+							obj.HadesOnlineDevOpened = true
+							pcall(Teleport, { Id = CurrentRun.Hero.ObjectId, DestinationId = id })
+							log("%s (guest): take=1: walked onto own reward %s (%s)", map, tostring(obj.Name), tostring(id))
 						end
 					end
 					opened = true
@@ -721,6 +726,11 @@ local function OnMap(map)
 						ActivatedObjects[id] = nil
 					end
 					if #dropped > 0 then log("%s (guest): own room reward dropped (not taken): %s", map, table.concat(dropped, ",")) end
+					-- 0.6.5 "vote=none": takes its reward, never votes (the host's vote deadline)
+					if D.vote == "none" then
+						log("%s (guest): vote=none: not voting", map)
+						return
+					end
 					local target
 					if D.vote == "host" then
 						target = ps.votes[1]

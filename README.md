@@ -1,7 +1,7 @@
 # Hades Online
 
 Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290): up to
-4 players, the host makes a room, friends join through Steam. Current version: **0.6.4**
+4 players, the host makes a room, friends join through Steam. Current version: **0.6.5**
 (prerelease). Design: [docs/DESIGN.md](docs/DESIGN.md).
 
 [中文](#中文) · [English](#english)
@@ -11,7 +11,7 @@ Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290):
 ## 中文
 
 Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他人通过 Steam 好友加入。当前版本
-**0.6.4**（预发布）。
+**0.6.5**（预发布）。
 
 ### 能做什么
 
@@ -23,7 +23,8 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
   游戏结算），敌人打你在你自己的电脑上判定。每多一个玩家，敌人血量 +50%。
 - **选门投票**：房间的门打开后，每个人走到一扇门前按 **E**（「继续前进」）就是投票，可以
   改票。所有人都投完后，从所有票里随机抽一票（选同一扇门的人越多越可能），大家一起从那
-  扇门走。要先拿自己的房间奖励才能投票。
+  扇门走。要先拿自己的房间奖励才能投票。倒地的玩家不用投；第一票之后 2 分钟还没投的人不再等
+  （最后 30 秒有提示）。第一个房间要等所有人拿完祝福才开打（最多 60 秒）。
 - **奖励每人一份**：祝福、力量石榴、代达罗斯之锤、赫尔墨斯、混沌、半人马之心，每个玩家
   都有自己的一份，从自己的选项里选（按自己已有的祝福抽取）。冥币和卡戎的商店也是每人一
   份：各有各的钱包、商店、许愿井和净化池。暗黑、宝石、钥匙、花蜜只归主机。
@@ -61,7 +62,7 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
 ## English
 
 Online co-op for Hades, up to 4 players: the host makes a room, friends join through Steam.
-Current version **0.6.4** (prerelease).
+Current version **0.6.5** (prerelease).
 
 ### What it does
 
@@ -76,7 +77,9 @@ Current version **0.6.4** (prerelease).
 - **Door vote**: when a room's doors open, every player stands at a door and presses **E**
   (Proceed) to vote, and can change it. When everybody has voted, one vote is drawn at random
   (a door more players chose is more likely) and everybody goes through it. Take your own
-  room reward first.
+  room reward first. A downed player does not vote; 2 minutes after the first vote, the vote
+  closes without those who have not voted (a warning 30 s before). The first room's fight
+  starts when everybody has taken their boon (at most 60 s).
 - **Rewards per player**: boon, Pom of Power, Daedalus hammer, Hermes, Chaos, Centaur heart:
   every player gets their own and picks from their own choices. Obols and Charon's shop are
   per player too (own purse, shop, well and purging pool). Darkness, gems, keys and nectar

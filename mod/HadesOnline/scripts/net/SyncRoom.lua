@@ -658,7 +658,9 @@ end
 local function EncounterGate(name)
 	Wrap(name, function(base, ...)
 		-- 0.6.0: a guest's own copy of a per-player room reward (SyncParty) passes
-		if Following() and InRunRoom() and not (name == "SpawnRoomReward" and SyncRoom.allowReward) then
+		local args = select(2, ...)
+		local ownCopy = name == "SpawnRoomReward" and type(args) == "table" and args.HadesOnlineOwnCopy
+		if Following() and InRunRoom() and not ownCopy then
 			state.gated[name] = (state.gated[name] or 0) + 1
 			if state.gated[name] <= 3 then
 				log("guest: %s skipped on %s (the encounter runs on the host; #%d)", name, tostring(state.map),
