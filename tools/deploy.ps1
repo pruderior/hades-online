@@ -370,6 +370,13 @@ try {
         $installed.Add([pscustomobject]@{ path = $p.Dest; sha256 = (Get-Sha256 $dest) })
         Write-Manifest   # keep the manifest current, so a failure half-way can still be uninstalled
     }
+    # 0.6.4: dev switches written by hand or by test scripts (menutest.3.flag, ...) are not in the
+    # manifest; an install sets exactly the switches asked for, so every other *.flag goes
+    Get-ChildItem -LiteralPath (Join-Path $GameDir 'Content\Mods\HadesOnline') -Filter '*.flag' -File -ErrorAction SilentlyContinue |
+        Where-Object { -not $flags.Contains($_.BaseName) } | ForEach-Object {
+            Remove-Item -LiteralPath $_.FullName -Force
+            Write-Host "removed leftover dev switch $($_.Name)"
+        }
     foreach ($name in $flags.Keys) {
         $flagRel = "Content\Mods\HadesOnline\$name.flag"
         $dest = Join-Path $GameDir $flagRel
