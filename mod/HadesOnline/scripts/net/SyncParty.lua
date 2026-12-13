@@ -532,9 +532,19 @@ local function Install()
 			return
 		end
 		if Following() and voting and state.applied then
-			if not door.ReadyToUse or not CheckRoomExitsReady(CurrentRun.CurrentRoom)
-				or CheckSpecialDoorRequirement(door) ~= nil then
+			local room = CurrentRun.CurrentRoom
+			local why = (not door.ReadyToUse and "door not ready")
+				or (CurrentRun.Hero and CurrentRun.Hero.IsDead and "hero dead")
+				or (not IsEmpty(ActivatedObjects or {}) and "own room reward not taken yet")
+				or (IsScreenOpen and IsScreenOpen("BoonMenu") and "boon menu open")
+				or (room.Encounter and not room.Encounter.ExitsDontRequireCompleted and not room.Encounter.Completed and "fight not over")
+				or CheckSpecialDoorRequirement(door)
+			if why then
+				log("guest: door %s refused (%s)", tostring(hostId), tostring(why))
 				thread(CannotUseDoorPresentation, door)
+				if why == "own room reward not taken yet" and SyncRoom and SyncRoom.ShowText then
+					SyncRoom.ShowText("Take your reward first, then choose a door", 2500)
+				end
 				return
 			end
 			local me = Session().localPlayerId
@@ -590,7 +600,7 @@ local function Install()
 	Wrap("SpendMoney", function(base, amount, source, ...)
 		local before = CurrentRun and CurrentRun.Money
 		local r = { base(amount, source, ...) }
-		if Session():IsConnected() then
+		if Session():IsConnected() and type(amount) == "number" and amount > 0 then
 			log("player %s spends %s obols on %s (%s -> %s)", tostring(Session().localPlayerId), tostring(amount),
 				tostring(source), tostring(before), tostring(CurrentRun and CurrentRun.Money))
 		end

@@ -340,3 +340,17 @@ have defeat dialogue; the Furies, the Hydra and Theseus have the banner and a vo
 Not verified: Hades fought to the end through both phases and the escape's end (the surface)
 with guests (Kill() skips his second phase, so his room never completed in these tests);
 the Charon boss fight; the purging pool and Charon's well bought from by a guest.
+
+## 0.6.2 (2026-12-12 evening): first two-PC test of 0.6.1, guest doors by hand
+
+Two PCs over Steam (pc1 host on autopilot, pc2 played by the user): pc2 joined in 1 s, save
+verified, the guest got and took its own Ares boon by hand. The host waited for player 2's vote
+(the guest's log has the door set up, no vote) until the user quit. On one PC with two games a
+real E press at the guest's door votes (`guest: votes door 410022`, again `430006` after the
+window had focus). Changes: a refused guest door use is logged with its reason and shown
+("Take your reward first, then choose a door"); obol logs skip free pickups (ammo); dev: the
+host autopilot takes its boons through the menu (first option) instead of removing them,
+guest `take=1` chooses the first option itself, guest `door=1` stands at the door for a real E.
+Earlier in that session a slot-1 selection on pc1's slot screen (not by the test scripts) was
+stopped by the guard (game terminated before the call reached the file system); slot 1 checked
+unchanged.

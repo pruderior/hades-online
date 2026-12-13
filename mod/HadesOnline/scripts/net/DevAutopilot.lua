@@ -86,7 +86,10 @@ local D = { room = num(down, "room", 2), delay = num(down, "delay", 6), done = n
 	take = num(down, "take", 0) == 1,
 	-- 0.6.0: "shop=1": in a room with this PC's own shop, stand next to the cheapest item it can
 	-- afford (buy it with a real E press, hd.ps1) and vote once obols were spent or after 60 s
-	shop = num(down, "shop", 0) == 1 }
+	shop = num(down, "shop", 0) == 1,
+	-- 0.6.1: "door=1": instead of voting by itself, stand at the first door once the own reward is
+	-- taken (vote with a real E press, hd.ps1)
+	door = num(down, "door", 0) == 1 }
 local GOD_FLAG = "HadesOnlineDevGod"
 local RUNS_STASH = "HadesOnline.devAutopilotRuns"
 
@@ -134,6 +137,32 @@ local function PendingWaits()
 	for event in pairs(_eventListeners or {}) do waits[#waits + 1] = tostring(event) end
 	table.sort(waits)
 	return table.concat(waits, ",")
+end
+
+-- 0.6.0: take a boon / Pom / hammer the way a player does: the game's pickup (god's words,
+-- then the boon menu), the dialogue advanced, the first option chosen with the menu's own
+-- HandleUpgradeChoiceSelection. Returns at once; done(ok) is called when it is over.
+local function AutoTakeLoot(obj, who, map, done)
+	obj.HadesOnlineDevOpened = true
+	log("%s (%s): taking own %s with the game's pickup (first option)", map, who, tostring(obj.Name))
+	thread(HandleLootPickup, CurrentRun, obj)
+	thread(function()
+		for _ = 1, 200 do
+			if PlayingTextLines then notifyExistingWaiters("NarrativeLineNextInput") end
+			local scr = ScreenAnchors and ScreenAnchors.ChoiceScreen
+			local b = scr and scr.Components and scr.Components.PurchaseButton1
+			if b and b.Data and IsScreenOpen and IsScreenOpen("BoonMenu") then
+				wait(0.5)
+				local ok, err = pcall(HandleUpgradeChoiceSelection, scr, b)
+				log("%s (%s): chose %s from %s: %s", map, who, tostring(b.Data.Name), tostring(obj.Name), ok and "ok" or tostring(err))
+				if done then done(ok) end
+				return
+			end
+			wait(0.3)
+		end
+		log("%s (%s): the menu of %s never opened", map, who, tostring(obj.Name))
+		if done then done(false) end
+	end)
 end
 
 local function MoveToEncounterStart(map)
@@ -336,17 +365,28 @@ local function RunRoom(gen, map)
 		if enc and enc.Completed and room and not room.ExitsUnlocked then
 			completedFor = completedFor + 1
 			if completedFor == 3 then
-				local names = {}
+				-- 0.6.1: a boon / Pom / hammer is TAKEN like a player does (the game's menu, first
+				-- option); other rewards (resources) are removed; the exits open once all are gone
+				local names, taking = {}, 0
 				for id, obj in pairs(ActivatedObjects or {}) do
-					-- 0.6.0: roll a boon's options first (SyncParty logs them: per-player rewards)
-					if obj and type(obj.Name) == "string" and LootData and LootData[obj.Name] then pcall(SetTraitsOnLoot, obj) end
-					names[#names + 1] = tostring(obj and obj.Name) .. "(" .. tostring(id) .. ")"
-					pcall(Destroy, { Id = id })
-					ActivatedObjects[id] = nil
+					if obj and type(obj.Name) == "string" and LootData and LootData[obj.Name] and not obj.HadesOnlineDevOpened then
+						taking = taking + 1
+						AutoTakeLoot(obj, "host", map)
+					elseif obj and not obj.HadesOnlineDevOpened then
+						names[#names + 1] = tostring(obj and obj.Name) .. "(" .. tostring(id) .. ")"
+						pcall(Destroy, { Id = id })
+						ActivatedObjects[id] = nil
+					end
 				end
-				log("%s: encounter completed; reward(s) removed (not taken): %s; UnlockRoomExits", map,
+				log("%s: encounter completed; %d reward(s) taken through the menu, removed (not taken): %s", map, taking,
 					#names > 0 and table.concat(names, ",") or "none")
-				thread(UnlockRoomExits, CurrentRun, room)
+				thread(function()
+					for _ = 1, 150 do
+						if IsEmpty(ActivatedObjects or {}) and not (IsScreenOpen and IsScreenOpen("BoonMenu")) then break end
+						wait(0.3)
+					end
+					UnlockRoomExits(CurrentRun, room)
+				end)
 			end
 		end
 		-- stage 2: downat=N / alldownat=N: the host's hero dies (health 0, KillHero) 8 s into the
@@ -632,8 +672,7 @@ local function OnMap(map)
 					for id, obj in pairs(ActivatedObjects or {}) do
 						if obj and not obj.HadesOnlineDevOpened and type(obj.Name) == "string" and LootData and LootData[obj.Name] then
 							obj.HadesOnlineDevOpened = true
-							log("%s (guest): take=1: opening own %s (%s) with HandleLootPickup", map, obj.Name, tostring(id))
-							thread(HandleLootPickup, CurrentRun, obj)
+							AutoTakeLoot(obj, "guest", map)
 						end
 					end
 					opened = true
@@ -660,6 +699,14 @@ local function OnMap(map)
 					local door = target and Party.LocalDoor(target)
 					if door then
 						wait(0.5 + math.random() * 2)
+						if D.door then
+							local hero = CurrentRun.Hero
+							local l = GetLocation({ Id = door.ObjectId })
+							Teleport({ Id = hero.ObjectId, OffsetX = l.X, OffsetY = l.Y + 120 })
+							log("%s (guest): door=1: standing at door %s (%s): press E to vote", map, tostring(target),
+								tostring(Party.DoorText(ps.doors[target])))
+							return
+						end
 						log("%s (guest): vote=%s: using door %s", map, D.vote, tostring(target))
 						AttemptUseDoor(door)
 						return
