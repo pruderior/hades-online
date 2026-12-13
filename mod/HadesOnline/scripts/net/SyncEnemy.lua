@@ -346,6 +346,54 @@ end
 
 ---------------------------------------------------------------- host: EnemyHit
 
+-- 0.6.4: a status effect a guest's own attack put on its mirror: the same effect on the host's
+-- enemy, applied from that player's puppet (the effect is defined on the hero weapons'
+-- projectiles; the puppet's own weapons are tried in turn until the enemy has it).
+local function OnEnemyEffect(d, session)
+	if session.role ~= "host" or not Online.IsRemoteId(d.p) or d.r ~= state.serial then return end
+	local e = state.enemies[d.n]
+	local puppet = CoopPlayers.GetHero(Online.CoopIndexOf(d.p))
+	if not e or e.IsDead or not e.ObjectId or not puppet or not puppet.ObjectId or type(d.e) ~= "string" then
+		Count("effectUnknown")
+		return
+	end
+	thread(function()
+		local tried = {}
+		local weapons = {}
+		for name in pairs(puppet.Weapons or {}) do weapons[#weapons + 1] = name end
+		table.sort(weapons)
+		for _, w in ipairs({ "RangedWeapon", "RushWeapon" }) do
+			if not (puppet.Weapons and puppet.Weapons[w]) then weapons[#weapons + 1] = w end
+		end
+		for _, w in ipairs(weapons) do
+			if not tried[w] then
+				tried[w] = true
+				local before = e.ActiveEffects and e.ActiveEffects[d.e]
+				local ok = pcall(ApplyEffectFromWeapon, { WeaponName = w, EffectName = d.e, Id = puppet.ObjectId,
+					DestinationId = e.ObjectId })
+				wait(0.15)
+				local has = e.ActiveEffects and e.ActiveEffects[d.e]
+				if ok and has and (has ~= before or not before) then
+					Count("effectApplied")
+					if C("effectApplied", true) <= 20 then
+						log("host: player %d's effect %s on %s %d applied from the puppet's %s", d.p, d.e, tostring(e.Name), d.n, w)
+					end
+					return
+				end
+				if ok and has then
+					Count("effectRefreshed")
+					return
+				end
+			end
+		end
+		Count("effectFailed")
+		if C("effectFailed", true) <= 10 then
+			log("host: player %d's effect %s on %s %d: none of the puppet's weapons (%s) applies it", d.p, d.e,
+				tostring(e.Name), d.n, table.concat(weapons, ","))
+		end
+	end)
+end
+
 local function OnEnemyHit(d, session)
 	if session.role ~= "host" or not Online.IsRemoteId(d.p) then return end
 	local amount = tonumber(d.d) or 0
@@ -626,7 +674,9 @@ local function MirrorDie(n, m, gone)
 	if type(e.StoredAmmo) == "table" and not IsEmpty(e.StoredAmmo) then
 		for i = 1, TableLength(e.StoredAmmo) do
 			local a = e.StoredAmmo[i]
-			if a then
+			local main = CoopPlayers.CoopHeroes and CoopPlayers.CoopHeroes[1]
+			-- only this PC's own hero's ammo (another player's is refused by CheckAmmoDrop, SyncParty)
+			if a and not (a.AttackerId and main and a.AttackerId ~= main.ObjectId) then
 				a.ForceMin, a.ForceMax, a.UpwardForceMin, a.UpwardForceMax = 75, 200, 500, 700
 				a.Angle, a.LocationX, a.LocationY = nil, nil, nil
 				local ok, err = pcall(CheckAmmoDrop, CurrentRun, id, a)
@@ -1024,6 +1074,7 @@ function SyncEnemy.OnGuestFollow(meta)
 	for _, m in pairs(state.mirrors) do DestroyWaypoint(m) end
 	state.mirrors = {}
 	state.deadMirrors = {}
+	state.effectSent, state.lastOwnHit = {}, {}
 	state.ids:Clear()
 	state.queue = {}
 	state.dying = {}
@@ -1311,6 +1362,9 @@ local function Install()
 				log("guest: Damage on mirror %s failed: %s", tostring(victim.HadesOnlineMirror), tostring(results[2]))
 				return
 			end
+			-- 0.6.4: this PC's own hit reached the mirror (with or without damage): its effects are this PC's
+			state.lastOwnHit = state.lastOwnHit or {}
+			state.lastOwnHit[victim.HadesOnlineMirror] = Now()
 			if cap.amount and cap.amount > 0 then
 				local d = { n = victim.HadesOnlineMirror, d = cap.amount, w = triggerArgs.SourceWeapon, pj = triggerArgs.SourceProjectile,
 					c = triggerArgs.IsCrit and 1 or nil }
@@ -1573,6 +1627,53 @@ function SyncEnemy.Init(syncRoom, syncHero)
 			end
 		}
 	end)
+	-- 0.6.4: status effects of a guest's own attacks (Demeter's chill, Aphrodite's weak, Zeus,
+	-- Poseidon's knockback, stuns, Doom's mark, ...) reach the host's enemy: the guest's game puts
+	-- them on its mirror; the guest reports them ("EnemyEffect", only sending here: no engine call
+	-- inside the effect notification) and the host applies the same effect from that player's
+	-- puppet with the game's ApplyEffectFromWeapon. Damage from such an effect is the guest's own
+	-- hit already (EnemyHit); applied from the puppet it deals 0 on the host (puppet rule).
+	Online.Deferred.WhenDefined("guest effects", { "OnEffectApply" }, function()
+		OnEffectApply {
+			function(triggerArgs)
+				if Session().role ~= "guest" or not Following() then return end
+				local victim = triggerArgs and triggerArgs.TriggeredByTable
+				local n = type(victim) == "table" and victim.HadesOnlineMirror
+				local name = triggerArgs.EffectName
+				if not n or victim.IsDead or type(name) ~= "string" then return end
+				-- an enemy's own attack effects on itself (grip, rotation, disables) are not from a player
+				if name:find("Grip", 1, true) or name:find("Rotation", 1, true) or name:find("Disable", 1, true) then return end
+				state.effectSent = state.effectSent or {}
+				local key = tostring(n) .. "|" .. name
+				local now = Now()
+				if state.effectSent[key] and now - state.effectSent[key] < 300 then return end
+				local serial = state.serial
+				local etype, dur, stacks = tostring(triggerArgs.EffectType), triggerArgs.Duration, triggerArgs.Stacks
+				-- only an effect of this PC's own attack: an own hit on this mirror within 0.6 s (the
+				-- replays of the other players' attacks and of the enemies' own weapons put effects on
+				-- mirrors too; the host has those already). Decided a moment later: the hit's Damage
+				-- may come right after the effect.
+				thread(function()
+					wait(0.1)
+					if state.serial ~= serial then return end -- the room changed meanwhile
+					local hit = state.lastOwnHit and state.lastOwnHit[n]
+					if not hit or math.abs(hit - now) > 600 then
+						Count("effectNotOwn")
+						return
+					end
+					if state.effectSent[key] and now - state.effectSent[key] < 300 then return end
+					state.effectSent[key] = now
+					Send("EnemyEffect", { n = n, e = name, d = dur, st = stacks, t = now }, true)
+					Count("effectSent")
+					if C("effectSent", true) <= 20 then
+						log("guest: effect %s (%s, %s s) on mirror %d after an own hit: EnemyEffect sent", name, etype,
+							tostring(dur), n)
+					end
+				end)
+			end
+		}
+	end)
+	Online.Handlers.EnemyEffect = OnEnemyEffect
 	Online.Ticker.Add("enemy", SyncEnemy.Tick)
 	log("initialised (role %s; snapshots %d Hz, render delay %d ms, move mode %s, teleport above %d)",
 		tostring(Session().role), SNAP_HZ, RENDER_DELAY_MS, MOVE_MODE, TELEPORT_DISTANCE)

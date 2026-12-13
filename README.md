@@ -1,7 +1,7 @@
 # Hades Online
 
 Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290): up to
-4 players, the host makes a room, friends join through Steam. Current version: **0.6.3**
+4 players, the host makes a room, friends join through Steam. Current version: **0.6.4**
 (prerelease). Design: [docs/DESIGN.md](docs/DESIGN.md).
 
 [中文](#中文) · [English](#english)
@@ -11,7 +11,7 @@ Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290):
 ## 中文
 
 Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他人通过 Steam 好友加入。当前版本
-**0.6.3**（预发布）。
+**0.6.4**（预发布）。
 
 ### 能做什么
 
@@ -37,7 +37,7 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
 ### 还不支持 / 已知问题
 
 - 和 Boss 以外的角色对话需要主机点击，客机等待。
-- 客机攻击带来的减速、眩晕、中毒等效果不会作用到主机的敌人（只有伤害会）。
+- 客机祝福带来的效果（厄运、眩晕、寒冷、虚弱等）会作用到主机的敌人，个别种类复制不过去。
 - 卡戎商店的食物满血时买不了（原版规则，只会抖一下）。
 - 开着中文输入法时 WASD / E 可能被输入法吞掉，请切到英文输入。
 
@@ -61,7 +61,7 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
 ## English
 
 Online co-op for Hades, up to 4 players: the host makes a room, friends join through Steam.
-Current version **0.6.3** (prerelease).
+Current version **0.6.4** (prerelease).
 
 ### What it does
 
@@ -93,7 +93,7 @@ Current version **0.6.3** (prerelease).
 ### Not yet / known
 
 - Dialogue with characters other than bosses needs the host's clicks; the guests wait.
-- Slows, stuns and poison of a guest's attacks do not reach the host's enemies (only damage).
+- A guest's boon effects (Doom, stun, chill, weak, ...) reach the host's enemies; a few kinds cannot be copied.
 - Charon's food cannot be bought at full health (the game's own rule: it only shakes).
 - A Chinese input method can swallow WASD / E: switch to English input.
 

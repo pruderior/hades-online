@@ -89,7 +89,10 @@ local D = { room = num(down, "room", 2), delay = num(down, "delay", 6), done = n
 	shop = num(down, "shop", 0) == 1,
 	-- 0.6.1: "door=1": instead of voting by itself, stand at the first door once the own reward is
 	-- taken (vote with a real E press, hd.ps1)
-	door = num(down, "door", 0) == 1 }
+	door = num(down, "door", 0) == 1,
+	-- 0.6.4: "effecttest=1": in a fight, put typical boon status effects on one mirror from this
+	-- PC's hero (ApplyEffectFromWeapon), to check that they reach the host's enemy
+	effecttest = num(down, "effecttest", 0) == 1 }
 local GOD_FLAG = "HadesOnlineDevGod"
 local RUNS_STASH = "HadesOnline.devAutopilotRuns"
 
@@ -627,6 +630,37 @@ local function OnMap(map)
 				tostring(room and room.ExitsUnlocked), TableLength and TableLength(ActiveEnemies or {}) or -1, PendingWaits())
 		end)
 	end
+	-- 0.6.4 devdown "effecttest=1"
+	if down and D.effecttest and IsRunRoom(map) and Online.Session.role == "guest" then
+		thread(function()
+			local target
+			for _ = 1, 60 do
+				if not Current(gen) then return end
+				for id, e in pairs(ActiveEnemies or {}) do
+					if e.HadesOnlineMirror and not e.IsDead and not e.IsBoss then target = e break end
+				end
+				if target then break end
+				wait(0.5)
+			end
+			if not target then return end
+			wait(2)
+			local hero = CurrentRun and CurrentRun.Hero
+			local weapon
+			for w in pairs(hero and hero.Weapons or {}) do
+				if WeaponData and WeaponData[w] and not w:find("Ranged") and not w:find("Rush") then weapon = w break end
+			end
+			for _, eff in ipairs({ "DemeterSlow", "ReduceDamageOutput", "ZeusAttackPenalty", "OnHitStun", "DelayedKnockback",
+				"IncreaseDamageTaken", "DelayedDamage" }) do
+				if not Current(gen) or target.IsDead then return end
+				local ok, err = pcall(ApplyEffectFromWeapon, { WeaponName = weapon, EffectName = eff, Id = hero.ObjectId,
+					DestinationId = target.ObjectId })
+				wait(0.3)
+				log("%s (guest): effecttest %s from %s on mirror %s: call %s, on the mirror now: %s", map, eff, tostring(weapon),
+					tostring(target.HadesOnlineMirror), ok and "ok" or tostring(err),
+					tostring(target.ActiveEffects and target.ActiveEffects[eff]))
+			end
+		end)
+	end
 	-- 0.6.0 devdown "vote=host|random": the guest takes part in the door vote (SyncParty)
 	if down and D.vote and IsRunRoom(map) and Online.Session.role == "guest" then
 		thread(function()
@@ -668,7 +702,7 @@ local function OnMap(map)
 				end
 				-- take=1: open the own reward (the game's menu), vote once it is taken
 				local opened = false
-				if D.take and ps.applied and not ps.chosen and not IsEmpty(ActivatedObjects or {}) then
+				if D.take and not ps.chosen and not IsEmpty(ActivatedObjects or {}) then
 					for id, obj in pairs(ActivatedObjects or {}) do
 						if obj and not obj.HadesOnlineDevOpened and type(obj.Name) == "string" and LootData and LootData[obj.Name] then
 							obj.HadesOnlineDevOpened = true

@@ -52,6 +52,22 @@ OnUsed = function(args)
             args[1],
             function(triggerArgs)
                 if not Allowed(triggerArgs, "OnUsed ConsumableItems") then
+                    -- HadesOnline (0.6.4): dropped cast ammo flies to the nearest hero, a puppet
+                    -- too; the puppet may not take it, so it stayed stuck on the puppet (seen on
+                    -- the other players' screens). All ammo on this PC is this PC's hero's own:
+                    -- it goes to that hero instead.
+                    local item = triggerArgs.AttachedTable
+                    local main = CoopPlayers.CoopHeroes[1]
+                    if item and item.AddAmmo and item.ObjectId and main and main.ObjectId then
+                        -- not while this PC's hero has full ammo (it would refuse it and the item
+                        -- would fly back to the puppet, again and again)
+                        local okC, cur = pcall(GetWeaponProperty, { Id = main.ObjectId, WeaponName = "RangedWeapon",
+                            Property = "Ammo" })
+                        local okM, max = pcall(GetWeaponMaxAmmo, { Id = main.ObjectId, WeaponName = "RangedWeapon" })
+                        if not (okC and okM and cur and max and cur >= max) then
+                            pcall(Teleport, { Id = item.ObjectId, DestinationId = main.ObjectId })
+                        end
+                    end
                     return
                 end
                 local hero = CoopPlayers.GetHeroByUnit(triggerArgs.UserId)

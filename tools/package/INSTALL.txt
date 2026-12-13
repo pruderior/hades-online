@@ -151,8 +151,8 @@ What this version ({VERSION}) does and does NOT do
   * Each player keeps their own hero: health, weapon, aspect, keepsake, boons.
   * NOT yet: dialogue with characters other than bosses needs the HOST's
     clicks, the guests wait.
-  * Known: slows / stuns / poison of a guest's attacks do not reach the host's
-    enemies (only the damage does); the other players' weapons still push
+  * Known: the guests' boon effects (Doom, stun, chill, weak, ...) reach the host's
+    enemies, but a few kinds can not be copied; the other players' weapons still push
     enemies back a little on your screen although they deal no damage there.
   * Each player sees the other players' heroes with coloured outlines, name
     and health bar; movement and attacks are copied with their aim, also at
@@ -290,8 +290,8 @@ Logs (please send these back after a test)
   * 每个玩家保留自己的英雄：血量、武器、形态、信物、祝福。
   * 尚未支持：和 Boss 以外的角色对话需要主机点击，
     客机等待。
-  * 已知：客机攻击带来的减速/眩晕/中毒等效果不会作用到主机的敌人上（只有伤害
-    会）；其他玩家的武器在你的画面上虽然不造成伤害，仍会把敌人稍微击退。
+  * 已知：客机祝福带来的效果（厄运、眩晕、寒冷、虚弱等）会作用到主机的敌人，但个别
+    种类复制不过去；其他玩家的武器在你的画面上虽然不造成伤害，仍会把敌人稍微击退。
   * 每个玩家都能看到其他玩家的角色（彩色描边、名字和血条）；移动和攻击连同
     瞄准方向都会同步，帧率不同或游戏最小化时也一样。
 

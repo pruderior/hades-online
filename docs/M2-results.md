@@ -372,3 +372,15 @@ showed the 9-character Chinese name in full. Defects found and fixed in 0.6.3:
 
 pc2's `Profile2.sjson` (options only, no save) still has the host's EasyMode/ValidCheckpoint from
 that test: restoring it is the user's decision.
+
+## 0.6.4 (2026-12-13): the user's 3-player test of 0.6.3
+
+| Report | Finding | Fix |
+|---|---|---|
+| The third player could not join; the game started by itself after two joined | pc1 still had a test install (lobbyprivate.flag: private lobby, invisible to friends; menutest/autopilot started the run) left by an interrupted test | plain release reinstalled; rule: no test install is ever left on pc1 |
+| First room: after P1 took its boon the enemies came and P2 could not take its own | the game refuses a boon while enemies are around; the guests' enemies are the host's | a per-player reward handed out before the fight: the host starts the fight when every player who got one has taken it (RewardTaken), at most 60 s, with a text for everybody; tested: fight starts 3-4 s after the guests' picks |
+| P2 first, then P1: no enemies | the host ran the unfinished fix, the friend 0.6.3 (no RewardTaken): the host waited the 60 s | same fix, both on 0.6.4 |
+| Guests' slows / stuns / poison do not reach the host's enemies | only damage was sent | EnemyEffect: an effect on a mirror right after this player's own hit is sent; the host applies it from that player's puppet (ApplyEffectFromWeapon); tested: Doom (DelayedDamage), OnHitStun, DemeterSlow, ReduceDamageOutput, ZeusAttackPenalty, IncreaseDamageTaken applied on the host; a few (CasterOnHitStun) cannot be applied |
+| Red gems: everybody should collect only their own; a gem stuck on another player | a puppet's casts lodged in this PC's enemies dropped as real ammo here; dropped ammo flew to the nearest hero, a puppet, which may not take it | only this PC's own hero's ammo drops (CheckAmmoDrop by AttackerId); ammo a puppet touches goes to this PC's hero (not at full ammo); tested: other players' ammo refused on host and guest, the guest's own ammo back (3/3), no ammo stuck on puppets |
+
+Two code-review passes (7 + 4 findings: late joiner in the reward wait, effects of other sources sent as own, ammo ping-pong at full ammo, delayed effect sent for the next room, ...) all fixed; a third pass found nothing significant. Tests on one PC with 3 games, 0 Lua errors.

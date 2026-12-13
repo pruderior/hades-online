@@ -487,6 +487,8 @@ local function OnRoomReward(d, session)
 		local beforeType, beforeLoot = room.ChangeReward, room.ForceLootName
 		if d.rt ~= room.ChosenRewardType then room.ChangeReward = d.rt end
 		room.ForceLootName = d.loot
+		local before = {}
+		for id in pairs(ActivatedObjects or {}) do before[id] = true end
 		SyncRoom.allowReward = true
 		local ok, err = pcall(SpawnRoomReward, room.Encounter or room, {})
 		SyncRoom.allowReward = false
@@ -494,6 +496,28 @@ local function OnRoomReward(d, session)
 		log("guest: own copy of the room reward %s%s spawned for this PC's hero: %s", tostring(d.rt),
 			d.loot and ("/" .. d.loot) or "", ok and "ok" or tostring(err))
 		if not beforeLoot then room.ForceLootName = d.loot end
+		-- 0.6.4: tell the host once this PC's own copy has been taken (a reward given before the
+		-- fight: the host starts the fight only when every player has taken theirs; the game
+		-- refuses a boon while enemies are around, and here the enemies are the host's)
+		local mine = {}
+		for id in pairs(ActivatedObjects or {}) do
+			if not before[id] then mine[#mine + 1] = id end
+		end
+		local map = state.map
+		thread(function()
+			for _ = 1, 1200 do
+				if state.map ~= map then return end
+				local left = false
+				for _, id in ipairs(mine) do
+					if ActivatedObjects and ActivatedObjects[id] then left = true end
+				end
+				if not left then break end
+				wait(0.25)
+			end
+			if state.map ~= map then return end
+			Send("RewardTaken", { map = map, rt = d.rt }, true)
+			log("guest: own room reward %s taken (or none here): RewardTaken sent", tostring(d.rt))
+		end)
 		local fp = state.forbiddenPending
 		if fp and fp.map == state.map and state.baseForbidden and room.Store and room.Store.SpawnedStoreItems then
 			state.forbiddenPending = nil
@@ -576,12 +600,58 @@ local function Install()
 			local rt = room and (room.ChangeReward or room.ChosenRewardType)
 			if rt and not (room.HadesOnlineRewardSent) then
 				room.HadesOnlineRewardSent = true
+				-- 0.6.4: a per-player reward handed out before the room's fight (the first room): the
+				-- fight waits until every player has taken theirs (StartEncounter below)
+				local enc = room.Encounter
+				if PER_PLAYER[rt] and not (enc and (enc.InProgress or enc.Completed)) then
+					-- only the guests in the session now get a copy (one who joins later is not waited for)
+					local who = {}
+					for _, id in ipairs(PlayerIds()) do
+						if id ~= (Session().localPlayerId or 1) then who[id] = true end
+					end
+					state.rewardWait = { map = state.map, taken = {}, who = who, at = OnlineTimeMs() }
+				end
 				Send("RoomReward", { rt = rt, loot = room.ForceLootName, map = state.map }, true)
 				log("host: RoomReward %s%s sent (%s)", tostring(rt), room.ForceLootName and ("/" .. room.ForceLootName) or "",
 					PER_PLAYER[rt] and "every player gets their own" or "the host's alone")
 			end
 		end
 		return base(eventSource, args, ...)
+	end)
+	-- host: the room's fight starts only when every guest has taken its own copy of a reward that
+	-- was handed out before the fight (the game refuses a boon while enemies are around: in the
+	-- first room the guests' enemies appeared as soon as the host had taken its boon and their
+	-- boons stayed locked until the fight was over, two-PC test 0.6.3). At most 60 s.
+	Wrap("StartEncounter", function(base, currentRun, currentRoom, currentEncounter, ...)
+		local w = state.rewardWait
+		if IsHost() and InRunRoom() and w and w.map == state.map and currentRoom and currentEncounter == currentRoom.Encounter then
+			local function Missing()
+				local m = {}
+				for _, id in ipairs(PlayerIds()) do
+					if w.who[id] and not w.taken[id] then m[#m + 1] = id end
+				end
+				return m
+			end
+			local waited, shown = 0, false
+			while #Missing() > 0 and waited < 60 and state.map == w.map do
+				if not shown then
+					shown = true
+					log("host: the fight waits for player(s) %s to take their reward", table.concat(Missing(), ","))
+					if SyncRoom and SyncRoom.ShowText then
+						SyncRoom.ShowText("Waiting for the others to take their reward...", 3000)
+					end
+					Send("PartyText", { text = "Take your reward - the fight starts when everybody has", map = w.map }, true)
+				end
+				wait(0.25)
+				waited = waited + 0.25
+			end
+			state.rewardWait = nil
+			if shown then
+				log("host: fight starts after %.1f s (%s)", waited,
+					#Missing() == 0 and "every player took their reward" or "60 s passed")
+			end
+		end
+		return base(currentRun, currentRoom, currentEncounter, ...)
 	end)
 	-- every PC: the options a boon / Pom / hammer offers this PC's hero (rolled here, from its own boons)
 	Wrap("SetTraitsOnLoot", function(base, lootData, args, ...)
@@ -615,6 +685,24 @@ local function Install()
 			return
 		end
 		return base(eventSource, args, ...)
+	end)
+	-- 0.6.4: cast ammo (Bloodstones) belongs to the player who cast it. A puppet's cast (the
+	-- replay of another player's attack) lodged in this PC's enemies and dropped here as real
+	-- ammo that this PC's hero could pick up; that player's real ammo lives on their own PC.
+	-- On every PC only this PC's own hero's ammo drops (the game records the caster: AttackerId).
+	Wrap("CheckAmmoDrop", function(base, currentRun, targetId, ammoDropData, ...)
+		local attacker = type(ammoDropData) == "table" and ammoDropData.AttackerId
+		local main = CoopPlayers and CoopPlayers.CoopHeroes and CoopPlayers.CoopHeroes[1]
+		if attacker and CoopPlayers.OnlinePuppets and main and attacker ~= main.ObjectId
+			and CoopPlayers.PlayerUnitIdToHero and CoopPlayers.PlayerUnitIdToHero[attacker] then
+			state.puppetAmmo = (state.puppetAmmo or 0) + 1
+			if state.puppetAmmo <= 5 or state.puppetAmmo % 50 == 0 then
+				log("another player's cast ammo (unit %s) not dropped on this PC (it is theirs; #%d)", tostring(attacker),
+					state.puppetAmmo)
+			end
+			return
+		end
+		return base(currentRun, targetId, ammoDropData, ...)
 	end)
 	-- every PC: obols this PC's hero spends (its own purse)
 	Wrap("SpendMoney", function(base, amount, source, ...)
@@ -670,6 +758,22 @@ function SyncParty.Init(syncRoom, syncHero)
 	Online.Handlers.DoorVotes = OnDoorVotes
 	Online.Handlers.DoorChosen = OnDoorChosen
 	Online.Handlers.RoomReward = OnRoomReward
+	-- host: a guest has taken its own copy of the room reward
+	Online.Handlers.RewardTaken = function(d, session)
+		if session.role ~= "host" then return end
+		local w = state.rewardWait
+		if w and w.map == d.map then w.taken[d.p] = true end
+		log("host: player %s took its own %s (%s)", tostring(d.p), tostring(d.rt), tostring(d.map))
+	end
+	-- guest: a short text from the host
+	Online.Handlers.PartyText = function(d, session)
+		if session.role ~= "guest" or d.p ~= 1 then return end
+		if d.map ~= state.map then
+			state.pendingText = d -- still loading that map: shown once it has loaded
+			return
+		end
+		if SyncRoom and SyncRoom.ShowText then SyncRoom.ShowText(tostring(d.text), 3000) end
+	end
 	Online.Deferred.WhenDefined("party install", { "OnPreThingCreation" }, function()
 		OnPreThingCreation { function() pcall(Install) end }
 	end)
@@ -681,6 +785,14 @@ function SyncParty.Init(syncRoom, syncHero)
 				state.panel = nil -- the screen obstacles went with the old map
 				state.doors, state.votes, state.chosen, state.leaving, state.applied, state.myVote = nil, {}, nil, false, false, nil
 				state.localToHost, state.hostToLocal = {}, {}
+				local pt = state.pendingText
+				if pt and pt.map == state.map then
+					state.pendingText = nil
+					thread(function()
+						wait(1)
+						if SyncRoom and SyncRoom.ShowText then SyncRoom.ShowText(tostring(pt.text), 3000) end
+					end)
+				end
 				Online.DoorVoteActive = false
 			end
 		}
