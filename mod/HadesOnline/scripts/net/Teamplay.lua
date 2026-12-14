@@ -83,8 +83,20 @@ end
 local function ResetIfNewRun()
 	if state.run ~= CurrentRun then
 		state.run = CurrentRun
-		state.total, state.recent, state.room, state.peak = {}, {}, {}, {}
-		state.downs, state.revives, state.downNow = {}, {}, {}
+		state.recent, state.room, state.downNow = {}, {}, {}
+		-- 0.6.8: the run's totals live in the run itself, so the host's save keeps them (its game crashed:
+		-- the save starts the room again with the totals up to that room)
+		local kept = type(CurrentRun) == "table" and rawget(CurrentRun, "HadesOnlineStats")
+		if type(kept) == "table" and type(kept.total) == "table" and type(kept.peak) == "table"
+			and type(kept.downs) == "table" and type(kept.revives) == "table" then
+			local n = 0
+			for _ in pairs(kept.total) do n = n + 1 end
+			if n > 0 then log("host: damage totals of %d player(s) from this run's save", n) end
+		else
+			kept = { total = {}, peak = {}, downs = {}, revives = {} }
+			if type(CurrentRun) == "table" then rawset(CurrentRun, "HadesOnlineStats", kept) end
+		end
+		state.total, state.peak, state.downs, state.revives = kept.total, kept.peak, kept.downs, kept.revives
 		state.summarized = false
 		state.dmgChanged = true
 	end

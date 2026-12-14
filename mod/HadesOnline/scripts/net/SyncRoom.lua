@@ -253,6 +253,8 @@ local function CaptureForLoadMap(args)
 	local rt = RunToken()
 	state.capture = {
 		rt = rt,
+		-- 0.6.8: this room of this host's game (a save load of the same room gets a new one)
+		nonce = tostring(math.random(100000, 999999)) .. tostring(OnlineTimeMs() % 1000000),
 		id = info.id, map = args and args.Name, kind = kind,
 		room = CurrentRun.CurrentRoom and CurrentRun.CurrentRoom.Name or nil,
 		startPoint = NextHeroStartPoint, endPoint = NextHeroEndPoint,
@@ -272,7 +274,7 @@ local function MetaOf(c)
 	return {
 		id = c.id, map = c.map, kind = c.kind, room = c.room, startPoint = c.startPoint, endPoint = c.endPoint,
 		resetBinks = c.resetBinks, resetWeaponBinks = c.resetWeaponBinks, size = c.size, es = c.es, seed = c.seed,
-		rt = c.rt,
+		rt = c.rt, nonce = c.nonce, rooms = c.rooms,
 	}
 end
 
@@ -483,6 +485,122 @@ function SyncRoom.StandUpIfDown(why)
 	return true
 end
 
+---------------------------------------------------------------- guest: resume (0.6.8)
+
+-- A guest's own hero, kept so it can come back into the same escape (the host's run token `rt`):
+--   MY_HERO_STASH  in memory, when the host went away (0.6.7: a dropped connection);
+--   RESUME_LATEST  on disk, every RESUME_EVERY_MS in a run room (this PC's game crashed or was closed);
+--   RESUME_START   on disk, at each room's start = the end of the room before (the host's game crashed:
+--                  its save, made at the room's start, starts that room again for everybody).
+-- Each says which room it belongs to: the host's room `nonce` (new at every LoadMap of the host, and at
+-- a save load), the room's name and the number of rooms in the run's history.
+local RESUME_START = "HadesOnline.resumeStart"
+local RESUME_LATEST = "HadesOnline.resumeLatest"
+SyncRoom.RESUME_EVERY_MS = 10000
+
+-- (at this file's load: the game's own scripts are not all there yet, e.g. WeaponSets: no HeroState here)
+local function DiskResume(key)
+	local ok = type(OnlineStashLoad) == "function" and OnlineStashLoad(key)
+	if ok then
+		local st = OnlineUnstash(key)
+		if type(st) == "table" then
+			local hero = type(st.hero) == "table" and st.hero or {}
+			local n = 0
+			for _ in pairs(type(hero.Traits) == "table" and hero.Traits or {}) do n = n + 1 end
+			log("resume: %s read from disk: run %s, room %s (#%s), health %s/%s, %d trait(s)", key, tostring(st.rt),
+				tostring(st.room), tostring(st.rooms), tostring(hero.Health), tostring(hero.MaxHealth), n)
+		end
+	end
+end
+for _, key in ipairs({ RESUME_START, RESUME_LATEST }) do
+	local ok, err = pcall(DiskResume, key)
+	if not ok then log("resume: %s could not be read from disk: %s", key, tostring(err)) end
+end
+
+local function ResumeInfo()
+	local run = CurrentRun
+	return {
+		rt = state.runToken, nonce = state.roomNonce, room = state.roomName, rooms = state.roomCount, map = state.map,
+		money = type(run) == "table" and rawget(run, "Money") or nil,
+	}
+end
+
+-- this PC's hero now, for a return into this escape (guest, in a run room, up)
+local function SaveResume(key, why)
+	if Session().role ~= "guest" or not Following() or not InRunRoom() or state.downed or state.following then return false end
+	if not state.runToken or not state.roomNonce then return false end
+	local hero = MainHero()
+	if type(hero) ~= "table" or hero.IsDead or (hero.Health or 0) < 1 then return false end
+	local t0 = OnlineTimeMs()
+	local snap = ResumeInfo()
+	snap.hero = hero
+	local ok, stashed, err = pcall(OnlineStash, key, snap)
+	if not ok then err = stashed end
+	local saved, serr = false, err
+	if ok and stashed and type(OnlineStashSave) == "function" then saved, serr = OnlineStashSave(key) end
+	state.resumeWrites = (state.resumeWrites or 0) + 1
+	if not saved or key == RESUME_START or state.resumeWrites <= 5 then
+		log("guest: resume %s (%s): run %s room %s (#%s): %s in %d ms%s", key == RESUME_START and "room start" or "latest",
+			why, tostring(snap.rt), tostring(snap.room), tostring(snap.rooms), HeroState(hero).text, OnlineTimeMs() - t0,
+			saved and "" or (": NOT written: " .. tostring(serr)))
+	end
+	return saved
+end
+
+-- Which kept hero goes with the host's room `meta` (nil: none of this escape).
+local function PickResume(meta)
+	local list = {}
+	for _, e in ipairs({ { MY_HERO_STASH, "dropped" }, { RESUME_LATEST, "latest" }, { RESUME_START, "room start" } }) do
+		local st = OnlineUnstash(e[1])
+		if type(st) == "table" and type(st.hero) == "table" and st.rt ~= nil and st.rt == meta.rt then
+			st.kind = e[2]
+			list[#list + 1] = st
+		end
+	end
+	if #list == 0 then return nil end
+	-- the host is still in the room this PC left: the newest
+	for _, st in ipairs(list) do
+		if st.kind ~= "room start" and meta.nonce ~= nil and st.nonce == meta.nonce then
+			return st, "the host is still in that room"
+		end
+	end
+	-- the host started this room again (its save): this PC's hero as it came into the room
+	for _, st in ipairs(list) do
+		if st.kind == "room start" and st.room == meta.room and st.rooms == meta.rooms then
+			return st, "the host starts this room again"
+		end
+	end
+	-- the host is further on (or an older host): the one of the latest room
+	table.sort(list, function(a, b)
+		local ra, rb = tonumber(a.rooms) or -1, tonumber(b.rooms) or -1
+		if ra ~= rb then return ra > rb end
+		return (a.kind == "dropped" and 3 or a.kind == "latest" and 2 or 1) > (b.kind == "dropped" and 3 or b.kind == "latest" and 2 or 1)
+	end)
+	return list[1], "the newest this PC has"
+end
+SyncRoom.PickResume = PickResume
+
+local function ResumeHint(token)
+	if token == nil then return false end
+	for _, key in ipairs({ MY_HERO_STASH, RESUME_LATEST, RESUME_START }) do
+		local st = OnlineUnstash(key)
+		if type(st) == "table" and st.rt == token and type(st.hero) == "table" then return true end
+	end
+	return false
+end
+
+local function ForgetResume(why)
+	local had = false
+	for _, key in ipairs({ MY_HERO_STASH, RESUME_LATEST, RESUME_START }) do
+		if OnlineUnstash(key) ~= nil then
+			had = true
+			OnlineStash(key, nil)
+			if key ~= MY_HERO_STASH and type(OnlineStashSave) == "function" then pcall(OnlineStashSave, key) end
+		end
+	end
+	if had then log("guest: kept heroes forgotten (%s)", why) end
+end
+
 local function DoFollow(meta, run)
 	local s = Session()
 	local hero = MainHero()
@@ -541,21 +659,32 @@ local function DoFollow(meta, run)
 	end
 	-- 0.6.7: back in the escape this PC dropped out of: its own hero again (stashed when the host went
 	-- away), not the copy of the host's hero its save load made
+	-- 0.6.8: also after this PC's game crashed (its hero on disk), and the room the host's save starts again
+	local restoredMoney
 	if meta.rt and meta.kind ~= "newrun" and meta.kind ~= "death" then
 		state.runToken = meta.rt
-		local st = OnlineUnstash(MY_HERO_STASH)
-		if type(st) == "table" and st.rt == meta.rt and type(st.hero) == "table" and not state.heroRestored then
-			state.heroRestored = true
+		if state.resumeWanted then
+			state.resumeWanted = false
+			local st, why = PickResume(meta)
+			if st then
+				hero = st.hero
+				hero.IsDead = false
+				if (hero.Health or 0) < 1 then hero.Health = 1 end
+				restoredMoney = tonumber(st.money)
+				log("guest: back in the escape it dropped out of (run %s): its own hero again from \"%s\" (room %s #%s; %s): %s%s",
+					tostring(meta.rt), st.kind, tostring(st.room), tostring(st.rooms), why, HeroState(hero).text,
+					restoredMoney and (", obols " .. tostring(restoredMoney)) or "")
+			else
+				log("guest: back in escape %s, but no hero of it kept here: the copy of the host's hero", tostring(meta.rt))
+			end
 			OnlineStash(MY_HERO_STASH, nil)
-			hero = st.hero
-			hero.IsDead = false
-			log("guest: back in the escape it dropped out of (run %s): its own hero again: %s", tostring(meta.rt),
-				HeroState(hero).text)
 		end
-	elseif meta.kind == "newrun" then
-		OnlineStash(MY_HERO_STASH, nil)
+	elseif meta.kind == "newrun" or meta.kind == "death" then
+		ForgetResume(meta.kind == "newrun" and "a new escape" or "the escape is over")
 	end
+	state.roomNonce, state.roomName, state.roomCount = meta.nonce, meta.room, meta.rooms
 	local kept = AdoptRun(run, hero)
+	if restoredMoney then rawset(CurrentRun, "Money", restoredMoney) end
 	if nextRoom and nextRoom.LocationText and meta.kind ~= "death" and not InHouse(meta.map) then
 		GameState.LocationName = nextRoom.LocationText
 	end
@@ -702,6 +831,24 @@ local function OnGuestMapLoaded(map)
 				end
 			end
 		end
+		-- 0.6.8: this PC's hero as it comes into the room (= at the end of the room before), on disk: the host's
+		-- save starts this room again after its game crashed. Taken once the room's start is over.
+		thread(function()
+			wait(2)
+			if state.map ~= map then return end
+			state.resumeAt = OnlineTimeMs()
+			-- back into a room this PC had started before (the host still in it): that room's start stays
+			local old = OnlineUnstash(RESUME_START)
+			if type(old) == "table" and old.nonce ~= nil and old.nonce == state.roomNonce then
+				log("guest: resume: back into room %s (#%s) mid-way: its room-start hero stays", tostring(old.room),
+					tostring(old.rooms))
+				return
+			end
+			local ok, saved = pcall(SaveResume, RESUME_START, "room start")
+			if ok and saved then OnlineStash(RESUME_LATEST, nil) end
+			if not ok then log("guest: resume save failed: %s", tostring(saved)) end
+			state.resumeAt = OnlineTimeMs()
+		end)
 		-- 0.6.6: the room's entrance walks this PC's hero to the room's end point and gives the input
 		-- back only once it is there (RoomEntranceHades: "WithinDistance<end point>"). Seen in the Hades
 		-- fight: on the guests it never got there; they stood without input for the whole fight. A few
@@ -730,9 +877,10 @@ local function OnGuestMapLoaded(map)
 			-- 0.6.7: back into the escape this PC dropped out of (its hero stashed, the save's run has the same
 			-- token): the host's room again although this map is the host's, so the follow gives it its own
 			-- hero back (else it played the copy of the host's hero from the save)
-			local st = OnlineUnstash(MY_HERO_STASH)
+			-- 0.6.8: or its hero kept on disk (its game crashed or was closed)
 			local token = type(CurrentRun) == "table" and rawget(CurrentRun, "HadesOnlineRunToken") or nil
-			local force = type(st) == "table" and token ~= nil and st.rt == token
+			local force = InRunRoom(map) and ResumeHint(token)
+			state.resumeWanted = force and true or false
 			Session():Send("RoomRequest", { map = map, force = force or nil }, true)
 			log("guest: map %s loaded from the host's save: RoomRequest sent%s", tostring(map),
 				force and " (forced: back in the escape it dropped out of, its own hero comes back with the follow)" or "")
@@ -1123,7 +1271,9 @@ function SyncRoom.HostGone(why, text)
 	-- 0.6.7: this PC's hero, kept natively until it joins the same escape again (a dropped connection)
 	if InRunRoom() and state.runToken then
 		local hero = MainHero()
-		local ok, err = pcall(OnlineStash, MY_HERO_STASH, { rt = state.runToken, hero = hero, at = OnlineTimeMs() })
+		local snap = ResumeInfo()
+		snap.hero, snap.at = hero, OnlineTimeMs()
+		local ok, err = pcall(OnlineStash, MY_HERO_STASH, snap)
 		log("guest: own hero kept for a return into run %s: %s", tostring(state.runToken), ok and "ok" or tostring(err))
 	end
 	-- the game keeps running in the background / minimised until it is back at the main
@@ -1180,6 +1330,12 @@ function SyncRoom.Tick()
 	if not okG then log("host-gone check failed: %s", tostring(errG)) end
 	if state.textId and OnlineTimeMs() > state.textUntil then HideText() end
 	local following = Following()
+	-- 0.6.8: this PC's hero on disk now and then (its game may crash or be closed)
+	if following and state.resumeAt and OnlineTimeMs() - state.resumeAt >= SyncRoom.RESUME_EVERY_MS then
+		state.resumeAt = OnlineTimeMs()
+		local ok, err = pcall(SaveResume, RESUME_LATEST, "every " .. math.floor(SyncRoom.RESUME_EVERY_MS / 1000) .. " s")
+		if not ok then log("guest: resume save failed: %s", tostring(err)) end
+	end
 	if type(OnlineGiveUpGate) == "function" and following ~= state.giveUpGate then
 		state.giveUpGate = following
 		OnlineGiveUpGate(following)
@@ -1240,6 +1396,16 @@ function SyncRoom.Init()
 				state.atMainMenu = true
 				state.map = nil
 				state.pending, state.incoming, state.following = nil, nil, nil
+				-- 0.6.8: a host that loads its save again starts the room again: a new room nonce for it
+				state.capture = nil
+				state.resumeWanted, state.resumeAt = false, nil
+				-- dev "rejoin=1" (one-PC tests, windows in the background): a game at the main menu pauses
+				-- from this frame on; kept running so it can join again by itself (Menu.lua)
+				local dd = state.hostGone and type(OnlineFlag) == "function" and OnlineFlag("devdown")
+				if dd and dd:find("rejoin=1") and type(OnlineBackgroundRun) == "function" then
+					Online.devKeepRunning = true
+					OnlineBackgroundRun(true, "dev rejoin")
+				end
 				if state.downed then
 					state.downed = false
 					state.downTriggerArgs = nil

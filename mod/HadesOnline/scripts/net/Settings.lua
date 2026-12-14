@@ -35,10 +35,10 @@ local CHOICES = {
 	reviveHealth = { 10, 25, 50 },
 	damageMeter = { 1, 0 },
 	dpsWindow = { 10, 15, 30, 5 },
-	reconnectWait = { 120, 300, 60, 0 },
+	reconnectWait = { 180, 300, 120, 60, 0 },
 }
 local DEFAULTS = { enemyHealth = 50, enemyDamage = 0, reviveHold = 3, reviveHealth = 10, damageMeter = 1, dpsWindow = 10,
-	reconnectWait = 120 }
+	reconnectWait = 180 }
 local SHARED = { enemyHealth = true, enemyDamage = true, reviveHold = true, reviveHealth = true, dpsWindow = true,
 	reconnectWait = true }
 

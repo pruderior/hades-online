@@ -151,7 +151,8 @@ SaveShare.Init(Online)
 -- so it survives Lua state rebuilds; set on every change and after a restore.
 local function UpdateBackgroundRun(session, why)
 	if type(OnlineBackgroundRun) == "function" then
-		OnlineBackgroundRun(session.state == Session.State.Connected, why)
+		-- (dev "rejoin=1": also while it joins again by itself, Menu.lua)
+		OnlineBackgroundRun(session.state == Session.State.Connected or Online.devKeepRunning == true, why)
 	end
 end
 

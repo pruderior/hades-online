@@ -769,6 +769,11 @@ Online.Ticker.Add("menu: host gone", function()
 	local dd = OnlineFlag("devdown")
 	if dd and dd:find("rejoin=1") then
 		Menu.devRejoinAt = OnlineTimeMs() + 4000
+		-- 0.6.8: again every 10 s while not connected (a host whose game is starting again), for 5 min
+		Menu.devRejoinUntil = OnlineTimeMs() + 300000
+		-- (a game in the background pauses at the menu: kept running while it tries)
+		Online.devKeepRunning = true
+		if type(OnlineBackgroundRun) == "function" then OnlineBackgroundRun(true, "dev rejoin") end
 		OnlineLog("[menu] dev rejoin=1: Join in 4 s")
 	end
 end)
@@ -779,6 +784,12 @@ Online.Ticker.Add("menu: dev rejoin", function()
 	if Menu.screen and Menu.PressJoinIp and Menu.Mode(Online.Session) == "idle" then
 		OnlineLog("[menu] dev rejoin=1: pressing Join")
 		Menu.PressJoinIp()
+	end
+	if Menu.devRejoinUntil and OnlineTimeMs() < Menu.devRejoinUntil and not Online.Session:IsConnected() then
+		Menu.devRejoinAt = OnlineTimeMs() + 10000
+		if type(OnlineBackgroundRun) == "function" then OnlineBackgroundRun(true, "dev rejoin") end
+	else
+		Online.devKeepRunning = false
 	end
 end)
 

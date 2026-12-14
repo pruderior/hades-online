@@ -438,3 +438,23 @@ Tests: Hades fight (jump), 6-room and 4-room runs with 3 games, revive by a real
 | Stats | - | damage total / share / room / DPS (window: setting) per player in the list; summary back in the House; bosses by DPS | summary on host and the rejoined guest; list checked on screen |
 
 Not changed: a guest whose game crashes is "stalled" until the host's hold ends (then dropped); pressing ESC on the in-game settings screen opens the pause menu first.
+
+## 0.6.8 (2026-12-14): resume after a crash
+
+The user asked for a checkpoint: after a crash, everybody goes on from the room where it happened with
+everything before it kept, saved at each room's end.
+
+| Case | Change | Tested (one PC, host bot + 2 guest bots) |
+|---|---|---|
+| A guest's game crashes / is closed | each guest writes its own hero (plus obols, the host's run token, the host's room nonce, room name and count) to `Saved Games\Hades\HadesOnline\stash-HadesOnline.resumeStart[.N].bin` 2 s into each room and `...resumeLatest...` every 10 s (native OnlineStashSave / OnlineStashLoad, the codec's bytes, about 65 KB, under 1 ms). Started again and joined, it sends a forced RoomRequest and the follow puts its own hero in | P3 killed and started again: back in 27 s with "latest" (the host still in that room), 66/150 health, own boons; the host held meanwhile |
+| The host's game crashes | the host's save (made at the room's start) starts the room again with a new room nonce; a guest then takes its "room start" hero (same room name and count) | host killed, started again, save loaded, guests joined: both "room start (the host starts this room again)" |
+| Everybody's game closed (go on another day) | the same, from disk | all 3 killed and started again: both guests got their own heroes back |
+| Damage stats | the run's totals live in CurrentRun.HadesOnlineStats, so the host's save keeps them | code only: the bots ran in kill mode (no damage counted), then stopped at Sisyphus |
+| Hold time | reconnectWait default 120 -> 180 s (a restart of the game takes about 30-60 s) | - |
+
+Found and fixed during the test: reading the files at SyncRoom.lua's load called HeroState, which needs WeaponSets (not
+defined yet at that point): the game mode failed to load on a restarted guest. Also: a guest back in a room it had started before no longer
+overwrites that room's start hero with its mid-room state.
+
+Not changed: when the host's game crashes, the guests go to the main menu and must press Join again (they do not retry by
+themselves); dev "rejoin=1" retries every 10 s.

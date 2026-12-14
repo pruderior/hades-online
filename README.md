@@ -1,7 +1,7 @@
 # Hades Online
 
 Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290): up to
-4 players, the host makes a room, friends join through Steam. Current version: **0.6.7**
+4 players, the host makes a room, friends join through Steam. Current version: **0.6.8**
 (prerelease). Design: [docs/DESIGN.md](docs/DESIGN.md).
 
 [中文](#中文) · [English](#english)
@@ -11,7 +11,7 @@ Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290):
 ## 中文
 
 Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他人通过 Steam 好友加入。当前版本
-**0.6.7**（预发布）。
+**0.6.8**（预发布）。
 
 ### 能做什么
 
@@ -35,8 +35,13 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
 - **Boss**：每个人都能看到 Boss、它的对话（主机关掉时所有人一起关）和被打败的画面。Boss 优先
   攻击 DPS 最高的玩家（统计最近 10 秒，可在设置里改），一直被追的人不输出时 Boss 会转去打输出
   最高的人；普通敌人还是打最近的玩家。
-- **掉线**：逃脱中有人掉线或游戏没有响应，主机让游戏暂停（几乎停住）等他重连，最多 120 秒
+- **掉线**：逃脱中有人掉线或游戏没有响应，主机让游戏暂停（几乎停住）等他重连，最多 180 秒
   （可在设置里改或关掉）；掉线的人重新加入同一次逃脱时拿回自己的英雄（祝福、血量等）。
+- **崩溃后续玩**：每个客机在每个房间开始时、以及每 10 秒，把自己的英雄存到自己的硬盘上。
+  客机游戏崩溃或被关掉：重新打开游戏再加入，拿回自己的英雄（最近 10 秒内的状态），其他人在
+  暂停中等他。**主机**游戏崩溃：主机重新打开游戏、读档（存档在房间开始时）再开主机，客机重新
+  加入，所有人从这个房间重新开始，各自是进这个房间时的英雄；之前的伤害统计也保留。这样也可以
+  改天接着打同一次逃脱。
 - **倒地**：血量归零（死亡抗拒用完）时倒地而不是死亡，本房间战斗结束时以一半血量站起来（战斗之外倒地 3 秒后就站起来）；
   所有人都倒地，这次逃脱对所有人结束。主机倒地也一样，游戏不会结束。
 - **救人**：走到倒地的队友旁边，按住 **E**（交互键，手柄也行）3 秒，队友以 10 点血站起来
@@ -75,7 +80,7 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
 ## English
 
 Online co-op for Hades, up to 4 players: the host makes a room, friends join through Steam.
-Current version **0.6.7** (prerelease).
+Current version **0.6.8** (prerelease).
 
 ### What it does
 
@@ -107,8 +112,14 @@ Current version **0.6.7** (prerelease).
   so a chased player who stops attacking loses it; the other enemies keep going for the
   nearest player.
 - **Dropped players**: when a player loses the connection or stops answering during an
-  escape, the host holds the game (nearly stopped) for up to 120 s (a setting, or off) until
+  escape, the host holds the game (nearly stopped) for up to 180 s (a setting, or off) until
   they are back; joining the same escape again gives them their own hero back.
+- **Resume after a crash**: every guest keeps its own hero on its own disk at each room's start
+  and every 10 s. A guest whose game crashed or was closed starts it again and joins: it gets
+  its own hero back (as of the last 10 s) while the others wait. When the HOST's game crashes,
+  the host starts it again and loads its save (made at the room's start); the guests join again
+  and everybody starts that room again, each with their own hero as it came into the room.
+  Damage stats up to that room stay too. An escape can also go on another day this way.
 - **Down, not dead** while another player is up; everybody stands up with half health when the
   room's fight ends (down outside a fight: after 3 s); when everybody is down, the escape is over for all.
   The same for the host: its fall does not end the game.

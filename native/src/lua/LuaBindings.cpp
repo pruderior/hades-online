@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <sstream>
 #include <thread>
@@ -571,6 +572,79 @@ int L_OnlineUnstash(lua_State *L) {
     return 1;
 }
 
+// 0.6.8: a stash entry kept on disk too (a guest's own hero for resuming an escape after its game
+// crashed or was closed): <Saved Games>\Hades\HadesOnline\stash-<key>[.<instance>].bin, the codec's
+// bytes. OnlineStashSave(key) -> true | false, err (written to a temporary file first, then renamed;
+// no entry = the file removed); OnlineStashLoad(key) -> true (the file's bytes are the entry now) |
+// false, err.
+static bool StashKeyOk(const std::string &key) {
+    if (key.empty() || key.size() > 64)
+        return false;
+    for (const char c : key)
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+              c == '-'))
+            return false;
+    return true;
+}
+
+static std::filesystem::path StashPath(const std::string &key) {
+    return Log::DefaultPath().parent_path() / L"HadesOnline" /
+           (L"stash-" + std::wstring(key.begin(), key.end()) + instance::Suffix() + L".bin");
+}
+
+int L_OnlineStashSave(lua_State *L) {
+    const std::string key = StringArg(L, 1);
+    if (!StashKeyOk(key))
+        return PushFail(L, "OnlineStashSave: bad key");
+    const auto path = StashPath(key);
+    std::error_code ec;
+    const auto it = gStash.find(key);
+    if (it == gStash.end()) {
+        std::filesystem::remove(path, ec);
+        lua_pushboolean(L, 1);
+        return 1;
+    }
+    std::filesystem::create_directories(path.parent_path(), ec);
+    auto tmp = path;
+    tmp += L".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out)
+            return PushFail(L, "cannot write " + ToUtf8(tmp));
+        out.write(reinterpret_cast<const char *>(it->second.data()), static_cast<std::streamsize>(it->second.size()));
+        if (!out)
+            return PushFail(L, "cannot write " + ToUtf8(tmp));
+    }
+    std::filesystem::rename(tmp, path, ec);
+    if (ec)
+        return PushFail(L, "cannot rename " + ToUtf8(tmp) + ": " + ec.message());
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+int L_OnlineStashLoad(lua_State *L) {
+    const std::string key = StringArg(L, 1);
+    if (!StashKeyOk(key))
+        return PushFail(L, "OnlineStashLoad: bad key");
+    std::ifstream in(StashPath(key), std::ios::binary);
+    if (!in)
+        return PushFail(L, "no file");
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (bytes.empty() || bytes.size() > 64u * 1024u * 1024u)
+        return PushFail(L, "empty or too big");
+    // only bytes the codec can read become the entry
+    size_t pos = 0;
+    std::string error;
+    const int top = lua_gettop(L);
+    const bool ok = codec::Decode(L, bytes.data(), bytes.size(), pos, error);
+    lua_settop(L, top);
+    if (!ok)
+        return PushFail(L, "cannot decode: " + error);
+    gStash[key] = std::move(bytes);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
 // ------------------------------------------------------------ input control
 
 // OnlineInputEnable(capture, inject) -> true
@@ -1102,6 +1176,8 @@ constexpr Fn kFunctions[] = {
     {"OnlineSettingsWrite", L_OnlineSettingsWrite},
     {"OnlineStash", L_OnlineStash},
     {"OnlineUnstash", L_OnlineUnstash},
+    {"OnlineStashSave", L_OnlineStashSave},
+    {"OnlineStashLoad", L_OnlineStashLoad},
     {"OnlineInputEnable", L_OnlineInputEnable},
     {"OnlineInputConfigure", L_OnlineInputConfigure},
     {"OnlineInputCalibrate", L_OnlineInputCalibrate},

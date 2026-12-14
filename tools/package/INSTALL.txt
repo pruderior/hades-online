@@ -146,8 +146,12 @@ What this version ({VERSION}) does and does NOT do
     window, the hold for dropped players. The host's rules apply. Saved in
     Saved Games\Hades\HadesOnline\settings.txt.
   * A boss goes for the player with the highest DPS (last 10 s).
-  * A player who drops out during an escape: the game holds up to 120 s for
-    them; joining the same escape again gives them their own hero back.
+  * A player who drops out during an escape: the game holds up to 180 s for
+    them; joining the same escape again gives them their own hero back, even
+    after their game crashed (each guest keeps its hero on disk, every room
+    and every 10 s).
+  * The host's game crashed: start it again, load the save, Host; the guests
+    join again and everybody starts that room again with their own heroes.
   * Back in the House after an escape: a summary of everybody's damage.
   * Keyboard/mouse and a gamepad both work.
   * Room rewards are PER PLAYER: a boon, Pom of Power, Daedalus hammer, Hermes,
@@ -300,7 +304,10 @@ Logs (please send these back after a test)
     秒数、掉线等待时间。以主机的设置为准，保存在
     Saved Games\Hades\HadesOnline\settings.txt。
   * Boss 优先攻击 DPS 最高的玩家（最近 10 秒）。
-  * 逃脱中有人掉线：游戏暂停最多 120 秒等他；重新加入同一次逃脱会拿回自己的英雄。
+  * 逃脱中有人掉线：游戏暂停最多 180 秒等他；重新加入同一次逃脱会拿回自己的英雄，
+    游戏崩溃了也一样（每个客机每个房间、每 10 秒把自己的英雄存在硬盘上）。
+  * 主机游戏崩溃：重新打开游戏、读档、开主机；客机重新加入，所有人带着自己的英雄
+    从这个房间重新开始。
   * 逃脱结束回到冥王殿时显示每个人的伤害总结。
   * 键盘鼠标和手柄都能用。
   * 房间奖励每人一份：祝福、力量石榴、代达罗斯之锤、赫尔墨斯、混沌、半人马之心，
