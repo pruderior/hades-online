@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(HadesOnline VERSION 0.6.6 LANGUAGES C CXX)
+project(HadesOnline VERSION 0.6.7 LANGUAGES C CXX)
 # The version string the mod reports (handshake, logs, lobby data).
-set(HO_VERSION_STRING "0.6.6")
+set(HO_VERSION_STRING "0.6.7")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -128,7 +128,7 @@ target_compile_options(ho_coop PRIVATE /W3 /permissive- /utf-8 /wd4267 /wd4018 /
 # The mod DLL loaded by HadesModCore (meta.sjson: Library = "HadesOnline.dll").
 add_library(HadesOnline SHARED src/main.cpp src/input/EngineInput.cpp src/dev/SlotGuard.cpp src/save/EngineSave.cpp
     src/app/EngineFocus.cpp src/app/ExitHook.cpp src/app/InstanceBypass.cpp
-    src/app/GiveUpGate.cpp src/app/BugReportGate.cpp)
+    src/app/GiveUpGate.cpp src/app/BugReportGate.cpp src/menu/PauseMenuButton.cpp)
 target_link_libraries(HadesOnline PRIVATE ho_core ho_coop ho_detours)
 
 # Native self-test (no game needed); binds the shim to a real Lua 5.2.

@@ -422,3 +422,19 @@ New: settings (Online page, Saved Games\Hades\HadesOnline\settings.txt; host's r
 Review of SyncRoom (11 findings): SurfaceKillHero (end of an escape) no longer turns into the down rule; a downed host no longer stops its encounter's spawns / timers; down outside a fight stands up after 3 s; guests still loading count as up for 20 s; main menu clears the down state; a failed follow asks again; no double follow while the host loads; the God gauge resets per room on guests; an open boon menu is closed before a follow. Not changed: a rejoining guest gets the host's hero copy (#4), a guest's own House scenes can load a map (#11).
 
 Tests: Hades fight (jump), 6-room and 4-room runs with 3 games, revive by a real E hold, settings sync (host +25% -> guests), Online page settings click (file written); 0 Lua errors.
+
+## 0.6.7 (2026-12-14): the user's second 3-game test (host by hand, two bots)
+
+| Report / finding | Cause | Change | Tested |
+|---|---|---|---|
+| "Corrupt" message, player 2 left | the dev bot's ModRequire call inside a running thread failed ("attempt to call a string value"); the engine's script-crash path showed the save message and went to the main menu | the bot loads SyncParty once at file load | - |
+| Player 3 saw no boss (and no enemies) in Styx | GameState.ActiveMutators held a string on that guest: every SetupEnemyObject failed (RoomManager.lua:3190); the failed setup then destroyed the map's own Hades unit for good | non-table entries removed and logged at every follow; a map unit is never destroyed for a failed setup | - |
+| Both after the same run transfer | 0.6.6's wait for the host's entrance ran after CurrentRun was replaced (the old map ran on with the new run) | the wait is before anything changes | 0 errors in 3 runs |
+| Theseus: guests' hits stopped counting | this PC's copy of the boss's scripts made the mirror invulnerable in the engine (hits dealt 0, Damage never called) | boss mirrors kept vulnerable on guests (the host's boss decides) | - |
+| Thanatos hits failed on a guest (MaxHealth nil) | 0.6.6's lifted invulnerability on a unit without health | never for units without health; bots skip them | - |
+| The host waited 60 s for a crashed player's reward / kept it 3.5 min | a silent player counted as present | silent players skipped in the reward wait; the hold (below) | - |
+| Settings in the ESC menu | - | native button on sgg::PauseScreen (native/src/menu/PauseMenuButton.cpp) closes the pause menu and opens a game Lua screen; a MainMenuAPI screen opened over the pause menu crashed the engine (HadesMainMenuApiLib) | button, page, click, change: no crash |
+| Disconnect: hold and rejoin | - | host holds (simulation 0.005) up to reconnectWait s for a lost / silent player; the guest stashes its own hero and gets it back on a rejoin into the same escape (run token; forced RoomRequest) | drop in room 2: hold, rejoin after 9 s, own hero back, hold over |
+| Stats | - | damage total / share / room / DPS (window: setting) per player in the list; summary back in the House; bosses by DPS | summary on host and the rejoined guest; list checked on screen |
+
+Not changed: a guest whose game crashes is "stalled" until the host's hold ends (then dropped); pressing ESC on the in-game settings screen opens the pause menu first.

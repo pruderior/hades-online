@@ -120,6 +120,12 @@ SyncParty.DoorText = DoorText
 local PANEL_X = 1890
 local PANEL_Y = 62
 local ROW_H = 58         -- 0.6.6: name line + health bar per player
+local ROW_H_STATS = 96   -- 0.6.7: + damage bar (total, share) + this room's damage and DPS
+local DMG_DY = 54        -- the damage bar under the health bar
+local STATS_DY = 76      -- the room / DPS line under it
+local COLOR_DMG = { 240, 150, 40, 255 }
+local function MeterOn() return Settings.Get("damageMeter") == 1 end
+local function RowHeight() return MeterOn() and ROW_H_STATS or ROW_H end
 local BAR_W = 236        -- the bar's width on screen (EnemyHealthBar art scaled)
 local BAR_SCALE = 2.0
 local BAR_DY = 27        -- the bar under the name line
@@ -153,9 +159,6 @@ local function PlayerLine(id)
 	local text = string.format("P%d %s%s", id, name, me and " *" or "")
 	if down then text = text .. " (down)" elseif paused then text = text .. " (paused)" end
 	if tonumber(lives) then text = text .. string.format("   {!Icons.ExtraChance}%d", tonumber(lives)) end
-	local tp = SyncParty.Teamplay
-	local share = tp and tp.DamageShare and Settings.Get("damageMeter") == 1 and tp.DamageShare(id) or nil
-	if share then text = text .. string.format("   %d%%", share) end
 	local color = me and COLOR_ME or COLOR_OK
 	if down then color = COLOR_DOWN
 	elseif hp and mhp and mhp > 0 and hp / mhp <= 0.3 then color = COLOR_LOW end
@@ -168,11 +171,20 @@ local function DestroyPanel()
 	local panel = state.panel
 	state.panel = nil
 	if not panel then return end
-	for _, r in ipairs(panel.rows) do pcall(Destroy, { Ids = { r.name, r.vote, r.back, r.fill, r.hp } }) end
+	for _, r in ipairs(panel.rows) do
+		pcall(Destroy, { Ids = { r.name, r.vote, r.back, r.fill, r.hp, r.dBack, r.dFill, r.dText, r.stats } })
+	end
+end
+
+-- 0.6.7: numbers with thousands separators
+local function Thousands(n)
+	local s = tostring(math.floor((tonumber(n) or 0) + 0.5))
+	local out = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+	return (out:gsub("^,", ""))
 end
 
 local function NewRow(i)
-	local y = PANEL_Y + (i - 1) * ROW_H
+	local y = PANEL_Y + (i - 1) * RowHeight()
 	local row = {}
 	row.name = CreateScreenObstacle({ Name = "BlankObstacle", Group = "Combat_UI", X = PANEL_X, Y = y })
 	CreateTextBox({ Id = row.name, Text = " ", FontSize = 20, Font = "AlegreyaSansSCBold", Color = COLOR_OK,
@@ -192,6 +204,22 @@ local function NewRow(i)
 	CreateTextBox({ Id = row.hp, Text = " ", FontSize = 15, Font = "AlegreyaSansSCBold", Color = COLOR_OK,
 		ShadowColor = { 0, 0, 0, 240 }, ShadowOffset = { 0, 1 }, ShadowBlur = 0, OutlineThickness = 2,
 		OutlineColor = { 0, 0, 0, 1 }, Justification = "Center", OffsetY = 0 })
+	-- 0.6.7: damage: a bar (share of this escape's damage) with total and share on it, room damage and DPS
+	if MeterOn() then
+		row.dBack = CreateScreenObstacle({ Name = "EnemyHealthBar", Group = "Combat_UI", X = barX, Y = y + DMG_DY })
+		row.dFill = CreateScreenObstacle({ Name = "EnemyHealthBarFill", Group = "Combat_UI", X = barX, Y = y + DMG_DY })
+		SetScaleX({ Ids = { row.dBack, row.dFill }, Fraction = BAR_SCALE })
+		SetScaleY({ Ids = { row.dBack, row.dFill }, Fraction = 1.2 })
+		pcall(SetColor, { Id = row.dFill, Color = COLOR_DMG })
+		row.dText = CreateScreenObstacle({ Name = "BlankObstacle", Group = "Combat_UI", X = barX, Y = y + DMG_DY })
+		CreateTextBox({ Id = row.dText, Text = " ", FontSize = 14, Font = "AlegreyaSansSCBold", Color = COLOR_OK,
+			ShadowColor = { 0, 0, 0, 240 }, ShadowOffset = { 0, 1 }, ShadowBlur = 0, OutlineThickness = 2,
+			OutlineColor = { 0, 0, 0, 1 }, Justification = "Center", OffsetY = 0 })
+		row.stats = CreateScreenObstacle({ Name = "BlankObstacle", Group = "Combat_UI", X = PANEL_X, Y = y + STATS_DY })
+		CreateTextBox({ Id = row.stats, Text = " ", FontSize = 15, Font = "AlegreyaSansSCBold", Color = { 230, 230, 230, 255 },
+			ShadowColor = { 0, 0, 0, 240 }, ShadowOffset = { 0, 1 }, ShadowBlur = 0, OutlineThickness = 2,
+			OutlineColor = { 0, 0, 0, 1 }, Justification = "Right", OffsetY = 0 })
+	end
 	row.text, row.voteText = nil, nil
 	return row
 end
@@ -203,8 +231,10 @@ local function UpdatePanel()
 		DestroyPanel()
 		return
 	end
+	-- the damage meter switched on/off: the rows are built anew (other height)
+	if state.panel and state.panel.meter ~= MeterOn() then DestroyPanel() end
 	if not state.panel then
-		state.panel = { rows = {} }
+		state.panel = { rows = {}, meter = MeterOn() }
 		log("player list on (%d players, map %s)", #ids, tostring(state.map))
 	end
 	local rows = state.panel.rows
@@ -231,6 +261,20 @@ local function UpdatePanel()
 			pcall(SetColor, { Id = row.fill, Color = down and COLOR_BAR_DOWN or (fraction <= 0.3 and COLOR_BAR_LOW or COLOR_BAR) })
 			pcall(ModifyTextBox, { Id = row.hp, Text = down and "down" or hpText, AutoSetDataProperties = false })
 		end
+		if row.dFill then
+			local tp = SyncParty.Teamplay
+			local st = tp and tp.DamageStats and tp.DamageStats(id) or nil
+			local dKey = st and string.format("%d|%d|%d|%d", st.total, st.share, st.room, st.dps) or "-"
+			if row.dKey ~= dKey then
+				row.dKey = dKey
+				pcall(SetAnimationFrameTarget, { Name = "EnemyHealthBarFill", Fraction = 1 - (st and st.share / 100 or 0),
+					DestinationId = row.dFill, Instant = true })
+				pcall(ModifyTextBox, { Id = row.dText, Text = st and string.format("%s  %d%%", Thousands(st.total), st.share) or "0",
+					AutoSetDataProperties = false })
+				pcall(ModifyTextBox, { Id = row.stats, Text = st and string.format("Room %s   DPS %s", Thousands(st.room), Thousands(st.dps))
+					or " ", AutoSetDataProperties = false })
+			end
+		end
 		local voteText = " "
 		if state.doors and not state.chosen then
 			local v = state.votes[id]
@@ -244,7 +288,8 @@ local function UpdatePanel()
 		end
 	end
 	for i = #ids + 1, #rows do
-		pcall(Destroy, { Ids = { rows[i].name, rows[i].vote, rows[i].back, rows[i].fill, rows[i].hp } })
+		pcall(Destroy, { Ids = { rows[i].name, rows[i].vote, rows[i].back, rows[i].fill, rows[i].hp, rows[i].dBack, rows[i].dFill,
+			rows[i].dText, rows[i].stats } })
 		rows[i] = nil
 	end
 	-- hidden while the game hides its own combat HUD (a boss's defeat, a full-screen moment)
@@ -253,7 +298,7 @@ local function UpdatePanel()
 		state.panel.hidden = hide
 		local all = {}
 		for _, r in ipairs(rows) do
-			for _, k in ipairs({ "name", "vote", "back", "fill", "hp" }) do
+			for _, k in ipairs({ "name", "vote", "back", "fill", "hp", "dBack", "dFill", "dText", "stats" }) do
 				if r[k] then all[#all + 1] = r[k] end
 			end
 		end
@@ -831,8 +876,11 @@ local function Install()
 		if IsHost() and InRunRoom() and w and w.map == state.map and currentRoom and currentEncounter == currentRoom.Encounter then
 			local function Missing()
 				local m = {}
+				local players = Session().players
 				for _, id in ipairs(PlayerIds()) do
-					if w.who[id] and not w.taken[id] then m[#m + 1] = id end
+					-- 0.6.7: not a player that stopped answering (its game crashed: the host waited 60 s)
+					local silent = players[id] and players[id].state == "stalled"
+					if w.who[id] and not w.taken[id] and not silent then m[#m + 1] = id end
 				end
 				return m
 			end

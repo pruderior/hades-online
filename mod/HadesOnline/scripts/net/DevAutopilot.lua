@@ -42,6 +42,7 @@
 
 local Online = ModRequire "Online.lua"
 local CoopPlayers = ModRequire "../coop/CoopPlayers.lua"
+local PartyModule = ModRequire "SyncParty.lua" -- 0.6.6: loaded once here (ModRequire inside a running thread failed once: "attempt to call a string value")
 
 local Dev = {}
 
@@ -105,7 +106,10 @@ local D = { room = num(down, "room", 2), delay = num(down, "delay", 6), done = n
 	hold = num(down, "hold", -1),
 	-- 0.6.6: "revive=1": when another player is down, stop fighting and stand next to its puppet
 	-- (the revive itself: a real Interact hold, hd.ps1 "hold E 3600")
-	revive = num(down, "revive", 0) == 1 }
+	revive = num(down, "revive", 0) == 1,
+	-- 0.6.7: "drop=N": in this PC's N-th run room, 12 s after the load, close the connection without a
+	-- goodbye (a dropped connection; with "rejoin=1" the game joins again by itself from the menu)
+	drop = num(down, "drop", -1) }
 local GOD_FLAG = "HadesOnlineDevGod"
 local RUNS_STASH = "HadesOnline.devAutopilotRuns"
 
@@ -227,7 +231,7 @@ local function Nearest(pool, from)
 	for _, e in pairs(pool or {}) do
 		if type(e) == "table" and not e.IsDead and e.ObjectId and not tostring(e.Name):find("Breakable", 1, true)
 			and e.DamageType ~= "Neutral" and (pool ~= ActiveEnemies or e.RequiredKill or e.HadesOnlineMirror)
-			and not e.IsAlly and not e.AlwaysTraitor then
+			and not e.IsAlly and not e.AlwaysTraitor and type(e.MaxHealth) == "number" then
 			local ok, d = pcall(GetDistance, { Id = from, DestinationId = e.ObjectId })
 			if ok and type(d) == "number" and (not bestD or d < bestD) then best, bestD = e, d end
 		end
@@ -512,7 +516,7 @@ local function RunRoom(gen, map)
 				and not (P.jump and best.Room and best.Room.Name == P.jump) then
 				st.rerolls = (st.rerolls or 0) + 1
 				wait(3)
-				local Party = ModRequire "SyncParty.lua"
+				local Party = PartyModule
 				local target
 				for pid, v in pairs(Party.state.votes or {}) do
 					if pid ~= 1 and OfferedExitDoors[v] then target = OfferedExitDoors[v] break end
@@ -597,6 +601,16 @@ local function OnMap(map)
 	st.gen = st.gen + 1
 	local gen = st.gen
 	if IsRunRoom(map) and Online.Session.role == "guest" then st.guestRunRooms = (st.guestRunRooms or 0) + 1 end
+	if D.drop > 0 and IsRunRoom(map) and Online.Session.role == "guest" and (st.guestRunRooms or 0) == D.drop
+		and not OnlineUnstash("HadesOnline.devDropped") then
+		thread(function()
+			wait(12)
+			if not Current(gen) then return end
+			OnlineStash("HadesOnline.devDropped", true)
+			log("%s (guest): drop=%d: closing the connection without a goodbye", map, D.drop)
+			OnlineDisconnect(Online.Session.slot)
+		end)
+	end
 	if st.held and st.held ~= map and not st.heldLogged then
 		st.heldLogged = true
 		thread(function()
@@ -755,7 +769,7 @@ local function OnMap(map)
 	-- 0.6.0 devdown "vote=host|random": the guest takes part in the door vote (SyncParty)
 	if down and D.vote and IsRunRoom(map) and Online.Session.role == "guest" then
 		thread(function()
-			local Party = ModRequire "SyncParty.lua"
+			local Party = PartyModule
 			local t = 0
 			while Current(gen) and t < 600 do
 				local ps = Party.state

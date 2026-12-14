@@ -1,7 +1,7 @@
 # Hades Online
 
 Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290): up to
-4 players, the host makes a room, friends join through Steam. Current version: **0.6.6**
+4 players, the host makes a room, friends join through Steam. Current version: **0.6.7**
 (prerelease). Design: [docs/DESIGN.md](docs/DESIGN.md).
 
 [中文](#中文) · [English](#english)
@@ -11,7 +11,7 @@ Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290):
 ## 中文
 
 Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他人通过 Steam 好友加入。当前版本
-**0.6.6**（预发布）。
+**0.6.7**（预发布）。
 
 ### 能做什么
 
@@ -29,17 +29,22 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
   都有自己的一份，从自己的选项里选（按自己已有的祝福抽取）。冥币和卡戎的商店也是每人一
   份：各有各的钱包、商店、许愿井和净化池。暗黑、宝石、钥匙、花蜜只归主机。
 - **右上角玩家列表**：每个人的名字、血条和血量数字（自己那行金色带 *）、剩余的死亡抗拒
-  次数、伤害占比（这次逃脱里每人打出的伤害百分比，可在设置里关掉），倒地/暂停会注明，开门时
-  显示每个人投的门。别的玩家头顶还有名字和血条。
+  次数；下面是伤害条（这次逃脱的总伤害和占比）、本房间伤害和 DPS（可在设置里关掉）。倒地/
+  暂停会注明，开门时显示每个人投的门。别的玩家头顶还有名字和血条。逃脱结束回到冥王殿时显示
+  赛后总结：每人总伤害、占比、最高 DPS、倒地和救人次数。
 - **Boss**：每个人都能看到 Boss、它的对话（主机关掉时所有人一起关）和被打败的画面。Boss 优先
-  攻击最近 8 秒伤害最高的玩家；普通敌人还是打最近的玩家。
+  攻击 DPS 最高的玩家（统计最近 10 秒，可在设置里改），一直被追的人不输出时 Boss 会转去打输出
+  最高的人；普通敌人还是打最近的玩家。
+- **掉线**：逃脱中有人掉线或游戏没有响应，主机让游戏暂停（几乎停住）等他重连，最多 120 秒
+  （可在设置里改或关掉）；掉线的人重新加入同一次逃脱时拿回自己的英雄（祝福、血量等）。
 - **倒地**：血量归零（死亡抗拒用完）时倒地而不是死亡，本房间战斗结束时以一半血量站起来（战斗之外倒地 3 秒后就站起来）；
   所有人都倒地，这次逃脱对所有人结束。主机倒地也一样，游戏不会结束。
 - **救人**：走到倒地的队友旁边，按住 **E**（交互键，手柄也行）3 秒，队友以 10 点血站起来
   （时间和血量可在设置里改）。
-- **多人设置**：主菜单 → Online 页面右侧「Multiplayer settings」，点一下切换数值：敌人血量 /
-  敌人伤害每多一人加多少、救人按住几秒、救起来多少血、伤害占比开关。规则以主机的为准（客机
-  显示主机的设置），保存在 `Saved Games\Hades\HadesOnline\settings.txt`。
+- **多人设置**：游戏中按 ESC → 「Multiplayer settings」，或主菜单 → Online 页面右侧，点一下
+  切换数值：敌人血量 / 敌人伤害每多一人加多少、救人按住几秒、救起来多少血、伤害统计开关、
+  DPS 统计秒数、掉线等待时间。规则以主机的为准（客机显示主机的设置），保存在
+  `Saved Games\Hades\HadesOnline\settings.txt`。
 - **手柄**：键盘鼠标和手柄都能用，和单机一样自动切换。
 - **离开**：任何人可以随时退出；主机退出或回到主菜单时，客机会收到提示并回到主菜单。
 
@@ -70,7 +75,7 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
 ## English
 
 Online co-op for Hades, up to 4 players: the host makes a room, friends join through Steam.
-Current version **0.6.6** (prerelease).
+Current version **0.6.7** (prerelease).
 
 ### What it does
 
@@ -93,20 +98,26 @@ Current version **0.6.6** (prerelease).
   per player too (own purse, shop, well and purging pool). Darkness, gems, keys and nectar
   are the host's.
 - **Player list** at the top right: name, health bar with numbers (yours in gold with *),
-  Death Defiances left, damage share (each player's percentage of this escape's damage; a
-  setting), down/paused, and each player's door vote. Name and health bar above the other
-  heroes too.
+  Death Defiances left; under it a damage bar (this escape's total and share), this room's
+  damage and DPS (a setting); down/paused, and each player's door vote. Name and health bar
+  above the other heroes too. Back in the House after an escape: a summary (each player's
+  damage, share, peak DPS, times down, revives).
 - **Bosses**: everybody sees the boss, its dialogue (closed for everybody when the host closes
-  it) and its defeat. A boss goes for the player with the most damage in the last 8 s; the
-  other enemies keep going for the nearest player.
+  it) and its defeat. A boss goes for the player with the highest DPS (last 10 s, a setting),
+  so a chased player who stops attacking loses it; the other enemies keep going for the
+  nearest player.
+- **Dropped players**: when a player loses the connection or stops answering during an
+  escape, the host holds the game (nearly stopped) for up to 120 s (a setting, or off) until
+  they are back; joining the same escape again gives them their own hero back.
 - **Down, not dead** while another player is up; everybody stands up with half health when the
   room's fight ends (down outside a fight: after 3 s); when everybody is down, the escape is over for all.
   The same for the host: its fall does not end the game.
 - **Revive**: stand next to a downed player and hold **E** (Interact, also on a pad) for 3 s:
   they stand up with 10 health (time and health are settings).
-- **Multiplayer settings**: main menu -> Online page, right column "Multiplayer settings";
-  click to change: enemy health / enemy damage per extra player, revive hold time, revive
-  health, damage share on/off. The host's rules apply (guests see them), saved in
+- **Multiplayer settings**: in a game ESC -> "Multiplayer settings", or main menu -> Online
+  page, right column; click to change: enemy health / enemy damage per extra player, revive
+  hold time, revive health, damage stats on/off, DPS window, the hold for dropped players.
+  The host's rules apply (guests see them), saved in
   `Saved Games\Hades\HadesOnline\settings.txt`.
 - **Gamepad**: keyboard/mouse and a gamepad both work, switching as in single player.
 - **Leaving**: anybody can quit at any time; when the host quits or goes back to its main menu,

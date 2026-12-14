@@ -526,10 +526,12 @@ local function MakeMirror(d)
 		return nil
 	end
 	local unit
+	local mapUnit = false
 	if d.id then
 		local ok, name = pcall(GetName, { Id = d.id, CheckInactive = true })
 		if ok and name ~= nil and name ~= "" then
 			unit = d.id
+			mapUnit = true
 			pcall(Activate, { Id = unit, DoPresentation = d.act and not d.sy })
 		else
 			-- the map's unit is gone on this PC (GetName gives "" for a destroyed unit): a new one
@@ -577,8 +579,13 @@ local function MakeMirror(d)
 	if not ok then
 		log("guest: SetupEnemyObject for mirror %d %s failed: %s", d.n, tostring(d.nm), tostring(err))
 		Count("spawnFailed")
-		pcall(Destroy, { Id = unit })
-		return nil
+		-- 0.6.7: a unit of the map itself (a boss) is never destroyed for this: the mirror takes it as it is
+		-- (seen: Hades' own unit went on a failed setup, every later spawn failed too, no Hades on that PC)
+		if not mapUnit then
+			pcall(Destroy, { Id = unit })
+			return nil
+		end
+		log("guest: mirror %d %s keeps the map's unit %s although its setup failed", d.n, tostring(d.nm), tostring(unit))
 	end
 	if d.w then pcall(EquipWeapon, { Name = d.w, DestinationId = unit }) end
 	if d.spd then
@@ -981,6 +988,10 @@ local function GuestTick(t)
 			-- dialogue ("..." over it, usable). The host's boss is not: never on a mirror.
 			if m.e.IsBoss and m.e.ObjectId and now - (m.vulnAt or 0) >= 1000 then
 				m.vulnAt = now
+				-- 0.6.7: this PC's copy of the boss's scripts made the mirror invulnerable in the engine (seen
+				-- in the Theseus fight: from then on every own hit dealt 0 here and none reached the host).
+				-- The host's boss decides about every hit (its Damage refuses one while it is invulnerable).
+				pcall(SetVulnerable, { Id = m.e.ObjectId })
 				do
 					m.e.NextInteractLines = nil
 					pcall(UseableOff, { Id = m.e.ObjectId })
@@ -1393,8 +1404,10 @@ local function Install()
 			-- the fight started (the game's Damage returned at the flags, nothing was sent).
 			local flags, pflags = victim.InvulnerableFlags, victim.PersistentInvulnerableFlags
 			local engineInv = triggerArgs.IsInvulnerable
-			local lifted = (type(flags) == "table" and next(flags) ~= nil) or (type(pflags) == "table" and next(pflags) ~= nil)
-				or engineInv and true or false
+			-- (never for a unit without health, e.g. Thanatos in the field: the game's Damage fails on it)
+			local lifted = type(victim.MaxHealth) == "number" and type(victim.Health) == "number"
+				and ((type(flags) == "table" and next(flags) ~= nil) or (type(pflags) == "table" and next(pflags) ~= nil)
+				or engineInv and true or false)
 			if lifted then
 				Count("mirrorFlagsLifted")
 				triggerArgs.IsInvulnerable = nil

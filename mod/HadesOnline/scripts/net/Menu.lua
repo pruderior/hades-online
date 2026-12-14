@@ -593,6 +593,132 @@ function Menu.OpenPage(name)
 	OnlineLog("[menu] Online page opened (" .. tostring(name) .. "), dev switch: " .. tostring(dev))
 end
 
+-- 0.6.7: the multiplayer settings during a game: the ESC menu's "Multiplayer settings" button (native,
+-- native/src/menu/PauseMenuButton.cpp) calls OnlinePauseMenuSettings while OnlinePauseMenuEnabled is true (an online session).
+-- A guest sees the host's rules; it can change only its own damage meter.
+function Menu.OpenSettingsPage()
+	if Menu.settingsPage then return end
+	local menu = CreateMenuScreen()
+	menu:CreateBack(0.8)
+	menu:CreateBackground("")
+	menu:CreateTitleText()
+	menu:SetLowerInputBlock(true)
+	local page = { menu = menu, btns = {}, texts = {} }
+	local function Refresh()
+		local s = Online.Session
+		local guest = s.role == "guest" and s:IsConnected()
+		for i, key in ipairs(Settings.ORDER) do
+			local text = Settings.Label(key)
+			if guest and key ~= "damageMeter" then text = text .. " (host)" end
+			if page.texts[i] ~= text and page.btns[i] then
+				page.texts[i] = text
+				page.btns[i]:SetText(text)
+			end
+		end
+	end
+	menu:CreateCancelButton(function()
+		Menu.settingsPage = nil
+		menu:ExitScreen()
+	end)
+	local title = CreateGUIComponentTextBox(menu)
+	menu:AddReflection("mSettingsTitleText", title)
+	for i, key in ipairs(Settings.ORDER) do
+		local b = CreateGUIComponentButton(menu)
+		b:AddActivationHandler(function()
+			local s = Online.Session
+			if key ~= "damageMeter" and s.role == "guest" and s:IsConnected() then return end
+			local v = Settings.Cycle(key)
+			OnlineLog("[menu] in-game setting " .. key .. " -> " .. tostring(v))
+			Refresh()
+		end)
+		menu:AddReflection("mSetting" .. i .. "Button", b)
+		page.btns[i] = b
+	end
+	menu:LoadDefenitions("../Mods/HadesOnline/scripts/net/OnlineSettingsScreen.sjson")
+	title:SetText("Multiplayer settings")
+	Menu.settingsPage = page
+	Refresh()
+	OnlineLog("[menu] in-game multiplayer settings opened")
+end
+
+-- 0.6.7: in a game the settings are a plain game Lua screen (as the game's SeedControlScreen): a MainMenuAPI
+-- menu screen (Menu.OpenSettingsPage) opened over the pause menu crashed the engine.
+local function GameSettingLabel(key)
+	local s = Online.Session
+	local text = Settings.Label(key)
+	if s.role == "guest" and s:IsConnected() and key ~= "damageMeter" then text = text .. " (host)" end
+	return text
+end
+
+function HadesOnlineSettingPress(screen, button)
+	local key = button and button.SettingKey
+	if not key then return end
+	local s = Online.Session
+	if key ~= "damageMeter" and s.role == "guest" and s:IsConnected() then return end
+	local v = Settings.Cycle(key)
+	OnlineLog("[menu] in-game setting " .. key .. " -> " .. tostring(v))
+	pcall(ModifyTextBox, { Id = button.Id, Text = GameSettingLabel(key), AutoSetDataProperties = false })
+end
+
+function HadesOnlineSettingsClose(screen, button)
+	DisableShopGamepadCursor()
+	PlaySound({ Name = "/SFX/Menu Sounds/FatedListClose" })
+	CloseScreen(GetAllIds(screen.Components), 0.1)
+	UnfreezePlayerUnit()
+	screen.KeepOpen = false
+	OnScreenClosed({ Flag = screen.Name })
+	Menu.gameSettings = nil
+	OnlineLog("[menu] in-game multiplayer settings closed")
+end
+
+function Menu.OpenGameSettings()
+	if Menu.gameSettings then return end
+	local screen = { Name = "HadesOnlineSettings", Components = {} }
+	Menu.gameSettings = screen
+	local c = screen.Components
+	OnScreenOpened({ Flag = screen.Name, PersistCombatUI = true })
+	FreezePlayerUnit()
+	EnableShopGamepadCursor()
+	c.ShopBackgroundDim = CreateScreenComponent({ Name = "rectangle01", Group = "Combat_Menu" })
+	c.ShopBackground = CreateScreenComponent({ Name = "rectangle01", Group = "Combat_Menu" })
+	SetAnimation({ DestinationId = c.ShopBackground.Id, Name = "QuestLogBackground_In", OffsetY = 30 })
+	SetScale({ Id = c.ShopBackgroundDim.Id, Fraction = 4 })
+	SetColor({ Id = c.ShopBackgroundDim.Id, Color = { 0.090, 0.055, 0.157, 0.8 } })
+	PlaySound({ Name = "/SFX/Menu Sounds/FatedListOpen" })
+	CreateTextBox({ Id = c.ShopBackground.Id, Text = "Multiplayer settings", FontSize = 34, OffsetX = 0, OffsetY = -400,
+		Color = Color.White, Font = "SpectralSCLightTitling", ShadowBlur = 0, ShadowColor = { 0, 0, 0, 1 },
+		ShadowOffset = { 0, 2 }, Justification = "Center" })
+	for i, key in ipairs(Settings.ORDER) do
+		local b = CreateScreenComponent({ Name = "ButtonDefault", Scale = 1.0, Group = "Combat_Menu", X = 960, Y = 250 + i * 80 })
+		SetScaleX({ Id = b.Id, Fraction = 2.2 })
+		b.OnPressedFunctionName = "HadesOnlineSettingPress"
+		b.SettingKey = key
+		c["Setting" .. i] = b
+		CreateTextBox({ Id = b.Id, Text = GameSettingLabel(key), OffsetX = 0, OffsetY = 0, FontSize = 22, Color = Color.White,
+			Font = "AlegreyaSansSCRegular", ShadowBlur = 0, ShadowColor = { 0, 0, 0, 1 }, ShadowOffset = { 0, 2 },
+			Justification = "Center", DataProperties = { OpacityWithOwner = true } })
+	end
+	c.CloseButton = CreateScreenComponent({ Name = "ButtonClose", Scale = 0.7, Group = "Combat_Menu" })
+	Attach({ Id = c.CloseButton.Id, DestinationId = c.ShopBackground.Id, OffsetX = -6, OffsetY = 456 })
+	c.CloseButton.OnPressedFunctionName = "HadesOnlineSettingsClose"
+	c.CloseButton.ControlHotkey = "Cancel"
+	screen.KeepOpen = true
+	OnlineLog("[menu] in-game multiplayer settings opened")
+	HandleScreenInput(screen)
+end
+
+function OnlinePauseMenuSettings()
+	-- the native button closed the pause menu first; the screen waits for input in its own thread
+	thread(function()
+		wait(0.25)
+		local ok, err = pcall(Menu.OpenGameSettings)
+		if not ok then
+			Menu.gameSettings = nil
+			OnlineLog("[menu] in-game multiplayer settings failed: " .. tostring(err))
+		end
+	end)
+end
+
 MainMenuAPIAddGamemode(GAMEMODE_NAME, Menu.OpenPage)
 OnlineLog("[menu] gamemode '" .. GAMEMODE_NAME .. "' registered with MainMenuAPIAddGamemode")
 
@@ -639,6 +765,21 @@ Online.Ticker.Add("menu: host gone", function()
 	OnlineLog(string.format("[menu] back at the main menu after '%s' (%s); session %s: opening the Online page",
 		tostring(hg and hg.text), tostring(hg and hg.why), tostring(Online.Session.state)))
 	if not Menu.screen then Menu.OpenPage("the host left") end
+	-- dev (devdown.flag "rejoin=1", one-PC tests): join the same host again by itself
+	local dd = OnlineFlag("devdown")
+	if dd and dd:find("rejoin=1") then
+		Menu.devRejoinAt = OnlineTimeMs() + 4000
+		OnlineLog("[menu] dev rejoin=1: Join in 4 s")
+	end
+end)
+
+Online.Ticker.Add("menu: dev rejoin", function()
+	if not Menu.devRejoinAt or OnlineTimeMs() < Menu.devRejoinAt then return end
+	Menu.devRejoinAt = nil
+	if Menu.screen and Menu.PressJoinIp and Menu.Mode(Online.Session) == "idle" then
+		OnlineLog("[menu] dev rejoin=1: pressing Join")
+		Menu.PressJoinIp()
+	end
 end)
 
 -- Dev switch steamtest.flag: the one-PC Steam self-test at the main menu.

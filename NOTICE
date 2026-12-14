@@ -18,6 +18,10 @@ This project builds on and redistributes the following third-party work:
   original copyright headers (changes are marked "HadesOnline:"):
     - native/src/coop/ (from HadesCoopMod game/src)
     - mod/HadesOnline/scripts/coop/ (from HadesCoopMod game/scripts)
+  native/src/menu/PauseMenuButton.cpp follows the approach of HadesMainMenuAPI
+  module/src (MainMenuHandler.cpp, HookedClassFactory.h, interface/*.h): a
+  button added to an engine menu screen with the engine's own allocator,
+  constructor and container functions (details in the file header).
   native/ includes HadesModApi.h from HadesModLoader. The loader DLLs and
   HadesMainMenuAPI are redistributed unmodified in release packages.
 

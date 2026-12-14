@@ -317,6 +317,19 @@ function Session:RemotePlayerIds()
 	return out
 end
 
+-- 0.6.7 host: end one player's connection (one that stopped answering: it can join again)
+function Session:DropPlayer(id, why)
+	if self.role ~= "host" then return false end
+	for peer, p in pairs(self.peers) do
+		if p.playerId == id and p.state == "Connected" then
+			log(self, "player %d dropped by the host (%s)", id, tostring(why))
+			OnlineDisconnectPeer(self.slot, peer)
+			return true
+		end
+	end
+	return false
+end
+
 function Session:PlayerCount()
 	local n = 0
 	for _, p in pairs(self.players) do

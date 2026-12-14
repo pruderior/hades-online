@@ -140,11 +140,15 @@ What this version ({VERSION}) does and does NOT do
     player's vote.
   * Revive: stand next to a downed player and hold E (Interact; a pad works too)
     for 3 s: they stand up with 10 health.
-  * Multiplayer settings: Online page, right column. Click to change: enemy
-    health / damage per extra player, revive hold time and health, damage
-    share on/off. The host's rules apply. Saved in
+  * Multiplayer settings: in a game ESC -> "Multiplayer settings", or the
+    Online page, right column. Click to change: enemy health / damage per
+    extra player, revive hold time and health, damage stats on/off, DPS
+    window, the hold for dropped players. The host's rules apply. Saved in
     Saved Games\Hades\HadesOnline\settings.txt.
-  * A boss goes for the player with the most damage in the last 8 s.
+  * A boss goes for the player with the highest DPS (last 10 s).
+  * A player who drops out during an escape: the game holds up to 120 s for
+    them; joining the same escape again gives them their own hero back.
+  * Back in the House after an escape: a summary of everybody's damage.
   * Keyboard/mouse and a gamepad both work.
   * Room rewards are PER PLAYER: a boon, Pom of Power, Daedalus hammer, Hermes,
     Chaos or Centaur heart appears for every player, and each player picks from
@@ -291,10 +295,13 @@ Logs (please send these back after a test)
     剩余死亡抗拒、这次逃脱的伤害占比（可在设置里关），倒地/暂停会注明，门打开时
     显示每个人投的门。
   * 救人：走到倒地的队友旁边按住 E（交互键，手柄也行）3 秒，队友以 10 点血站起来。
-  * 多人设置：Online 页面右侧，点一下切换：敌人血量/伤害每多一人加多少、救人按住
-    时间和血量、伤害占比开关。以主机的设置为准，保存在
+  * 多人设置：游戏中按 ESC →「Multiplayer settings」，或 Online 页面右侧，点一下
+    切换：敌人血量/伤害每多一人加多少、救人按住时间和血量、伤害统计开关、DPS 统计
+    秒数、掉线等待时间。以主机的设置为准，保存在
     Saved Games\Hades\HadesOnline\settings.txt。
-  * Boss 优先攻击最近 8 秒伤害最高的玩家。
+  * Boss 优先攻击 DPS 最高的玩家（最近 10 秒）。
+  * 逃脱中有人掉线：游戏暂停最多 120 秒等他；重新加入同一次逃脱会拿回自己的英雄。
+  * 逃脱结束回到冥王殿时显示每个人的伤害总结。
   * 键盘鼠标和手柄都能用。
   * 房间奖励每人一份：祝福、力量石榴、代达罗斯之锤、赫尔墨斯、混沌、半人马之心，
     每个玩家都有自己的一份，从自己的选项里选（按自己已有的祝福抽取）。冥币和卡戎

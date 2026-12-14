@@ -40,6 +40,7 @@
 #include "input/EngineInput.h"
 #include "input/InputModule.h"
 #include "lua/LuaBindings.h"
+#include "menu/PauseMenuButton.h"
 #include "net/CompositeTransport.h"
 #include "net/Slots.h"
 #include "net/SteamApi.h"
@@ -109,6 +110,7 @@ lua_State *gTickState = nullptr;
 bool gNativeTickEnabled = false; // see NativeTick()
 ULONGLONG gLastNativeTick = 0;
 bool gNativeTickLoggedError = false;
+DWORD gLuaThreadId = 0; // thread of the last HadesModLuaCreated (the game thread)
 
 using LuaCloseFn = void(__cdecl *)(lua_State *);
 LuaCloseFn gOrigLuaClose = nullptr;
@@ -172,6 +174,15 @@ void NativeTick() {
         }
     }
     lua_settop(L, top);
+}
+
+// 0.6.7 pause menu button (menu/PauseMenuButton.h): the game's Lua state, only
+// on the thread that created it and only while the lua_close detour can tell us
+// that it was closed (same rule as the native tick).
+lua_State *PauseMenuLuaState() {
+    if (!gOrigLuaClose || !gTickState || GetCurrentThreadId() != gLuaThreadId)
+        return nullptr;
+    return gTickState;
 }
 
 void FrameTick() {
@@ -304,6 +315,8 @@ void FirstLuaStateInit() {
     ho::app::InstallExitHook();
     // M2 stage 1: a guest cannot give up (the host decides when the run ends).
     ho::app::InstallGiveUpGate(&Resolve);
+    // 0.6.7: "Multiplayer settings" in the ESC pause menu while Lua sets OnlinePauseMenuEnabled.
+    ho::menu::InstallPauseMenuButton(&Resolve, &PauseMenuLuaState);
     // M2 (0.6.0 finding): the bug reporter deleted Profile1.v.sav during room loads; not while online / dev.
     ho::app::InstallBugReportGate(&Resolve, [] {
         return ho::app::SessionActive() || ho::app::LuaSessionActive() || ho::dev::SlotGuardActive();
@@ -377,6 +390,7 @@ __declspec(dllexport) void __cdecl HadesModLuaCreated(lua_State *L) {
     });
     CoopContext::GetInstance()->InitLua(L); // Coop* functions (ported from HadesCoopMod)
     gTickState = L;
+    gLuaThreadId = GetCurrentThreadId();
     gNativeTickEnabled = false;
     gNativeTickLoggedError = false;
     ho::Logf("Lua state #%d created (L=%p): Online* and Coop* functions registered", gLuaStateCount,

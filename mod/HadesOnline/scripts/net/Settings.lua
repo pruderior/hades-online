@@ -14,7 +14,9 @@
 --                an enemy's hit on a player is judged on that player's PC)
 --   reviveHold   seconds a player holds Interact next to a downed player
 --   reviveHealth health a revived player stands up with
---   damageMeter  1: each player's share of the damage in the top-right list
+--   damageMeter  1: each player's damage (total, share, this room, DPS) in the top-right list
+--   dpsWindow    seconds the DPS counts (the player list and the bosses' target choice)
+--   reconnectWait seconds the game holds for a player who dropped out or stopped answering (0: never)
 --
 
 local Online = ModRequire "Online.lua"
@@ -25,16 +27,20 @@ local function log(fmt, ...)
 	OnlineLog(string.format("[settings] " .. fmt, ...))
 end
 
-local ORDER = { "enemyHealth", "enemyDamage", "reviveHold", "reviveHealth", "damageMeter" }
+local ORDER = { "enemyHealth", "enemyDamage", "reviveHold", "reviveHealth", "damageMeter", "dpsWindow", "reconnectWait" }
 local CHOICES = {
 	enemyHealth = { 0, 25, 50, 75, 100, 150 },
 	enemyDamage = { 0, 10, 25, 50, 100 },
 	reviveHold = { 1, 2, 3, 5 },
 	reviveHealth = { 10, 25, 50 },
 	damageMeter = { 1, 0 },
+	dpsWindow = { 10, 15, 30, 5 },
+	reconnectWait = { 120, 300, 60, 0 },
 }
-local DEFAULTS = { enemyHealth = 50, enemyDamage = 0, reviveHold = 3, reviveHealth = 10, damageMeter = 1 }
-local SHARED = { enemyHealth = true, enemyDamage = true, reviveHold = true, reviveHealth = true }
+local DEFAULTS = { enemyHealth = 50, enemyDamage = 0, reviveHold = 3, reviveHealth = 10, damageMeter = 1, dpsWindow = 10,
+	reconnectWait = 120 }
+local SHARED = { enemyHealth = true, enemyDamage = true, reviveHold = true, reviveHealth = true, dpsWindow = true,
+	reconnectWait = true }
 
 Settings.ORDER = ORDER
 Settings.local_ = nil   -- this PC's own values
@@ -121,7 +127,11 @@ function Settings.Label(key)
 	if key == "enemyDamage" then return string.format("Enemy damage: +%d%% per extra player", v) end
 	if key == "reviveHold" then return string.format("Revive: hold Interact %d s", v) end
 	if key == "reviveHealth" then return string.format("Revived with %d health", v) end
-	if key == "damageMeter" then return "Damage share in the player list: " .. (v == 1 and "on" or "off") end
+	if key == "damageMeter" then return "Damage stats in the player list: " .. (v == 1 and "on" or "off") end
+	if key == "dpsWindow" then return string.format("DPS: last %d s (bosses chase the top DPS)", v) end
+	if key == "reconnectWait" then
+		return v > 0 and string.format("Dropped player: game holds up to %d s", v) or "Dropped player: no hold"
+	end
 	return key
 end
 

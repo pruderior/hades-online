@@ -82,6 +82,7 @@ local TEXT_BLOCKED = "The host decides when to move on."
 local TEXT_LEAVING = "The host is moving to the next room..."
 local TEXT_MS = 3000
 local DOWNED_BLOCK = "HadesOnlineDowned"
+local MY_HERO_STASH = "HadesOnline.myHero" -- 0.6.7: a guest's own hero while it is out of the escape
 
 local cfg = Online.Config.Room or {}
 local HEALTH_PER_PLAYER = tonumber(cfg.EnemyHealthPerPlayer) or 0.5
@@ -226,6 +227,17 @@ SyncRoom.HeroState = HeroState
 
 ---------------------------------------------------------------- host
 
+-- 0.6.7: one escape's token (the host's run), so a guest who comes back into the same escape gets its
+-- own hero back (MY_HERO_STASH)
+local function RunToken()
+	local run = CurrentRun
+	if type(run) ~= "table" then return nil end
+	if not rawget(run, "HadesOnlineRunToken") then
+		rawset(run, "HadesOnlineRunToken", tostring(math.random(100000000, 999999999)) .. tostring(OnlineTimeMs() % 100000))
+	end
+	return rawget(run, "HadesOnlineRunToken")
+end
+
 local function CaptureForLoadMap(args)
 	if not IsHost() or not CurrentRun or type(OnlineRunCapture) ~= "function" then return end
 	local kind = state.pendingKind or "other"
@@ -238,7 +250,9 @@ local function CaptureForLoadMap(args)
 		return
 	end
 	state.captures = state.captures + 1
+	local rt = RunToken()
 	state.capture = {
+		rt = rt,
 		id = info.id, map = args and args.Name, kind = kind,
 		room = CurrentRun.CurrentRoom and CurrentRun.CurrentRoom.Name or nil,
 		startPoint = NextHeroStartPoint, endPoint = NextHeroEndPoint,
@@ -253,10 +267,12 @@ local function CaptureForLoadMap(args)
 		tostring(state.capture.es), tostring(seed))
 end
 
+
 local function MetaOf(c)
 	return {
 		id = c.id, map = c.map, kind = c.kind, room = c.room, startPoint = c.startPoint, endPoint = c.endPoint,
 		resetBinks = c.resetBinks, resetWeaponBinks = c.resetWeaponBinks, size = c.size, es = c.es, seed = c.seed,
+		rt = c.rt,
 	}
 end
 
@@ -323,7 +339,7 @@ end
 local function OnRoomRequest(d, session, peer)
 	if session.role ~= "host" or type(d.p) ~= "number" or d.p < 2 then return end
 	log("host: player %d asks for the room (it is on %s, the host on %s)", d.p, tostring(d.map), tostring(state.map))
-	if d.map ~= nil and d.map == state.map then
+	if d.map ~= nil and d.map == state.map and not d.force then
 		log("host: player %d is on the host's map already: no run sent (enemy room id only)", d.p)
 		Hook("OnSameMapRequest", peer, d.p)
 		return
@@ -472,6 +488,20 @@ local function DoFollow(meta, run)
 	local hero = MainHero()
 	local before = HeroState(hero)
 	local wasDown = state.downed
+	-- 0.6.6: the host's entrance for this room (RoomStart, sent once its room started) before this PC's
+	-- room starts with it (at most 1.5 s; without it this PC picks one itself, as before). 0.6.7: waited
+	-- for BEFORE anything changes here (in 0.6.6 the old map ran on for that time with the host's new
+	-- run already in CurrentRun: its threads saw a run that did not fit the map)
+	if InRunRoom(meta.map) and meta.id then
+		local waited = 0
+		while not (state.hostStart and state.hostStart.id == meta.id) and waited < 1.5 do
+			wait(0.05)
+			waited = waited + 0.05
+		end
+		log("guest: the host's entrance for %s: %s after %.2f s", tostring(meta.map),
+			(state.hostStart and state.hostStart.id == meta.id) and (tostring(state.hostStart.s) .. "/" .. tostring(state.hostStart.e))
+			or "not here (this PC picks its own)", waited)
+	end
 	log("guest: follow #%d -> map %s [%s] (run %d); before: %s", state.follows + 1, tostring(meta.map),
 		tostring(meta.kind), meta.id or 0, before.text)
 	if state.textId then HideText() end
@@ -509,6 +539,22 @@ local function DoFollow(meta, run)
 	elseif state.downed then
 		StandUp(hero, "the host moved to " .. tostring(meta.map))
 	end
+	-- 0.6.7: back in the escape this PC dropped out of: its own hero again (stashed when the host went
+	-- away), not the copy of the host's hero its save load made
+	if meta.rt and meta.kind ~= "newrun" and meta.kind ~= "death" then
+		state.runToken = meta.rt
+		local st = OnlineUnstash(MY_HERO_STASH)
+		if type(st) == "table" and st.rt == meta.rt and type(st.hero) == "table" and not state.heroRestored then
+			state.heroRestored = true
+			OnlineStash(MY_HERO_STASH, nil)
+			hero = st.hero
+			hero.IsDead = false
+			log("guest: back in the escape it dropped out of (run %s): its own hero again: %s", tostring(meta.rt),
+				HeroState(hero).text)
+		end
+	elseif meta.kind == "newrun" then
+		OnlineStash(MY_HERO_STASH, nil)
+	end
 	local kept = AdoptRun(run, hero)
 	if nextRoom and nextRoom.LocationText and meta.kind ~= "death" and not InHouse(meta.map) then
 		GameState.LocationName = nextRoom.LocationText
@@ -526,18 +572,6 @@ local function DoFollow(meta, run)
 		.. "enemy serial %s, room seed %s", meta.id or 0, tostring(run.CurrentRoom and run.CurrentRoom.Name),
 		run.RoomHistory and #run.RoomHistory or 0, #kept > 0 and table.concat(kept, ",") or "-", tostring(meta.map),
 		tostring(meta.es), tostring(meta.seed))
-	-- 0.6.6: the host's entrance for this room (RoomStart, sent once its room started) before this PC's
-	-- room starts with it (at most 1.5 s; without it this PC picks one itself, as before)
-	if InRunRoom(meta.map) and meta.id then
-		local waited = 0
-		while not (state.hostStart and state.hostStart.id == meta.id) and waited < 1.5 do
-			wait(0.05)
-			waited = waited + 0.05
-		end
-		log("guest: the host's entrance for %s: %s after %.2f s", tostring(meta.map),
-			(state.hostStart and state.hostStart.id == meta.id) and (tostring(state.hostStart.s) .. "/" .. tostring(state.hostStart.e))
-			or "not here (this PC picks its own)", waited)
-	end
 	AddInputBlock({ Name = "MapLoad" })
 	LoadMap({ Name = meta.map, ResetBinks = meta.resetBinks, ResetWeaponBinks = meta.resetWeaponBinks })
 end
@@ -657,6 +691,17 @@ local function OnGuestMapLoaded(map)
 		pcall(RemoveInputBlock, { Name = DOWNED_BLOCK })
 		pcall(SetPlayerVulnerable, DOWNED_BLOCK)
 		Hook("OnGuestMapLoaded", map)
+		-- 0.6.6: seen once on a guest (3 games, Styx): GameState.ActiveMutators held a string, and every
+		-- room start then failed in the game's breakable swaps (RoomManager.lua:3190) and its own shop.
+		-- The game only ever puts tables there: anything else is logged and removed.
+		if type(GameState) == "table" and type(GameState.ActiveMutators) == "table" then
+			for k, v in pairs(GameState.ActiveMutators) do
+				if type(v) ~= "table" then
+					log("guest: GameState.ActiveMutators[%s] = %s (%s) is no mutator: removed", tostring(k), tostring(v), type(v))
+					GameState.ActiveMutators[k] = nil
+				end
+			end
+		end
 		-- 0.6.6: the room's entrance walks this PC's hero to the room's end point and gives the input
 		-- back only once it is there (RoomEntranceHades: "WithinDistance<end point>"). Seen in the Hades
 		-- fight: on the guests it never got there; they stood without input for the whole fight. A few
@@ -682,8 +727,15 @@ local function OnGuestMapLoaded(map)
 	if state.loadedBySave then
 		state.loadedBySave = false
 		if Following() then
-			Session():Send("RoomRequest", { map = map }, true)
-			log("guest: map %s loaded from the host's save: RoomRequest sent", tostring(map))
+			-- 0.6.7: back into the escape this PC dropped out of (its hero stashed, the save's run has the same
+			-- token): the host's room again although this map is the host's, so the follow gives it its own
+			-- hero back (else it played the copy of the host's hero from the save)
+			local st = OnlineUnstash(MY_HERO_STASH)
+			local token = type(CurrentRun) == "table" and rawget(CurrentRun, "HadesOnlineRunToken") or nil
+			local force = type(st) == "table" and token ~= nil and st.rt == token
+			Session():Send("RoomRequest", { map = map, force = force or nil }, true)
+			log("guest: map %s loaded from the host's save: RoomRequest sent%s", tostring(map),
+				force and " (forced: back in the escape it dropped out of, its own hero comes back with the follow)" or "")
 		end
 	end
 end
@@ -1068,6 +1120,12 @@ function SyncRoom.HostGone(why, text)
 	-- "Overlay": above the HUD, menus and full-screen presentations (the room-start portrait hid a Combat_UI text)
 	SyncRoom.ShowText(text .. "\nBack to the main menu...", (SyncRoom.HOST_GONE_MENU_DELAY_S + 5) * 1000, "Overlay")
 	OnlineStash(HOST_GONE_STASH, { text = text, why = why, connected = s:IsConnected() })
+	-- 0.6.7: this PC's hero, kept natively until it joins the same escape again (a dropped connection)
+	if InRunRoom() and state.runToken then
+		local hero = MainHero()
+		local ok, err = pcall(OnlineStash, MY_HERO_STASH, { rt = state.runToken, hero = hero, at = OnlineTimeMs() })
+		log("guest: own hero kept for a return into run %s: %s", tostring(state.runToken), ok and "ok" or tostring(err))
+	end
 	-- the game keeps running in the background / minimised until it is back at the main
 	-- menu (a session that just ended would otherwise pause it before the text and the return)
 	if type(OnlineBackgroundRun) == "function" then OnlineBackgroundRun(true, "the host went away: until the main menu") end
