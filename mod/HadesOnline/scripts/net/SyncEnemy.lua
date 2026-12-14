@@ -977,6 +977,23 @@ local function GuestTick(t)
 				m.moveErr = true
 				log("guest: moving mirror %d failed: %s", n, tostring(err))
 			end
+			-- 0.6.6: a boss with talk lines (e.g. Hades after the ending) became a talking NPC here after its
+			-- dialogue ("..." over it, usable). The host's boss is not: never on a mirror.
+			if m.e.IsBoss and m.e.ObjectId and now - (m.vulnAt or 0) >= 1000 then
+				m.vulnAt = now
+				do
+					m.e.NextInteractLines = nil
+					pcall(UseableOff, { Id = m.e.ObjectId })
+					if StatusAnimations and StatusAnimations.WantsToTalk then
+						pcall(StopStatusAnimation, m.e, StatusAnimations.WantsToTalk)
+					end
+				end
+				if not m.vulnLogged then
+					m.vulnLogged = true
+					log("guest: boss mirror %d %s: never a talking NPC on this PC (the host's boss fights)", n,
+						tostring(m.e.Name))
+				end
+			end
 			-- not in the host's snapshots for long: the host has no such enemy
 			if state.lastSnapAt > 0 and now - m.lastSeen > ORPHAN_REMOVE_MS and now - m.born > ORPHAN_REMOVE_MS then
 				log("guest: mirror %d %s not in the host's snapshots for %d ms: removed (orphan)", n, tostring(m.e.Name),
@@ -1315,6 +1332,21 @@ local function Install()
 		end
 		return base(victim, triggerArgs, ...)
 	end)
+	-- 0.6.6 diagnostics: a guest's own hits on a boss (every hit the engine reports plays its impact sound)
+	Wrap("DoImpactSound", function(base, triggerArgs, ...)
+		if Session().role == "guest" and type(triggerArgs) == "table" and triggerArgs.AttackerTable == CoopPlayers.GetHero(1) then
+			local v = triggerArgs.TriggeredByTable
+			if type(v) == "table" and v.IsBoss then
+				Count("bossImpact")
+				if C("bossImpact", true) <= 8 then
+					log("guest diag: own hit on boss %s (mirror %s, unit %s): amount %s, invulnerable %s, weapon %s", tostring(v.Name),
+						tostring(v.HadesOnlineMirror), tostring(v.ObjectId), tostring(triggerArgs.DamageAmount),
+						tostring(triggerArgs.IsInvulnerable), tostring(triggerArgs.SourceWeapon))
+				end
+			end
+		end
+		return base(triggerArgs, ...)
+	end)
 	-- every PC: puppets' hits count nowhere; guest: own hits on mirrors become EnemyHit
 	Wrap("Damage", function(base, victim, triggerArgs, ...)
 		if type(triggerArgs) ~= "table" or type(victim) ~= "table" then return base(victim, triggerArgs, ...) end
@@ -1355,7 +1387,32 @@ local function Install()
 				return
 			end
 			state.hitCapture = { victim = victim, amount = nil }
+			-- 0.6.6: invulnerability flags on a mirror are this PC's scripts' (the boss's intro, a stage
+			-- transition run here too): whether the hit counts is the host's enemy's business (its Damage
+			-- refuses it while that one is invulnerable). Seen in the Hades fight: no guest hit counted after
+			-- the fight started (the game's Damage returned at the flags, nothing was sent).
+			local flags, pflags = victim.InvulnerableFlags, victim.PersistentInvulnerableFlags
+			local engineInv = triggerArgs.IsInvulnerable
+			local lifted = (type(flags) == "table" and next(flags) ~= nil) or (type(pflags) == "table" and next(pflags) ~= nil)
+				or engineInv and true or false
+			if lifted then
+				Count("mirrorFlagsLifted")
+				triggerArgs.IsInvulnerable = nil
+				if C("mirrorFlagsLifted", true) <= 5 then
+					local names = {}
+					if engineInv then names[#names + 1] = "the engine's (hit IsInvulnerable)" end
+					for k in pairs(flags or {}) do names[#names + 1] = tostring(k) end
+					for k in pairs(pflags or {}) do names[#names + 1] = "persistent " .. tostring(k) end
+					log("guest: mirror %s %s has invulnerability flags here [%s]: the hit goes to the host anyway",
+						tostring(victim.HadesOnlineMirror), tostring(victim.Name), table.concat(names, ","))
+				end
+				victim.InvulnerableFlags, victim.PersistentInvulnerableFlags = {}, nil
+			end
 			local results = { pcall(base, victim, triggerArgs, ...) }
+			if lifted then
+				victim.InvulnerableFlags, victim.PersistentInvulnerableFlags = flags, pflags
+				triggerArgs.IsInvulnerable = engineInv
+			end
 			local cap = state.hitCapture
 			state.hitCapture = nil
 			if not results[1] then

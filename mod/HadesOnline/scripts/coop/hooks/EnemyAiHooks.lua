@@ -30,6 +30,19 @@ end
 ---@private
 ---@param unitId integer
 function EnemyAiHooks.getNearestHero(unitId)
+    -- HadesOnline 0.6.6: a boss goes for the player with the highest DPS (net/Teamplay.lua; nil = nearest)
+    local enemy = ActiveEnemies and ActiveEnemies[unitId]
+    if enemy and enemy.IsBoss and EnemyAiHooks.BossTarget then
+        local ok, hero = pcall(EnemyAiHooks.BossTarget, enemy)
+        if ok and hero then
+            return hero
+        end
+        if not ok and not EnemyAiHooks.bossTargetErr then
+            EnemyAiHooks.bossTargetErr = true
+            OnlineLog("[team] boss target failed: " .. tostring(hero))
+        end
+    end
+
     local nearest
     local distance = 99999
 

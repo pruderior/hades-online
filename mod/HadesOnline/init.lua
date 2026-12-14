@@ -72,6 +72,9 @@ local function Load()
 		-- 0.6.0 (M3 part 1): player list, door vote, per-player room rewards.
 		local SyncParty = ModRequire "scripts/net/SyncParty.lua"
 		SyncParty.Init(SyncRoom, SyncHero)
+		-- 0.6.6: revive, damage count / boss targets by DPS, the multiplayer settings.
+		local Teamplay = ModRequire "scripts/net/Teamplay.lua"
+		Teamplay.Init(SyncRoom, SyncParty)
 		-- Dev switches autopilot.flag / devdown.flag (one-PC tests only).
 		local DevAutopilot = ModRequire "scripts/net/DevAutopilot.lua"
 		DevAutopilot.Init()

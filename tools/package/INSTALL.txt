@@ -134,9 +134,18 @@ What this version ({VERSION}) does and does NOT do
     your own room reward. A downed player does not vote; 2 minutes after the
     first vote the vote closes without the others (a warning 30 s before).
     Guests cannot use the courtyard window or Give Up.
-  * Player list at the top right: every player's name and health (yours in
-    gold with *), "(down)" / "(paused)", and while the doors are open each
+  * Player list at the top right: every player's name, health bar and numbers
+    (yours in gold with *), Death Defiances left, damage share of this escape
+    (a setting), "(down)" / "(paused)", and while the doors are open each
     player's vote.
+  * Revive: stand next to a downed player and hold E (Interact; a pad works too)
+    for 3 s: they stand up with 10 health.
+  * Multiplayer settings: Online page, right column. Click to change: enemy
+    health / damage per extra player, revive hold time and health, damage
+    share on/off. The host's rules apply. Saved in
+    Saved Games\Hades\HadesOnline\settings.txt.
+  * A boss goes for the player with the most damage in the last 8 s.
+  * Keyboard/mouse and a gamepad both work.
   * Room rewards are PER PLAYER: a boon, Pom of Power, Daedalus hammer, Hermes,
     Chaos or Centaur heart appears for every player, and each player picks from
     their own choices (rolled from their own boons). Obols and Charon's shop are
@@ -148,7 +157,8 @@ What this version ({VERSION}) does and does NOT do
   * Bosses: every player sees the boss, its dialogue (closed for everybody when
     the host closes it) and its defeat (banner, last words).
   * A player whose health reaches 0 (Death Defiance used up) goes DOWN instead
-    of dying and stands up with half health when the room's fight ends. When
+    of dying and stands up with half health when the room's fight ends (down
+    outside a fight: after 3 s). When
     every player is down, the escape is over for everybody (back to the House).
   * Each player keeps their own hero: health, weapon, aspect, keepsake, boons.
   * NOT yet: dialogue with characters other than bosses needs the HOST's
@@ -277,8 +287,15 @@ Logs (please send these back after a test)
     所有人都投完后，从所有票里随机抽一票（选同一扇门的人越多越可能），大家一起
     从那扇门走。拿了自己的房间奖励之后才能投票。倒地的玩家不用投；第一票之后 2 分钟
     还没投的人不再等（最后 30 秒有提示）。客机不能用庭院的窗户或「放弃」。
-  * 右上角的玩家列表：每个玩家的名字和血量（自己那行是金色并带 *），倒地/暂停会
-    注明，门打开时显示每个人投的门。
+  * 右上角的玩家列表：每个玩家的名字、血条和血量数字（自己那行是金色并带 *）、
+    剩余死亡抗拒、这次逃脱的伤害占比（可在设置里关），倒地/暂停会注明，门打开时
+    显示每个人投的门。
+  * 救人：走到倒地的队友旁边按住 E（交互键，手柄也行）3 秒，队友以 10 点血站起来。
+  * 多人设置：Online 页面右侧，点一下切换：敌人血量/伤害每多一人加多少、救人按住
+    时间和血量、伤害占比开关。以主机的设置为准，保存在
+    Saved Games\Hades\HadesOnline\settings.txt。
+  * Boss 优先攻击最近 8 秒伤害最高的玩家。
+  * 键盘鼠标和手柄都能用。
   * 房间奖励每人一份：祝福、力量石榴、代达罗斯之锤、赫尔墨斯、混沌、半人马之心，
     每个玩家都有自己的一份，从自己的选项里选（按自己已有的祝福抽取）。冥币和卡戎
     的商店也是每人一份：各有各的钱包、商店、许愿井和净化池。
@@ -289,7 +306,7 @@ Logs (please send these back after a test)
   * Boss：每个玩家都能看到 Boss、它的对话（主机关掉时所有人一起关）和被打败的
     画面（横幅、临终台词）。
   * 玩家血量归零（死亡抗拒用完）时不会死亡，而是倒地，本房间战斗结束时以一半
-    血量站起来。所有玩家都倒地时，这次逃脱对所有人结束（回到冥王殿）。
+    血量站起来（战斗之外倒地 3 秒后就站起来）。所有玩家都倒地时，这次逃脱对所有人结束（回到冥王殿）。
   * 每个玩家保留自己的英雄：血量、武器、形态、信物、祝福。
   * 尚未支持：和 Boss 以外的角色对话需要主机点击，
     客机等待。

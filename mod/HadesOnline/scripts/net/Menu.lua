@@ -22,6 +22,7 @@ local Online = ModRequire "Online.lua"
 local DevLoopback = ModRequire "DevLoopback.lua" -- empty table without loopback.flag
 local SteamJoin = ModRequire "SteamJoin.lua"
 local Session = ModRequire "Session.lua"
+local Settings = ModRequire "Settings.lua" -- 0.6.6: multiplayer settings (right column of the page)
 
 local Menu = {}
 Menu.screen = nil
@@ -37,10 +38,15 @@ end
 local function LocalControl()
 	local isMouseVisible = GetConfigOptionValue { Name = "UseMouse" } or
 		not GetConfigOptionValue { Name = "UseGamepadGlyphs" }
+	-- 0.6.6: the local player keeps its gamepad in keyboard/mouse mode too (before: ControllerId -1, the
+	-- pad did nothing for the whole session); the game swaps between the two as in single player
+	-- (AllowControlHotSwap, CoopControl). The puppets' virtual pads never use this slot.
+	local pad = tonumber(CoopGetPlayerGamepad(1)) or 0
+	if pad < 0 or pad > 3 then pad = 0 end
 	if isMouseVisible then
-		return { Device = "Keyboard", ControllerId = -1 }
+		return { Device = "Keyboard", ControllerId = pad, HotSwap = true }
 	end
-	return { Device = "Gamepad", ControllerId = CoopGetPlayerGamepad(1) }
+	return { Device = "Gamepad", ControllerId = pad, HotSwap = true }
 end
 
 local CloseForLoad -- defined below (guest: close the page and the main menu for the load)
@@ -132,7 +138,7 @@ local function Proceed()
 	-- Decision 12: one virtual pad slot per puppet (coop players 2..4), never the
 	-- local player's pad slot.
 	local localControl = LocalControl()
-	local localPad = localControl.Device == "Gamepad" and tonumber(localControl.ControllerId) or -1
+	local localPad = tonumber(localControl.ControllerId) or -1
 	local slots, busy = Online.ComputePuppetSlots(localPad)
 	Online.SetPuppetSlots(slots)
 	local control = { localControl }
@@ -374,6 +380,22 @@ function Menu.UpdateButtons(s)
 	local changed = SetButton(sc, "host", sc.hostBtn, h)
 	changed = SetButton(sc, "join", sc.joinBtn, j) or changed
 	if changed then OnlineLog(string.format("[menu] buttons: '%s' / '%s' (%s)", h, j, mode)) end
+	-- 0.6.6: the multiplayer settings; a connected guest sees the host's rules (and cannot change them)
+	if sc.settingBtns then
+		local guest = s.role == "guest" and s:IsConnected()
+		for i, key in ipairs(Settings.ORDER) do
+			local b = sc.settingBtns[i]
+			if b then
+				local text = Settings.Label(key)
+				if guest and key ~= "damageMeter" then text = text .. " (host)" end
+				SetButton(sc, "set" .. i, b, text)
+			end
+		end
+		if sc.settingsTitle and not sc.settingsTitleSet then
+			sc.settingsTitleSet = true
+			sc.settingsTitle:SetText("Multiplayer settings")
+		end
+	end
 	local list = {}
 	if mode == "idle" and steam and type(OnlineSteamFriendsHosting) == "function" then
 		if OnlineTimeMs() - (sc.friendsAt or 0) > 1000 then
@@ -533,6 +555,27 @@ function Menu.OpenPage(name)
 		friendBtns[i] = b
 	end
 
+	-- 0.6.6: the multiplayer settings (Settings.lua): each button cycles its value
+	local settingsTitle = CreateGUIComponentTextBox(menu)
+	menu:AddReflection("mSettingsTitleText", settingsTitle)
+	local settingBtns = {}
+	for i, key in ipairs(Settings.ORDER) do
+		local b = CreateGUIComponentButton(menu)
+		b:AddActivationHandler(function()
+			local s = Online.Session
+			if key ~= "damageMeter" and s.role == "guest" and s:IsConnected() then
+				OnlineLog("[menu] setting " .. key .. " pressed on a guest: the host's rule")
+				return
+			end
+			local v = Settings.Cycle(key)
+			OnlineLog("[menu] setting " .. key .. " -> " .. tostring(v))
+			Menu.Tick()
+		end)
+		menu:AddReflection("mSetting" .. i .. "Button", b)
+		settingBtns[i] = b
+	end
+	Settings.Load()
+
 	-- Every component in the definitions file has a reflected component, so the
 	-- dev variant (with TestButton) is a separate file.
 	-- sgg::ScreenData::ReadXml resolves the path against Content\Game\ (Hades.log
@@ -541,7 +584,8 @@ function Menu.OpenPage(name)
 	menu:LoadDefenitions("../Mods/HadesOnline/scripts/net/" .. defs)
 
 	Menu.screen = { menu = menu, status = status, statusLines = statusLines, players = playerBoxes, playerTexts = {}, proceeded = false, lastText = nil,
-		hostBtn = hostBtn, joinBtn = joinBtn, friendBtns = friendBtns, btnTexts = {}, friends = {}, friendsAt = 0 }
+		hostBtn = hostBtn, joinBtn = joinBtn, friendBtns = friendBtns, btnTexts = {}, friends = {}, friendsAt = 0,
+		settingBtns = settingBtns, settingsTitle = settingsTitle }
 	Menu.notice = nil
 	-- A session that is still connected from before (e.g. back from a run) stays;
 	-- an old error is shown until the next Host/Join.
@@ -553,6 +597,9 @@ MainMenuAPIAddGamemode(GAMEMODE_NAME, Menu.OpenPage)
 OnlineLog("[menu] gamemode '" .. GAMEMODE_NAME .. "' registered with MainMenuAPIAddGamemode")
 
 Online.Ticker.Add("menu", Menu.Tick)
+-- 0.6.6: the host's rules reach a guest already at the Online page
+Online.Handlers.Settings = Settings.OnMessage
+Online.Ticker.Add("settings", Settings.Tick)
 SteamJoin.Init(Menu)
 
 -- Arm the unattended menu test in the Lua state that shows the main menu

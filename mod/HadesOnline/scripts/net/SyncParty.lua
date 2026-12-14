@@ -31,6 +31,7 @@ local Online = ModRequire "Online.lua"
 local SyncParty = {}
 local SyncRoom, SyncHero -- set in Init
 local CoopPlayers = ModRequire "../coop/CoopPlayers.lua"
+local Settings = ModRequire "Settings.lua" -- 0.6.6: damage meter on/off
 
 local PER_PLAYER = {
 	Boon = true, StackUpgrade = true, WeaponUpgrade = true, HermesUpgrade = true, TrialUpgrade = true,
@@ -112,12 +113,19 @@ local function DoorText(info)
 	local rt = tostring(info.rt or ""):gsub("RunProgress$", "")
 	return REWARD_TEXT[rt] or (rt ~= "" and rt ~= "nil" and rt) or "Onward"
 end
+SyncParty.DoorText = DoorText
 
 ---------------------------------------------------------------- player list
 
 local PANEL_X = 1890
-local PANEL_Y = 70
-local ROW_H = 30
+local PANEL_Y = 62
+local ROW_H = 58         -- 0.6.6: name line + health bar per player
+local BAR_W = 236        -- the bar's width on screen (EnemyHealthBar art scaled)
+local BAR_SCALE = 2.0
+local BAR_DY = 27        -- the bar under the name line
+local COLOR_BAR = { 70, 200, 90, 255 }
+local COLOR_BAR_LOW = { 230, 170, 40, 255 }
+local COLOR_BAR_DOWN = { 120, 120, 120, 255 }
 local COLOR_ME = { 255, 230, 150, 255 }
 local COLOR_OK = { 255, 255, 255, 255 }
 local COLOR_LOW = { 240, 170, 60, 255 }
@@ -129,31 +137,38 @@ local function PlayerLine(id)
 	local p = s.players[id]
 	local me = id == s.localPlayerId
 	local name = p and p.name or ("Player " .. tostring(id))
-	local hp, mhp, down, paused
+	local hp, mhp, down, paused, lives
 	if me then
 		local hero = CurrentRun and CurrentRun.Hero
 		hp, mhp = hero and hero.Health, hero and hero.MaxHealth
+		lives = hero and TableLength and TableLength(hero.LastStands or {}) or nil
 		-- the hero table says IsDead in the House (the shipped death flow); "down" only means something in a run
 		down = InRunRoom() and ((hero and hero.IsDead) or (SyncRoom and SyncRoom.state and SyncRoom.state.downed)) or false
 	else
 		local ps = SyncHero and SyncHero.state and SyncHero.state.players and SyncHero.state.players[id]
 		local snap = ps and ps.remoteSnap
-		if snap then hp, mhp, down, paused = snap.hp, snap.mhp, InRunRoom() and snap.dead or false, snap.pz end
+		if snap then hp, mhp, down, paused, lives = snap.hp, snap.mhp, InRunRoom() and snap.dead or false, snap.pz, snap.ls end
 	end
-	local hpText = (hp and mhp) and string.format("%d/%d", math.floor(hp + 0.5), math.floor(mhp + 0.5)) or "-"
-	local text = string.format("P%d %s%s  %s", id, name, me and " *" or "", hpText)
+	-- 0.6.6: name, lives (Death Defiance) and damage share on the line; health as a bar with numbers under it
+	local text = string.format("P%d %s%s", id, name, me and " *" or "")
 	if down then text = text .. " (down)" elseif paused then text = text .. " (paused)" end
+	if tonumber(lives) then text = text .. string.format("   {!Icons.ExtraChance}%d", tonumber(lives)) end
+	local tp = SyncParty.Teamplay
+	local share = tp and tp.DamageShare and Settings.Get("damageMeter") == 1 and tp.DamageShare(id) or nil
+	if share then text = text .. string.format("   %d%%", share) end
 	local color = me and COLOR_ME or COLOR_OK
 	if down then color = COLOR_DOWN
 	elseif hp and mhp and mhp > 0 and hp / mhp <= 0.3 then color = COLOR_LOW end
-	return text, color
+	local hpText = (hp and mhp) and string.format("%d/%d", math.floor(hp + 0.5), math.floor(mhp + 0.5)) or "-"
+	local fraction = (hp and mhp and mhp > 0) and math.max(0, math.min(1, hp / mhp)) or 0
+	return text, color, hpText, fraction, down
 end
 
 local function DestroyPanel()
 	local panel = state.panel
 	state.panel = nil
 	if not panel then return end
-	for _, r in ipairs(panel.rows) do pcall(Destroy, { Ids = { r.name, r.vote } }) end
+	for _, r in ipairs(panel.rows) do pcall(Destroy, { Ids = { r.name, r.vote, r.back, r.fill, r.hp } }) end
 end
 
 local function NewRow(i)
@@ -167,6 +182,16 @@ local function NewRow(i)
 	CreateTextBox({ Id = row.vote, Text = " ", FontSize = 18, Font = "AlegreyaSansSCBold", Color = COLOR_VOTE,
 		ShadowColor = { 0, 0, 0, 240 }, ShadowOffset = { 0, 2 }, ShadowBlur = 0, OutlineThickness = 2,
 		OutlineColor = { 0, 0, 0, 1 }, Justification = "Right" })
+	-- 0.6.6: the health bar (the game's enemy bar art) and the numbers on it
+	local barX = PANEL_X - BAR_W / 2
+	row.back = CreateScreenObstacle({ Name = "EnemyHealthBar", Group = "Combat_UI", X = barX, Y = y + BAR_DY })
+	row.fill = CreateScreenObstacle({ Name = "EnemyHealthBarFill", Group = "Combat_UI", X = barX, Y = y + BAR_DY })
+	SetScaleX({ Ids = { row.back, row.fill }, Fraction = BAR_SCALE })
+	SetScaleY({ Ids = { row.back, row.fill }, Fraction = 1.4 })
+	row.hp = CreateScreenObstacle({ Name = "BlankObstacle", Group = "Combat_UI", X = barX, Y = y + BAR_DY })
+	CreateTextBox({ Id = row.hp, Text = " ", FontSize = 15, Font = "AlegreyaSansSCBold", Color = COLOR_OK,
+		ShadowColor = { 0, 0, 0, 240 }, ShadowOffset = { 0, 1 }, ShadowBlur = 0, OutlineThickness = 2,
+		OutlineColor = { 0, 0, 0, 1 }, Justification = "Center", OffsetY = 0 })
 	row.text, row.voteText = nil, nil
 	return row
 end
@@ -193,10 +218,18 @@ local function UpdatePanel()
 			end
 			rows[i], row = r, r
 		end
-		local text, color = PlayerLine(id)
+		local text, color, hpText, fraction, down = PlayerLine(id)
 		if row.text ~= text or row.color ~= color then
 			row.text, row.color = text, color
 			pcall(ModifyTextBox, { Id = row.name, Text = text, Color = color, AutoSetDataProperties = false })
+		end
+		local barKey = string.format("%s|%.3f|%s", hpText, fraction, tostring(down))
+		if row.barKey ~= barKey then
+			row.barKey = barKey
+			pcall(SetAnimationFrameTarget, { Name = "EnemyHealthBarFill", Fraction = 1 - (down and 1 or fraction),
+				DestinationId = row.fill, Instant = true })
+			pcall(SetColor, { Id = row.fill, Color = down and COLOR_BAR_DOWN or (fraction <= 0.3 and COLOR_BAR_LOW or COLOR_BAR) })
+			pcall(ModifyTextBox, { Id = row.hp, Text = down and "down" or hpText, AutoSetDataProperties = false })
 		end
 		local voteText = " "
 		if state.doors and not state.chosen then
@@ -211,7 +244,7 @@ local function UpdatePanel()
 		end
 	end
 	for i = #ids + 1, #rows do
-		pcall(Destroy, { Ids = { rows[i].name, rows[i].vote } })
+		pcall(Destroy, { Ids = { rows[i].name, rows[i].vote, rows[i].back, rows[i].fill, rows[i].hp } })
 		rows[i] = nil
 	end
 	-- hidden while the game hides its own combat HUD (a boss's defeat, a full-screen moment)
@@ -219,7 +252,11 @@ local function UpdatePanel()
 	if hide ~= state.panel.hidden then
 		state.panel.hidden = hide
 		local all = {}
-		for _, r in ipairs(rows) do all[#all + 1] = r.name; all[#all + 1] = r.vote end
+		for _, r in ipairs(rows) do
+			for _, k in ipairs({ "name", "vote", "back", "fill", "hp" }) do
+				if r[k] then all[#all + 1] = r[k] end
+			end
+		end
 		pcall(SetAlpha, { Ids = all, Fraction = hide and 0 or 1, Duration = 0.2 })
 	end
 end
@@ -471,7 +508,8 @@ local function OnDoorReroll(d, session)
 	for pid, v in pairs(state.votes) do
 		if v == info.id then state.votes[pid] = nil end
 	end
-	if state.myVote == info.id then state.myVote = nil end
+	local mine = state.myVote == info.id
+	if mine then state.myVote = nil end
 	local door = SyncParty.LocalDoor(info.id)
 	if not (state.applied and door and info.room and RoomData and RoomData[info.room]) then return end
 	local ok, err = pcall(function()
@@ -480,12 +518,20 @@ local function OnDoorReroll(d, session)
 		door.AdditionalIcons = nil
 		if door.DoorIconId then
 			Destroy({ Id = door.DoorIconId })
-			SetAnimation({ Name = "RoomRewardShatterReRoll", DestinationId = door.DoorIconFront, Scale = 1 })
+			if door.DoorIconFront then
+				RemoveFromGroup({ Name = "Standing", Id = door.DoorIconFront })
+				AddToGroup({ Name = "FX_Standing", Id = door.DoorIconFront, DrawGroup = true })
+				SetAnimation({ Name = "RoomRewardShatterReRoll", DestinationId = door.DoorIconFront, Scale = 1 })
+				StopAnimation({ Names = { "RoomRewardAvailableRareSparkles", "RoomRewardAvailableGlow", "RoomRewardStreaks" },
+					DestinationId = door.DoorIconFront })
+			end
 		end
 		SetupDoorRoom(door, info)
 	end)
 	log("guest: the host rerolled door %s: now %s: %s", tostring(info.id), DoorText(info), ok and "ok" or tostring(err))
-	if SyncRoom and SyncRoom.ShowText then SyncRoom.ShowText("The host rerolled a door: " .. DoorText(info), 2500) end
+	if SyncRoom and SyncRoom.ShowText then
+		SyncRoom.ShowText("The host rerolled a door: " .. DoorText(info) .. (mine and " - your vote was for it: choose again" or ""), 3500)
+	end
 end
 
 local function ApplyDoors(d)

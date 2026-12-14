@@ -149,10 +149,17 @@ function RunHooks.HandleGenericRoom(StartRoomFun, run, currentRoom)
             SetAlpha{ Id = mainHero.ObjectId, Fraction = 1.0, Duration = 1.0 }
         end
 
-        if currentRoom.HeroEndPoint then
+        -- HadesOnline 0.6.6: an online puppet's owner comes in at the room's start point like this PC's
+        -- hero (the same entrance on every PC): the puppet starts there too, not at the end point
+        -- (from there its owner's snapshots slid it back and forth: "drifting" in the doorway)
+        local placeAt = currentRoom.HeroEndPoint
+        if CoopPlayers.OnlinePuppets and currentRoom.HeroStartPoint then
+            placeAt = currentRoom.HeroStartPoint
+        end
+        if placeAt then
             for playerId, hero in CoopPlayers.AdditionalHeroesIterator() do
                 if not hero.IsDead and hero.ObjectId then
-                    Teleport({ Id = hero.ObjectId, DestinationId = currentRoom.HeroEndPoint })
+                    Teleport({ Id = hero.ObjectId, DestinationId = placeAt })
                     if isMainPlayerDead then
                         RemoveInputBlock{ PlayerIndex = playerId, Name = "MoveHeroToRoomPosition" }
                     end

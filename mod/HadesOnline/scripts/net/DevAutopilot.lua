@@ -63,10 +63,17 @@ local P = {
 	-- 0.6.0: the sword unless weapon= says otherwise (a save's bow fights slowly and badly)
 	weapon = pilot and pilot:match("weapon=(%w+)") or "SwordWeapon",
 	downat = num(pilot, "hostdown", -1), alldownat = num(pilot, "alldown", -1),
+	-- 0.6.6: "afterdown=N": KillHero on the host's hero right after the encounter of run room N ended
+	-- (it must stand up after 3 s); "surfacekill=N": the game's SurfaceKillHero 8 s into the encounter
+	-- of run room N (the end of an escape: the shipped death for everybody, no downed rule)
+	afterdown = num(pilot, "afterdown", -1), surfacekill = num(pilot, "surfacekill", -1),
 	-- 0.6.0: "jump=A_Boss01": the first exit door of the run leads straight to that room
 	-- (the game's own CreateRoom + AssignRoomToExitDoor, as its debug key "Force Next Room"
 	-- does); in that room the autopilot never Kill()s (mode kill = stand still there).
 	jump = pilot and pilot:match("jump=([%w_]+)") or nil,
+	-- 0.6.6: "reroll=N": in the first N voted rooms the host rerolls a door (the game's
+	-- AttemptReroll, as Fated Persuasion; a door a guest voted for if any) before its own vote
+	reroll = num(pilot, "reroll", 0),
 }
 if P.weapon == "none" then P.weapon = nil end
 -- 0.6.0 hardening: autopilot "elite=HeavyMeleeElite@2" spawns one elite enemy of that type with
@@ -92,7 +99,13 @@ local D = { room = num(down, "room", 2), delay = num(down, "delay", 6), done = n
 	door = num(down, "door", 0) == 1,
 	-- 0.6.4: "effecttest=1": in a fight, put typical boon status effects on one mirror from this
 	-- PC's hero (ApplyEffectFromWeapon), to check that they reach the host's enemy
-	effecttest = num(down, "effecttest", 0) == 1 }
+	effecttest = num(down, "effecttest", 0) == 1,
+	-- 0.6.6: "hold=N": in this PC's N-th run room open the own boon menu and never choose (the vote
+	-- deadline takes this player along with the menu open); the next map logs its screen / input state
+	hold = num(down, "hold", -1),
+	-- 0.6.6: "revive=1": when another player is down, stop fighting and stand next to its puppet
+	-- (the revive itself: a real Interact hold, hd.ps1 "hold E 3600")
+	revive = num(down, "revive", 0) == 1 }
 local GOD_FLAG = "HadesOnlineDevGod"
 local RUNS_STASH = "HadesOnline.devAutopilotRuns"
 
@@ -261,6 +274,20 @@ local function FightStep(hero, pool, who)
 		fightStats.fires = fightStats.fires + 1
 		if fightStats.fires <= 5 or fightStats.fires % 100 == 0 then
 			log("%s fights: %s at %s %s (fire #%d)", who, w, tostring(target.Name), tostring(target.ObjectId), fightStats.fires)
+			-- 0.6.6 diagnostics (boss fights): why a hit might not count
+			if target.IsBoss then
+				local function Keys(t)
+					local k = {}
+					for n in pairs(type(t) == "table" and t or {}) do k[#k + 1] = tostring(n) end
+					return table.concat(k, ",")
+				end
+				local okD, d = pcall(GetDistance, { Id = hero.ObjectId, DestinationId = target.ObjectId })
+				log("%s fights diag: target flags [%s] persistent [%s] effects [%s] dead %s mirror %s; hero flags [%s] frozen [%s] "
+					.. "Frozen %s input %s; distance %s", who, Keys(target.InvulnerableFlags), Keys(target.PersistentInvulnerableFlags),
+					Keys(target.ActiveEffects), tostring(target.IsDead), tostring(target.HadesOnlineMirror), Keys(hero.InvulnerableFlags),
+					Keys(hero.FreezeInputKeys), tostring(hero.Frozen), tostring(IsInputAllowed and IsInputAllowed({})),
+					okD and string.format("%.0f", d or -1) or "?")
+			end
 		end
 	end
 	return target
@@ -405,6 +432,21 @@ local function RunRoom(gen, map)
 				KillHero(hero, {})
 			end
 		end
+		if P.surfacekill == st.roomsInRun and enc and enc.InProgress and not st.surfaceDone and t >= 8 then
+			st.surfaceDone = true
+			log("%s: room %d: SurfaceKillHero (surfacekill)", map, st.roomsInRun)
+			thread(SurfaceKillHero, nil, {})
+		end
+		if P.afterdown == st.roomsInRun and enc and enc.Completed and not st.afterDone then
+			st.afterDone = true
+			local hero = CurrentRun.Hero
+			log("%s: room %d: the encounter is over: health %s -> 0, KillHero on the host's hero (afterdown)", map,
+				st.roomsInRun, tostring(hero.Health))
+			hero.Health = 0
+			KillHero(hero, {})
+			wait(5)
+			log("%s: afterdown: 5 s later the host's hero is %s", map, hero.IsDead and "STILL DOWN" or "up")
+		end
 		if P.elite and not eliteDone and st.roomsInRun >= P.eliteRoom and enc and enc.InProgress and t >= 8 then
 			eliteDone = true
 			if OnlineUnstash("HadesOnline.devEliteDone") then P.elite = nil end
@@ -464,6 +506,26 @@ local function RunRoom(gen, map)
 			if hero and hero.ObjectId and best.ObjectId then
 				Teleport({ Id = hero.ObjectId, DestinationId = best.ObjectId })
 				wait(0.3)
+			end
+			-- 0.6.6 reroll=N: reroll one door during the vote (a guest's voted door if any)
+			if P.reroll > 0 and (st.rerolls or 0) < P.reroll and Online.DoorVoteActive
+				and not (P.jump and best.Room and best.Room.Name == P.jump) then
+				st.rerolls = (st.rerolls or 0) + 1
+				wait(3)
+				local Party = ModRequire "SyncParty.lua"
+				local target
+				for pid, v in pairs(Party.state.votes or {}) do
+					if pid ~= 1 and OfferedExitDoors[v] then target = OfferedExitDoors[v] break end
+				end
+				target = target or best
+				local before = Party.DoorText and Party.state.doors and Party.DoorText(Party.state.doors[target.ObjectId])
+				target.CanBeRerolled = true
+				CurrentRun.NumRerolls = (CurrentRun.NumRerolls or 0) + 1
+				local ok, err = pcall(AttemptReroll, CurrentRun, target)
+				log("%s: reroll=%d: rerolled door %s (%s -> %s): %s", map, P.reroll, tostring(target.ObjectId), tostring(before),
+					tostring(target.Room and (target.Room.ForceLootName or target.Room.ChosenRewardType)), ok and "ok" or tostring(err))
+				if not Current(gen) then return end
+				wait(1)
 			end
 			AttemptUseDoor(best)
 			-- 0.6.0: with guests the door is a vote (SyncParty): wait for the draw, never force it
@@ -535,6 +597,20 @@ local function OnMap(map)
 	st.gen = st.gen + 1
 	local gen = st.gen
 	if IsRunRoom(map) and Online.Session.role == "guest" then st.guestRunRooms = (st.guestRunRooms or 0) + 1 end
+	if st.held and st.held ~= map and not st.heldLogged then
+		st.heldLogged = true
+		thread(function()
+			for i = 1, 3 do
+				wait(3)
+				local blocks = {}
+				for name in pairs((CurrentRun and CurrentRun.Hero and CurrentRun.Hero.InputBlocks) or {}) do blocks[#blocks + 1] = tostring(name) end
+				log("%s (guest): hold: %d s after the follow from %s: BoonMenu open %s, input allowed %s, hero blocks [%s], "
+					.. "frozen keys %s", map, i * 3, tostring(st.held), tostring(IsScreenOpen and IsScreenOpen("BoonMenu")),
+					tostring(IsInputAllowed({})), table.concat(blocks, ","),
+					tostring(CurrentRun and CurrentRun.Hero and CurrentRun.Hero.FreezeInputKeys ~= nil))
+			end
+		end)
+	end
 	if map == "DeathArea" or map == "RoomPreRun" then st.guestRunRooms = 0 end
 	if pilot then
 		if map == "RoomPreRun" then
@@ -556,7 +632,22 @@ local function OnMap(map)
 			local hostDownFor = 0
 			while Current(gen) do
 				hero = CurrentRun and CurrentRun.Hero
-				if hero and not hero.IsDead then
+				local downed
+				if D.revive then
+					for coop, puppet in CoopPlayers.AdditionalHeroesIterator() do
+						if puppet and puppet.HadesOnlineDown and puppet.ObjectId then downed = { coop = coop, unit = puppet.ObjectId } end
+					end
+				end
+				if downed and hero and not hero.IsDead and hero.ObjectId then
+					local l = GetLocation({ Id = downed.unit })
+					if l and l.X then Teleport({ Id = hero.ObjectId, OffsetX = l.X + 70, OffsetY = l.Y }) end
+					if st.reviveFor ~= downed.unit then
+						st.reviveFor = downed.unit
+						log("%s (guest): revive=1: standing next to downed player %d (hold E to revive)", map,
+							Online.NetIdOfCoop(downed.coop))
+					end
+				elseif hero and not hero.IsDead then
+					st.reviveFor = nil
 					if D.fight then
 						FightStep(hero, ActiveEnemies, "guest")
 					elseif D.approach then
@@ -702,16 +793,40 @@ local function OnMap(map)
 				end
 				-- take=1: open the own reward (the game's menu), vote once it is taken
 				local opened = false
+				if D.hold > 0 and (st.guestRunRooms or 0) >= D.hold and not st.held and not IsEmpty(ActivatedObjects or {}) then
+					for id, obj in pairs(ActivatedObjects or {}) do
+						if obj and type(obj.Name) == "string" and LootData and LootData[obj.Name] then
+							st.held = map
+							obj.HadesOnlineDevOpened = true
+							thread(HandleLootPickup, CurrentRun, obj)
+							log("%s (guest): hold=%d: own %s menu opened, never chosen", map, D.hold, tostring(obj.Name))
+							return
+						end
+					end
+				end
 				if D.take and not ps.chosen and not IsEmpty(ActivatedObjects or {}) then
 					for id, obj in pairs(ActivatedObjects or {}) do
 						if obj and not obj.HadesOnlineDevOpened and type(obj.Name) == "string" and LootData and LootData[obj.Name] then
 							obj.HadesOnlineDevOpened = true
 							AutoTakeLoot(obj, "guest", map)
+						elseif obj and not obj.HadesOnlineDevOpened and not (ConsumableData and ConsumableData[obj.Name]) then
+							-- 0.6.6: not a reward (a healing fountain, ...): the bot neither walks there nor uses it
+							-- (before: it stood in the fountain, and its vote waited minutes)
+							obj.HadesOnlineDevOpened = true
+							ActivatedObjects[id] = nil
+							log("%s (guest): take=1: %s (%s) is not a reward to take: skipped", map, tostring(obj.Name), tostring(id))
 						elseif obj and not obj.HadesOnlineDevOpened and CurrentRun.Hero then
 							-- 0.6.5: obols, a heart, ...: picked up by walking over them; the hero goes there
 							obj.HadesOnlineDevOpened = true
 							pcall(Teleport, { Id = CurrentRun.Hero.ObjectId, DestinationId = id })
-							log("%s (guest): take=1: walked onto own reward %s (%s)", map, tostring(obj.Name), tostring(id))
+							-- 0.6.6: these need the use button (E): the game's own use of a consumable
+							local how = "walked onto"
+							if ConsumableData and ConsumableData[obj.Name] and PurchaseConsumableItem then
+								wait(0.3)
+								local ok, err = pcall(PurchaseConsumableItem, CurrentRun, obj, {})
+								how = ok and "used" or ("use FAILED (" .. tostring(err) .. ")")
+							end
+							log("%s (guest): take=1: %s own reward %s (%s)", map, how, tostring(obj.Name), tostring(id))
 						end
 					end
 					opened = true
@@ -753,7 +868,14 @@ local function OnMap(map)
 						end
 						log("%s (guest): vote=%s: using door %s", map, D.vote, tostring(target))
 						AttemptUseDoor(door)
-						return
+						-- 0.6.6: a host reroll of the voted door clears the vote: vote again then
+						local w = 0
+						while Current(gen) and not ps.chosen and ps.myVote ~= nil and w < 400 do
+							wait(0.5)
+							w = w + 1
+						end
+						if not (Current(gen) and not ps.chosen and ps.myVote == nil and w < 400) then return end
+						log("%s (guest): own vote cleared (the host rerolled that door): voting again", map)
 					end
 				end
 				wait(0.5)
@@ -788,8 +910,9 @@ local function OnMap(map)
 		end)
 	end
 	if down and map == "RoomPreRun" and Online.Session.role == "guest" and not D.weaponDone then
-		local weapon = down:match("weapon=(%w+)")
-		if weapon then
+		-- 0.6.6: test bots fight with the sword unless "weapon=<Name>" / "weapon=none" (the bow was slow)
+		local weapon = down:match("weapon=(%w+)") or "SwordWeapon"
+		if weapon ~= "none" then
 			D.weaponDone = true
 			thread(function()
 				wait(3)

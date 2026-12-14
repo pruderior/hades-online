@@ -463,6 +463,25 @@ local function CorrectPuppet(ps, puppetUnit, snap)
 	local dx, dy = snap.x - loc.X, snap.y - loc.Y
 	local dist = math.sqrt(dx * dx + dy * dy)
 	ps.stats.lastDrift = dist
+	-- 0.6.6: the owner is walked by the game's own script (a room's entrance, the exit into a door: no
+	-- input of its own, so none reaches its puppet): the puppet runs along with the run animation
+	-- instead of sliding there in its standing pose
+	local moved = ps.prevSnapX and ((snap.x - ps.prevSnapX) ^ 2 + (snap.y - ps.prevSnapY) ^ 2) > 16
+	ps.prevSnapX, ps.prevSnapY = snap.x, snap.y
+	local scripted = snap.sm and moved
+	if scripted and not ps.scriptRun then
+		ps.scriptRun = true
+		pcall(SetAnimation, { Name = "ZagreusRun", DestinationId = puppetUnit })
+	elseif not scripted and ps.scriptRun then
+		ps.scriptRun = false
+		pcall(SetAnimation, { Name = "ZagreusStop", DestinationId = puppetUnit })
+	end
+	if scripted and dist <= TELEPORT_DISTANCE then
+		if snap.a then pcall(SetAngle, { Id = puppetUnit, Angle = snap.a }) end
+		Teleport { Id = puppetUnit, OffsetX = loc.X + dx * 0.6, OffsetY = loc.Y + dy * 0.6 }
+		ps.stats.smooth = ps.stats.smooth + 1
+		return
+	end
 	if dist > TELEPORT_DISTANCE then
 		Teleport { Id = puppetUnit, OffsetX = snap.x, OffsetY = snap.y }
 		ps.stats.teleport = ps.stats.teleport + 1
@@ -874,6 +893,10 @@ function SyncHero.Tick()
 				seq = state.snapSeq, map = state.map, x = loc.X, y = loc.Y,
 				a = GetAngle { Id = me.ObjectId }, hp = me.Health, mhp = me.MaxHealth, dead = LocalHeroDownLogged(me) or nil,
 				pz = LocalPaused() or nil, -- decision 19: the pause menu is open on this PC
+				-- 0.6.6: moved by the game's own script (no input allowed: entrance / exit walk)
+				sm = (IsInputAllowed and not IsInputAllowed({})) or nil,
+				-- 0.6.6: lives left (Death Defiance), for the player list
+				ls = TableLength and TableLength(me.LastStands or {}) or nil,
 			}, false)
 			state.sent = state.sent + 1
 		end

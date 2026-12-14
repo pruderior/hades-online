@@ -399,3 +399,26 @@ A review of SyncParty.lua found 11 problems; fixed:
 | door rerolls (Fated Persuasion) not synced | host's reroll sent (DoorReroll), votes for that door dropped; guests cannot reroll the host's doors | - |
 | the guests' reward gate open by a global flag while SpawnRoomReward waits | the own copy passes by its args | first-room wait 3.0 s |
 | ForceLootName not restored; a broken player list stayed on screen | restored; destroyed | - |
+
+## 0.6.6 (2026-12-13/14): the user's 3-game test (host by hand, two bots) and a review of SyncRoom
+
+The user's list (16 points) and what the logs showed:
+
+| Report | Finding | Change | Tested (3 games, one PC) |
+|---|---|---|---|
+| Final boss: only P1 fought, P2/P3 stuck | the Hades room's entrance walks the hero to its end point and gives the input back there (`WithinDistance<end>`); on the guests it never arrived: no input and no hit counted for the whole fight | guests take the host's entrance (RoomStart, waited for up to 1.5 s before the load); a guest's entrance wait ends 6 s after the intro should be over | guests' damage on Hades 0 -> 18k/16k; "wait ended (input back)" logged |
+| Players other than P1 at the fountain instead of the entrance (after each boss) | guests picked their own entrance; the test bots also teleported onto the fountain (it counts as an object to use) | host's entrance used (all rooms); bots skip non-rewards | 5-6 of 5-6 rooms "the host's" |
+| Bots stuck in fountain rooms | the fountain must be used before the exits open (vanilla); the bot could not use it | bot: skips it | - |
+| Other players drift into the door | a puppet's owner walked by the game's own script (entrance/exit: no input) slid without animation | HeroSnap `sm` (input not allowed): the puppet runs with ZagreusRun; puppets start at the room's start point | no errors (visual) |
+| P1's real death ends the game | the host goes down like everybody (down rule); new: revive | revive: hold Interact 3 s next to a downed player | real E hold: player 3 up with 10/150 |
+| Gamepad did nothing | player 1 got ControllerId -1 in keyboard mode | keyboard + own pad slot, AllowControlHotSwap | log "Keyboard (pad slot 0)" (no pad here) |
+| Bow pose kept when not moving | vanilla (ZagreusBowFire chains to ZagreusBowFireEndLoop, CancelOnOwnerMove) | - | - |
+| Chaos debuff not on P2/P3 | each player has its own Chaos boon and curse | - | - |
+| P2 at 1 health | its own Chaos curse (damage on attack, MinHealth 1) and a bot attacking every 0.3 s | - | - |
+| Pom room: no bot reward | the bots took theirs in under 2 s | - | - |
+
+New: settings (Online page, Saved Games\Hades\HadesOnline\settings.txt; host's rules sent to the guests), enemy damage per extra player, revive, boss targets by DPS (8 s), damage share, player list with health bars and Death Defiances, test bots with the sword.
+
+Review of SyncRoom (11 findings): SurfaceKillHero (end of an escape) no longer turns into the down rule; a downed host no longer stops its encounter's spawns / timers; down outside a fight stands up after 3 s; guests still loading count as up for 20 s; main menu clears the down state; a failed follow asks again; no double follow while the host loads; the God gauge resets per room on guests; an open boon menu is closed before a follow. Not changed: a rejoining guest gets the host's hero copy (#4), a guest's own House scenes can load a map (#11).
+
+Tests: Hades fight (jump), 6-room and 4-room runs with 3 games, revive by a real E hold, settings sync (host +25% -> guests), Online page settings click (file written); 0 Lua errors.

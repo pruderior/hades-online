@@ -485,6 +485,55 @@ int L_OnlineLoadModFile(lua_State *L) {
     return 1;
 }
 
+// 0.6.6: the player's multiplayer settings (Online page): a small key=value text file next to the
+// guest's save copy, <Saved Games>\Hades\HadesOnline\settings[.<instance>].txt. Read as plain text and
+// parsed by Lua (never run). OnlineSettingsRead() -> text | nil; OnlineSettingsWrite(text) -> true |
+// false, err (written to a temporary file first, then renamed over the old one).
+static std::filesystem::path SettingsPath() {
+    return Log::DefaultPath().parent_path() / L"HadesOnline" / (L"settings" + instance::Suffix() + L".txt");
+}
+
+int L_OnlineSettingsRead(lua_State *L) {
+    std::ifstream in(SettingsPath(), std::ios::binary);
+    if (!in) {
+        lua_pushnil(L);
+        return 1;
+    }
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    const std::string text = ss.str();
+    if (text.size() > 16384) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushlstring(L, text.data(), text.size());
+    return 1;
+}
+
+int L_OnlineSettingsWrite(lua_State *L) {
+    const std::string text = StringArg(L, 1);
+    if (text.size() > 16384)
+        return PushFail(L, "OnlineSettingsWrite: text too long");
+    const auto path = SettingsPath();
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    auto tmp = path;
+    tmp += L".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out)
+            return PushFail(L, "cannot write " + ToUtf8(tmp));
+        out.write(text.data(), static_cast<std::streamsize>(text.size()));
+        if (!out)
+            return PushFail(L, "cannot write " + ToUtf8(tmp));
+    }
+    std::filesystem::rename(tmp, path, ec);
+    if (ec)
+        return PushFail(L, "cannot rename " + ToUtf8(tmp) + ": " + ec.message());
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
 // OnlineStash(key, value) -> true | false, err
 // Keeps an encoded copy of value (table/number/string/bool) natively, so it
 // survives the game recreating its Lua state. value nil deletes the key.
@@ -1049,6 +1098,8 @@ constexpr Fn kFunctions[] = {
     {"OnlineModDir", L_OnlineModDir},
     {"OnlineCodecRoundTrip", L_OnlineCodecRoundTrip},
     {"OnlineLoadModFile", L_OnlineLoadModFile},
+    {"OnlineSettingsRead", L_OnlineSettingsRead},
+    {"OnlineSettingsWrite", L_OnlineSettingsWrite},
     {"OnlineStash", L_OnlineStash},
     {"OnlineUnstash", L_OnlineUnstash},
     {"OnlineInputEnable", L_OnlineInputEnable},

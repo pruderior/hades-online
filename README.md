@@ -1,7 +1,7 @@
 # Hades Online
 
 Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290): up to
-4 players, the host makes a room, friends join through Steam. Current version: **0.6.5**
+4 players, the host makes a room, friends join through Steam. Current version: **0.6.6**
 (prerelease). Design: [docs/DESIGN.md](docs/DESIGN.md).
 
 [中文](#中文) · [English](#english)
@@ -11,7 +11,7 @@ Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290):
 ## 中文
 
 Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他人通过 Steam 好友加入。当前版本
-**0.6.5**（预发布）。
+**0.6.6**（预发布）。
 
 ### 能做什么
 
@@ -20,7 +20,7 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
 - **跟着主机走**：主机开始逃脱，客机自动进入同一个房间；每个人保留自己的英雄（血量、
   武器、形态、信物、祝福）。
 - **同一批敌人**：所有电脑上敌人、位置、攻击和死亡都相同；你自己的攻击会算数（由主机的
-  游戏结算），敌人打你在你自己的电脑上判定。每多一个玩家，敌人血量 +50%。
+  游戏结算），敌人打你在你自己的电脑上判定。每多一个玩家，敌人血量 +50%（可在设置里改）。
 - **选门投票**：房间的门打开后，每个人走到一扇门前按 **E**（「继续前进」）就是投票，可以
   改票。所有人都投完后，从所有票里随机抽一票（选同一扇门的人越多越可能），大家一起从那
   扇门走。要先拿自己的房间奖励才能投票。倒地的玩家不用投；第一票之后 2 分钟还没投的人不再等
@@ -28,11 +28,19 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
 - **奖励每人一份**：祝福、力量石榴、代达罗斯之锤、赫尔墨斯、混沌、半人马之心，每个玩家
   都有自己的一份，从自己的选项里选（按自己已有的祝福抽取）。冥币和卡戎的商店也是每人一
   份：各有各的钱包、商店、许愿井和净化池。暗黑、宝石、钥匙、花蜜只归主机。
-- **右上角玩家列表**：每个人的名字和血量（自己那行金色带 *），倒地/暂停会注明，开门时显
-  示每个人投的门。别的玩家头顶还有名字和血条。
-- **Boss**：每个人都能看到 Boss、它的对话（主机关掉时所有人一起关）和被打败的画面。
-- **倒地**：血量归零（死亡抗拒用完）时倒地而不是死亡，本房间战斗结束时以一半血量站起来；
-  所有人都倒地，这次逃脱对所有人结束。
+- **右上角玩家列表**：每个人的名字、血条和血量数字（自己那行金色带 *）、剩余的死亡抗拒
+  次数、伤害占比（这次逃脱里每人打出的伤害百分比，可在设置里关掉），倒地/暂停会注明，开门时
+  显示每个人投的门。别的玩家头顶还有名字和血条。
+- **Boss**：每个人都能看到 Boss、它的对话（主机关掉时所有人一起关）和被打败的画面。Boss 优先
+  攻击最近 8 秒伤害最高的玩家；普通敌人还是打最近的玩家。
+- **倒地**：血量归零（死亡抗拒用完）时倒地而不是死亡，本房间战斗结束时以一半血量站起来（战斗之外倒地 3 秒后就站起来）；
+  所有人都倒地，这次逃脱对所有人结束。主机倒地也一样，游戏不会结束。
+- **救人**：走到倒地的队友旁边，按住 **E**（交互键，手柄也行）3 秒，队友以 10 点血站起来
+  （时间和血量可在设置里改）。
+- **多人设置**：主菜单 → Online 页面右侧「Multiplayer settings」，点一下切换数值：敌人血量 /
+  敌人伤害每多一人加多少、救人按住几秒、救起来多少血、伤害占比开关。规则以主机的为准（客机
+  显示主机的设置），保存在 `Saved Games\Hades\HadesOnline\settings.txt`。
+- **手柄**：键盘鼠标和手柄都能用，和单机一样自动切换。
 - **离开**：任何人可以随时退出；主机退出或回到主菜单时，客机会收到提示并回到主菜单。
 
 ### 还不支持 / 已知问题
@@ -62,7 +70,7 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
 ## English
 
 Online co-op for Hades, up to 4 players: the host makes a room, friends join through Steam.
-Current version **0.6.5** (prerelease).
+Current version **0.6.6** (prerelease).
 
 ### What it does
 
@@ -73,7 +81,7 @@ Current version **0.6.5** (prerelease).
   weapon, aspect, keepsake, boons).
 - **The same enemies** on every PC (positions, attacks, deaths); your own hits count (the
   host's game applies them); enemies hit you on your own PC. Enemies have +50% health per
-  extra player.
+  extra player (a setting).
 - **Door vote**: when a room's doors open, every player stands at a door and presses **E**
   (Proceed) to vote, and can change it. When everybody has voted, one vote is drawn at random
   (a door more players chose is more likely) and everybody goes through it. Take your own
@@ -84,12 +92,23 @@ Current version **0.6.5** (prerelease).
   every player gets their own and picks from their own choices. Obols and Charon's shop are
   per player too (own purse, shop, well and purging pool). Darkness, gems, keys and nectar
   are the host's.
-- **Player list** at the top right: name and health of everybody (yours in gold with *),
-  down/paused, and each player's door vote. Name and health bar above the other heroes too.
+- **Player list** at the top right: name, health bar with numbers (yours in gold with *),
+  Death Defiances left, damage share (each player's percentage of this escape's damage; a
+  setting), down/paused, and each player's door vote. Name and health bar above the other
+  heroes too.
 - **Bosses**: everybody sees the boss, its dialogue (closed for everybody when the host closes
-  it) and its defeat.
+  it) and its defeat. A boss goes for the player with the most damage in the last 8 s; the
+  other enemies keep going for the nearest player.
 - **Down, not dead** while another player is up; everybody stands up with half health when the
-  room's fight ends; when everybody is down, the escape is over for all.
+  room's fight ends (down outside a fight: after 3 s); when everybody is down, the escape is over for all.
+  The same for the host: its fall does not end the game.
+- **Revive**: stand next to a downed player and hold **E** (Interact, also on a pad) for 3 s:
+  they stand up with 10 health (time and health are settings).
+- **Multiplayer settings**: main menu -> Online page, right column "Multiplayer settings";
+  click to change: enemy health / enemy damage per extra player, revive hold time, revive
+  health, damage share on/off. The host's rules apply (guests see them), saved in
+  `Saved Games\Hades\HadesOnline\settings.txt`.
+- **Gamepad**: keyboard/mouse and a gamepad both work, switching as in single player.
 - **Leaving**: anybody can quit at any time; when the host quits or goes back to its main menu,
   the guests are told and go back to theirs.
 

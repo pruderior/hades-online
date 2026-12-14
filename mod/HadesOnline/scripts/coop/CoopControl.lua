@@ -35,6 +35,12 @@ function CoopControl.InitControlSchemas()
 
     SetConfigOption { Name = "AllowControlHotSwap", Value = false }
     CoopControl.ResetAllPlayers("UserDefined")
+    -- HadesOnline 0.6.6: online, player 1 is the only local player: keyboard/mouse and its own gamepad
+    -- both work, the game swaps between them (the shipped single-player behaviour)
+    local p1 = CoopControl.Schemas.Current[1]
+    if p1 and p1.HotSwap then
+        SetConfigOption { Name = "AllowControlHotSwap", Value = true }
+    end
 end
 
 ---@private
@@ -80,7 +86,8 @@ end
 
 function CoopControl.DisableMenuMode()
     if CoopControl.MenuControlDevice == "Keyboard" then
-        SetConfigOption { Name = "AllowControlHotSwap", Value = false }
+        local p1 = CoopControl.Schemas.Current[1]
+        SetConfigOption { Name = "AllowControlHotSwap", Value = (p1 and p1.HotSwap) and true or false }
         EnableGamepadInput()
     else
         EnableKeyboardMenuInput()
