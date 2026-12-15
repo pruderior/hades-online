@@ -591,7 +591,8 @@ function Teamplay.Tick()
 	local now = OnlineTimeMs()
 	-- 0.6.7: the ESC menu shows "Multiplayer settings" during an online session (native PauseMenu reads this)
 	local sess = Session()
-	OnlinePauseMenuEnabled = (sess and sess:IsConnected()) and true or false
+	-- (0.6.9: also while hosting with nobody joined yet: the host sets the rules before the others come)
+	OnlinePauseMenuEnabled = (sess and (sess:IsConnected() or sess.state == "Hosting")) and true or false
 	if not state.wrapped then pcall(InstallWrappers) end
 	local s = Session()
 	if s and s.role == "host" and s:IsConnected() then

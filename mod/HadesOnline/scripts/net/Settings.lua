@@ -15,6 +15,8 @@
 --   reviveHold   seconds a player holds Interact next to a downed player
 --   reviveHealth health a revived player stands up with
 --   damageMeter  1: each player's damage (total, share, this room, DPS) in the top-right list
+--   outlines     width of the coloured outline around each player's hero: 2 normal, 1 thin, 3 thick, 0 off
+--                (each player's own choice; off draws faster)
 --   dpsWindow    seconds the DPS counts (the player list and the bosses' target choice)
 --   reconnectWait seconds the game holds for a player who dropped out or stopped answering (0: never)
 --
@@ -27,17 +29,18 @@ local function log(fmt, ...)
 	OnlineLog(string.format("[settings] " .. fmt, ...))
 end
 
-local ORDER = { "enemyHealth", "enemyDamage", "reviveHold", "reviveHealth", "damageMeter", "dpsWindow", "reconnectWait" }
+local ORDER = { "enemyHealth", "enemyDamage", "reviveHold", "reviveHealth", "damageMeter", "outlines", "dpsWindow", "reconnectWait" }
 local CHOICES = {
 	enemyHealth = { 0, 25, 50, 75, 100, 150 },
 	enemyDamage = { 0, 10, 25, 50, 100 },
 	reviveHold = { 1, 2, 3, 5 },
 	reviveHealth = { 10, 25, 50 },
 	damageMeter = { 1, 0 },
+	outlines = { 2, 1, 3, 0 },
 	dpsWindow = { 10, 15, 30, 5 },
 	reconnectWait = { 180, 300, 120, 60, 0 },
 }
-local DEFAULTS = { enemyHealth = 50, enemyDamage = 0, reviveHold = 3, reviveHealth = 10, damageMeter = 1, dpsWindow = 10,
+local DEFAULTS = { enemyHealth = 50, enemyDamage = 0, reviveHold = 3, reviveHealth = 10, damageMeter = 1, outlines = 2, dpsWindow = 10,
 	reconnectWait = 180 }
 local SHARED = { enemyHealth = true, enemyDamage = true, reviveHold = true, reviveHealth = true, dpsWindow = true,
 	reconnectWait = true }
@@ -118,7 +121,21 @@ function Settings.Cycle(key)
 	Settings.Save()
 	log("%s -> %s", key, tostring(values[key]))
 	Settings.Broadcast("changed")
+	-- 0.6.9: a setting that changes how things look now (the player outlines: SyncParty.lua)
+	if Settings.OnChange then
+		local ok, err = pcall(Settings.OnChange, key, values[key])
+		if not ok then log("change of %s: %s", key, tostring(err)) end
+	end
 	return values[key]
+end
+
+-- 0.6.9: a rule of the host's (a guest uses the host's value), not this player's own choice
+function Settings.IsShared(key) return SHARED[key] == true end
+
+-- 0.6.9: the width of the coloured outline around each player's hero (coop/PlayerVisibilityHelper.lua);
+-- 0 = no outline (draws faster)
+function HadesOnlineOutlineWidth()
+	return tonumber(Settings.Get("outlines")) or 2
 end
 
 function Settings.Label(key)
@@ -128,6 +145,9 @@ function Settings.Label(key)
 	if key == "reviveHold" then return string.format("Revive: hold Interact %d s", v) end
 	if key == "reviveHealth" then return string.format("Revived with %d health", v) end
 	if key == "damageMeter" then return "Damage stats in the player list: " .. (v == 1 and "on" or "off") end
+	if key == "outlines" then
+		return "Player outlines: " .. (({ [1] = "thin", [2] = "normal", [3] = "thick" })[v] or "off (smoother)")
+	end
 	if key == "dpsWindow" then return string.format("DPS: last %d s (bosses chase the top DPS)", v) end
 	if key == "reconnectWait" then
 		return v > 0 and string.format("Dropped player: game holds up to %d s", v) or "Dropped player: no hold"

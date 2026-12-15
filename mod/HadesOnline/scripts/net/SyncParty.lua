@@ -1013,6 +1013,19 @@ end
 
 function SyncParty.Init(syncRoom, syncHero)
 	SyncRoom, SyncHero = syncRoom, syncHero
+	-- 0.6.9: "Player outlines" on/off takes effect on every hero at once
+	Settings.OnChange = function(key, v)
+		if key ~= "outlines" then return end
+		local PVH = ModRequire "../coop/PlayerVisibilityHelper.lua"
+		local n = 0
+		for coop, hero in CoopPlayers.PlayersIterator() do
+			if type(hero) == "table" and hero.ObjectId then
+				local ok, err = pcall(PVH.SetOutline, coop, hero.ObjectId, true)
+				if ok then n = n + 1 else log("outline of player %s: %s", tostring(coop), tostring(err)) end
+			end
+		end
+		log("player outlines: width %s (0 = off): %d hero(es) updated", tostring(v), n)
+	end
 	Online.Handlers.DoorsOpen = OnDoorsOpen
 	Online.Handlers.DoorVote = OnDoorVote
 	Online.Handlers.DoorVotes = OnDoorVotes

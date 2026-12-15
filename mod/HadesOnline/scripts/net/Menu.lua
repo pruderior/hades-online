@@ -387,7 +387,7 @@ function Menu.UpdateButtons(s)
 			local b = sc.settingBtns[i]
 			if b then
 				local text = Settings.Label(key)
-				if guest and key ~= "damageMeter" then text = text .. " (host)" end
+				if guest and Settings.IsShared(key) then text = text .. " (host)" end
 				SetButton(sc, "set" .. i, b, text)
 			end
 		end
@@ -563,7 +563,7 @@ function Menu.OpenPage(name)
 		local b = CreateGUIComponentButton(menu)
 		b:AddActivationHandler(function()
 			local s = Online.Session
-			if key ~= "damageMeter" and s.role == "guest" and s:IsConnected() then
+			if Settings.IsShared(key) and s.role == "guest" and s:IsConnected() then
 				OnlineLog("[menu] setting " .. key .. " pressed on a guest: the host's rule")
 				return
 			end
@@ -609,7 +609,7 @@ function Menu.OpenSettingsPage()
 		local guest = s.role == "guest" and s:IsConnected()
 		for i, key in ipairs(Settings.ORDER) do
 			local text = Settings.Label(key)
-			if guest and key ~= "damageMeter" then text = text .. " (host)" end
+			if guest and Settings.IsShared(key) then text = text .. " (host)" end
 			if page.texts[i] ~= text and page.btns[i] then
 				page.texts[i] = text
 				page.btns[i]:SetText(text)
@@ -626,7 +626,7 @@ function Menu.OpenSettingsPage()
 		local b = CreateGUIComponentButton(menu)
 		b:AddActivationHandler(function()
 			local s = Online.Session
-			if key ~= "damageMeter" and s.role == "guest" and s:IsConnected() then return end
+			if Settings.IsShared(key) and s.role == "guest" and s:IsConnected() then return end
 			local v = Settings.Cycle(key)
 			OnlineLog("[menu] in-game setting " .. key .. " -> " .. tostring(v))
 			Refresh()
@@ -646,7 +646,7 @@ end
 local function GameSettingLabel(key)
 	local s = Online.Session
 	local text = Settings.Label(key)
-	if s.role == "guest" and s:IsConnected() and key ~= "damageMeter" then text = text .. " (host)" end
+	if s.role == "guest" and s:IsConnected() and Settings.IsShared(key) then text = text .. " (host)" end
 	return text
 end
 
@@ -654,7 +654,7 @@ function HadesOnlineSettingPress(screen, button)
 	local key = button and button.SettingKey
 	if not key then return end
 	local s = Online.Session
-	if key ~= "damageMeter" and s.role == "guest" and s:IsConnected() then return end
+	if Settings.IsShared(key) and s.role == "guest" and s:IsConnected() then return end
 	local v = Settings.Cycle(key)
 	OnlineLog("[menu] in-game setting " .. key .. " -> " .. tostring(v))
 	pcall(ModifyTextBox, { Id = button.Id, Text = GameSettingLabel(key), AutoSetDataProperties = false })
