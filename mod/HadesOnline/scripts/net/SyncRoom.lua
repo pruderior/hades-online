@@ -661,8 +661,9 @@ local function DoFollow(meta, run)
 	-- away), not the copy of the host's hero its save load made
 	-- 0.6.8: also after this PC's game crashed (its hero on disk), and the room the host's save starts again
 	local restoredMoney
+	-- (every kind: a new escape's snapshots carry the new token; before, the old escape's)
+	if meta.rt then state.runToken = meta.rt end
 	if meta.rt and meta.kind ~= "newrun" and meta.kind ~= "death" then
-		state.runToken = meta.rt
 		if state.resumeWanted then
 			state.resumeWanted = false
 			local st, why = PickResume(meta)
@@ -975,6 +976,16 @@ local function Install(why)
 	Wrap("HandleDeath", function(base, ...)
 		state.pendingKind = "death"
 		return base(...)
+	end)
+	-- 0.6.8: the new escape's token before the game saves it (StartOver saves before its LoadMap): a guest
+	-- that comes back while the host is still in the first room finds it in the save
+	Wrap("StartNewRun", function(base, ...)
+		local run = base(...)
+		if IsHost() then
+			local ok, rt = pcall(RunToken)
+			log("host: new escape: run token %s", ok and tostring(rt) or ("FAILED: " .. tostring(rt)))
+		end
+		return run
 	end)
 	Wrap("LeaveRoom", function(base, currentRun, door, ...)
 		if Following() then Blocked("LeaveRoom") return end

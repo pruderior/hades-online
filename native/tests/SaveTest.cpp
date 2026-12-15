@@ -490,6 +490,9 @@ const char *kStubs = R"LUA(
         if cache[p] == nil then cache[p] = assert(loadfile(base .. p))() end
         return cache[p]
     end
+    -- 0.6.8: the tests' own rules (defaults), never this PC's multiplayer settings file
+    function OnlineSettingsRead() return nil end
+    function OnlineSettingsWrite() return true end
     calls = { profiles = 0 }
     temp = {}
     function MainMenuAPIAddGamemode(name, fn) gamemodePage = fn end

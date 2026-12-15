@@ -104,6 +104,9 @@ const char *kStubs = R"LUA(
         if cache[p] == nil then cache[p] = assert(loadfile(base .. p))() end
         return cache[p]
     end
+    -- 0.6.8: the tests' own rules (defaults), never this PC's multiplayer settings file
+    function OnlineSettingsRead() return nil end
+    function OnlineSettingsWrite() return true end
     -- trigger registration (Deferred.WhenDefined needs these as functions)
     handlers = { load = {}, pre = {} }
     function OnAnyLoad(t) table.insert(handlers.load, t[1]) end
