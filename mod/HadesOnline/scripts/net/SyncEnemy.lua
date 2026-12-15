@@ -1614,7 +1614,12 @@ local function PuppetsDown()
 		if (puppet.HadesOnlineDown or false) ~= down then
 			puppet.HadesOnlineDown = down
 			if puppet.ObjectId and CoopPlayers.PuppetsReady then
-				pcall(SetAnimation, { Name = down and "ZagreusDeadStartBlood" or "ZagreusLanding", DestinationId = puppet.ObjectId })
+				-- 0.6.10: kneeling (SyncRoom.PlayDownAnim), not the game's death animation (the hero vanished)
+				if down and SyncRoom and SyncRoom.PlayDownAnim then
+					SyncRoom.PlayDownAnim(puppet.ObjectId)
+				else
+					pcall(SetAnimation, { Name = down and "ZagreusDeadStartBlood" or "ZagreusLanding", DestinationId = puppet.ObjectId })
+				end
 			end
 			log("player %d is %s: its puppet %s%s", id, down and "DOWN" or "up again", down and "lies down" or "stands up",
 				down and (Session().role == "host" and ", the enemies stop targeting it" or "") or "")

@@ -1,7 +1,7 @@
 # Hades Online
 
 Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290): up to
-4 players, the host makes a room, friends join through Steam. Current version: **0.6.9**
+4 players, the host makes a room, friends join through Steam. Current version: **0.6.10**
 (prerelease). Design: [docs/DESIGN.md](docs/DESIGN.md).
 
 [中文](#中文) · [English](#english)
@@ -11,7 +11,7 @@ Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290):
 ## 中文
 
 Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他人通过 Steam 好友加入。当前版本
-**0.6.9**（预发布）。
+**0.6.10**（预发布）。
 
 ### 能做什么
 
@@ -28,7 +28,7 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
 - **奖励每人一份**：祝福、力量石榴、代达罗斯之锤、赫尔墨斯、混沌、半人马之心，每个玩家
   都有自己的一份，从自己的选项里选（按自己已有的祝福抽取）。冥币和卡戎的商店也是每人一
   份：各有各的钱包、商店、许愿井和净化池。暗黑、宝石、钥匙、花蜜只归主机。
-- **右上角玩家列表**：每个人的名字、血条和血量数字（自己那行金色带 *）、剩余的死亡抗拒
+- **右上角玩家列表**：每个人的名字、血条（和左下角同样的原版血条）和血量数字（自己那行金色带 *）、剩余的死亡抗拒
   次数；下面是伤害条（这次逃脱的总伤害和占比）、本房间伤害和 DPS（可在设置里关掉）。倒地/
   暂停会注明，开门时显示每个人投的门。别的玩家头顶还有名字和血条。逃脱结束回到冥王殿时显示
   赛后总结：每人总伤害、占比、最高 DPS、倒地和救人次数。
@@ -43,7 +43,8 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
   加入，所有人从这个房间重新开始，各自是进这个房间时的英雄；之前的伤害统计也保留。这样也可以
   改天接着打同一次逃脱。
 - **倒地**：血量归零（死亡抗拒用完）时倒地而不是死亡，本房间战斗结束时以一半血量站起来（战斗之外倒地 3 秒后就站起来）；
-  所有人都倒地，这次逃脱对所有人结束。主机倒地也一样，游戏不会结束。
+  所有人都倒地，这次逃脱对所有人结束：每个人都播放原版的死亡画面，回到冥王殿后显示赛后总结。主机倒地也一样，游戏不会结束（最终 Boss 战也是）。
+  倒地的人跪在地上（自己和别人都看得到）。
 - **救人**：走到倒地的队友旁边，按住 **E**（交互键，手柄也行）3 秒，队友以 10 点血站起来
   （时间和血量可在设置里改）。
 - **多人设置**：游戏中按 ESC → 「Multiplayer settings」，或主菜单 → Online 页面右侧，点一下
@@ -81,7 +82,7 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
 ## English
 
 Online co-op for Hades, up to 4 players: the host makes a room, friends join through Steam.
-Current version **0.6.8** (prerelease).
+Current version **0.6.10** (prerelease).
 
 ### What it does
 
@@ -103,7 +104,7 @@ Current version **0.6.8** (prerelease).
   every player gets their own and picks from their own choices. Obols and Charon's shop are
   per player too (own purse, shop, well and purging pool). Darkness, gems, keys and nectar
   are the host's.
-- **Player list** at the top right: name, health bar with numbers (yours in gold with *),
+- **Player list** at the top right: name, health bar (the game's own, as at the bottom left) with numbers (yours in gold with *),
   Death Defiances left; under it a damage bar (this escape's total and share), this room's
   damage and DPS (a setting); down/paused, and each player's door vote. Name and health bar
   above the other heroes too. Back in the House after an escape: a summary (each player's
@@ -123,7 +124,8 @@ Current version **0.6.8** (prerelease).
   Damage stats up to that room stay too. An escape can also go on another day this way.
 - **Down, not dead** while another player is up; everybody stands up with half health when the
   room's fight ends (down outside a fight: after 3 s); when everybody is down, the escape is over for all.
-  The same for the host: its fall does not end the game.
+  Everybody then sees the game's death presentation, and the summary in the House. The same for the host:
+  its fall does not end the game (the final boss fight too). A downed hero kneels (seen by everybody).
 - **Revive**: stand next to a downed player and hold **E** (Interact, also on a pad) for 3 s:
   they stand up with 10 health (time and health are settings).
 - **Multiplayer settings**: in a game ESC -> "Multiplayer settings", or main menu -> Online

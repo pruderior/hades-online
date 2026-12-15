@@ -449,6 +449,8 @@ local function RoleText() return Session().role == "host" and "host" or "guest" 
 
 local function StandUp(hero, why, inPlace, health)
 	if not state.downed then return end
+	-- 0.6.10: the run is over (the death presentation plays): nobody stands up in this room any more
+	if inPlace and state.runDeath ~= nil and state.runDeath == state.map then return end
 	state.downed = false
 	state.downTriggerArgs = nil
 	hero.IsDead = false
@@ -901,6 +903,23 @@ end
 
 ---------------------------------------------------------------- guest: downed rule
 
+-- 0.6.10: how a downed hero looks (this PC's own and the others' puppets). Until 0.6.9 the game's death
+-- animation (ZagreusDeadStartBlood): Zagreus sinks into the blood pool and is gone, so a downed player
+-- was invisible (only its name was left). Now he clutches his wound and kneels, and stays kneeling (the
+-- surface's injured animations, E_Story01). Their videos are loaded with the surface only: each run room
+-- of an online session loads them too (PreLoadBinks), so they are there when somebody goes down.
+local DOWN_ANIM = "ZagreusInjured_IdleToSickKneeling" -- -> SickStanding_ToKneeling -> SickKneeling_Loop
+local DOWN_BINKS = { "ZagreusInjured_IdleToSick_Bink", "ZagreusInjured_SickStandingSet_Bink" }
+function SyncRoom.PreloadDownAnim()
+	local ok, err = pcall(PreLoadBinks, { Names = DOWN_BINKS })
+	if not ok then log("downed animation: PreLoadBinks failed: %s", tostring(err)) end
+	return ok
+end
+function SyncRoom.PlayDownAnim(objectId)
+	if not objectId then return end
+	pcall(SetAnimation, { Name = DOWN_ANIM, DestinationId = objectId })
+end
+
 local function GoDown(hero, triggerArgs)
 	state.downed = true
 	state.downTriggerArgs = triggerArgs
@@ -909,9 +928,7 @@ local function GoDown(hero, triggerArgs)
 	hero.Health = 0
 	pcall(AddInputBlock, { Name = DOWNED_BLOCK })
 	pcall(SetPlayerInvulnerable, DOWNED_BLOCK)
-	if hero.ObjectId then
-		pcall(SetAnimation, { Name = "ZagreusDeadStartBlood", DestinationId = hero.ObjectId })
-	end
+	SyncRoom.PlayDownAnim(hero.ObjectId)
 	log("%s: the local hero went DOWN on %s (no input, invulnerable, HeroSnap dead); it stands up with 50%% "
 		.. "health at the encounter end or on the next map%s", RoleText(), tostring(state.map),
 		Session().role == "host" and "; the run ends when every player is down" or "")
@@ -985,6 +1002,12 @@ local function Install(why)
 	end)
 	Wrap("HandleDeath", function(base, ...)
 		state.pendingKind = "death"
+		-- 0.6.10: everybody is down: the guests play the game's death presentation too (before, they saw the
+		-- room until the host's death took them home). Not for the scripted end of an escape (the surface).
+		if IsHost() and GuestCount() > 0 and InRunRoom() and not state.scriptedDeath then
+			Session():Send("RunDeath", { map = state.map }, true)
+			log("host: the death presentation starts: RunDeath sent to the guests")
+		end
 		return base(...)
 	end)
 	-- 0.6.8: the new escape's token before the game saves it (StartOver saves before its LoadMap): a guest
@@ -1385,7 +1408,35 @@ function SyncRoom.Tick()
 	end
 end
 
+-- 0.6.10: guest: every player is down and the host's game plays its death: the same presentation here (the
+-- game's DeathPresentation: the black-out, "there is no escape", Zagreus' fullscreen death, the stinger).
+-- The killer is an invisible stand-in at this PC's hero (the presentation fades and moves its killer).
+-- The host's LoadMap to the House follows as before ("death" follow).
+local function OnRunDeath(d, session)
+	if session.role ~= "guest" or d.p ~= 1 then return end
+	if not Following() or not InRunRoom() or d.map ~= state.map or state.runDeath == state.map then
+		log("guest: RunDeath for %s ignored (map %s, following %s)", tostring(d.map), tostring(state.map), tostring(Following()))
+		return
+	end
+	state.runDeath = state.map
+	local hero = MainHero()
+	if not hero or not hero.ObjectId then return end
+	thread(function()
+		local okK, killerId = pcall(SpawnObstacle, { Name = "InvisibleTarget", DestinationId = hero.ObjectId })
+		local killer = { Name = "HadesOnlineRunDeath", ObjectId = okK and killerId or nil }
+		hero.IsDead = true
+		log("guest: every player is down: the game's death presentation here too")
+		local ok, err = pcall(DeathPresentation, CurrentRun, killer, nil)
+		if not ok then
+			log("guest: death presentation failed: %s", tostring(err))
+			pcall(RemoveInputBlock, { Name = "DeathPresentation" })
+			pcall(RemoveSimSpeedChange, "Death", { LerpTime = 0 })
+		end
+	end)
+end
+
 function SyncRoom.Init()
+	Online.Handlers.RunDeath = OnRunDeath
 	Online.Handlers.RoomState = OnRoomState
 	Online.Handlers.RunOffer = function(d, session) OnRunMessage("RunOffer", d, session) end
 	Online.Handlers.RunChunk = function(d, session) OnRunMessage("RunChunk", d, session) end
@@ -1451,10 +1502,15 @@ function SyncRoom.Init()
 				state.map = map
 				state.mapAt = OnlineTimeMs()
 				state.scriptedDeath = false
+				state.runDeath = nil
 				state.atMainMenu = false
 				state.hostGone = nil
 				pcall(Install, "map loaded")
 				state.textId = nil -- the previous map's obstacles are gone
+				-- 0.6.10: the downed animation's videos, in every run room of an online session
+				if InRunRoom(map) and Session():IsConnected() and SyncRoom.PreloadDownAnim() then
+					log("downed animation loaded for %s", tostring(map))
+				end
 				local ok, err = true, nil
 				if Session().role == "host" then
 					ok, err = pcall(OnHostMapLoaded, map)

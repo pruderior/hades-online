@@ -129,22 +129,54 @@ local function RowHeight() return MeterOn() and ROW_H_STATS or ROW_H end
 local BAR_W = 236        -- the bar's width on screen (EnemyHealthBar art scaled)
 local BAR_SCALE = 2.0
 local BAR_DY = 27        -- the bar under the name line
-local COLOR_BAR = { 70, 200, 90, 255 }
-local COLOR_BAR_LOW = { 230, 170, 40, 255 }
-local COLOR_BAR_DOWN = { 120, 120, 120, 255 }
+-- 0.6.10: the health bar is the game's own player bar (the HUD's "HealthBar" frame with the black
+-- "HealthBarFill" over the lost part, as ShowHealthUI does), scaled down to the old bar's size
+local HP_SCALE = 0.724   -- the HUD bar (its frame about 326 px wide) at the old bar's 236 px
+local HP_DX = -261       -- its anchor: the frame starts about 25 px right of it (at this scale)
+local HP_DY = 6
+local HP_TEXT_DX = 143   -- the numbers in the middle of the frame
+local HP_TEXT_DY = -8    -- the art sits above its anchor
+local COLOR_LOST = { 0, 0, 0, 255 } -- Color.Black: the HUD's lost health
 local COLOR_ME = { 255, 230, 150, 255 }
 local COLOR_OK = { 255, 255, 255, 255 }
 local COLOR_LOW = { 240, 170, 60, 255 }
 local COLOR_DOWN = { 150, 150, 150, 255 }
 local COLOR_VOTE = { 140, 210, 255, 255 }
 
+-- DEV: panelpreview.flag (e.g. "scale=0.724 dx=-261 dy=6 tx=143 ty=-8"): the list with made-up players on a game
+-- without a session (one game to look at it); the numbers override the bar's layout, read again every second
+local preview = { at = -1e9, flag = nil }
+local function Preview()
+	local now = OnlineTimeMs()
+	if now - preview.at >= 1000 then
+		preview.at = now
+		local f = OnlineFlag and OnlineFlag("panelpreview") or nil
+		if f ~= preview.flag then
+			preview.flag = f
+			local function n(k, d) return tonumber(f and f:match(k .. "=(%-?[%d%.]+)")) or d end
+			HP_SCALE, HP_DX, HP_DY = n("scale", 0.724), n("dx", -261), n("dy", 6)
+			HP_TEXT_DX, HP_TEXT_DY = n("tx", 143), n("ty", -8)
+			preview.changed = true
+			if f then log("panel preview: %s", f) end
+		end
+	end
+	return preview.flag ~= nil
+end
+local PREVIEW_PLAYERS = {
+	[2] = { name = "Megaera", hp = 24, mhp = 80 }, [3] = { name = "Thanatos", hp = 0, mhp = 120, down = true },
+	[4] = { name = "Dusa", hp = 95, mhp = 100, paused = true },
+}
+
 local function PlayerLine(id)
 	local s = Session()
 	local p = s.players[id]
-	local me = id == s.localPlayerId
-	local name = p and p.name or ("Player " .. tostring(id))
+	local me = id == (s.localPlayerId or (preview.flag and 1))
+	local fake = preview.flag and not me and PREVIEW_PLAYERS[id] or nil
+	local name = fake and fake.name or (p and p.name) or ("Player " .. tostring(id))
 	local hp, mhp, down, paused, lives
-	if me then
+	if fake then
+		hp, mhp, down, paused, lives = fake.hp, fake.mhp, fake.down or false, fake.paused, 1
+	elseif me then
 		local hero = CurrentRun and CurrentRun.Hero
 		hp, mhp = hero and hero.Health, hero and hero.MaxHealth
 		lives = hero and TableLength and TableLength(hero.LastStands or {}) or nil
@@ -194,13 +226,15 @@ local function NewRow(i)
 	CreateTextBox({ Id = row.vote, Text = " ", FontSize = 18, Font = "AlegreyaSansSCBold", Color = COLOR_VOTE,
 		ShadowColor = { 0, 0, 0, 240 }, ShadowOffset = { 0, 2 }, ShadowBlur = 0, OutlineThickness = 2,
 		OutlineColor = { 0, 0, 0, 1 }, Justification = "Right" })
-	-- 0.6.6: the health bar (the game's enemy bar art) and the numbers on it
+	-- 0.6.6: the health bar and the numbers on it; 0.6.10: the game's own player bar (ShowHealthUI's art)
 	local barX = PANEL_X - BAR_W / 2
-	row.back = CreateScreenObstacle({ Name = "EnemyHealthBar", Group = "Combat_UI", X = barX, Y = y + BAR_DY })
-	row.fill = CreateScreenObstacle({ Name = "EnemyHealthBarFill", Group = "Combat_UI", X = barX, Y = y + BAR_DY })
-	SetScaleX({ Ids = { row.back, row.fill }, Fraction = BAR_SCALE })
-	SetScaleY({ Ids = { row.back, row.fill }, Fraction = 1.4 })
-	row.hp = CreateScreenObstacle({ Name = "BlankObstacle", Group = "Combat_UI", X = barX, Y = y + BAR_DY })
+	local hpX, hpY = PANEL_X + HP_DX, y + BAR_DY + HP_DY
+	row.back = CreateScreenObstacle({ Name = "BlankObstacle", Group = "Combat_UI", X = hpX, Y = hpY })
+	row.fill = CreateScreenObstacle({ Name = "BlankObstacle", Group = "Combat_UI", X = hpX, Y = hpY })
+	SetAnimation({ Name = "HealthBar", DestinationId = row.back })
+	SetAnimation({ Name = "HealthBarFill", DestinationId = row.fill, FrameTarget = 0, Instant = true, Color = COLOR_LOST })
+	SetScale({ Ids = { row.back, row.fill }, Fraction = HP_SCALE })
+	row.hp = CreateScreenObstacle({ Name = "BlankObstacle", Group = "Combat_UI", X = hpX + HP_TEXT_DX, Y = hpY + HP_TEXT_DY })
 	CreateTextBox({ Id = row.hp, Text = " ", FontSize = 15, Font = "AlegreyaSansSCBold", Color = COLOR_OK,
 		ShadowColor = { 0, 0, 0, 240 }, ShadowOffset = { 0, 1 }, ShadowBlur = 0, OutlineThickness = 2,
 		OutlineColor = { 0, 0, 0, 1 }, Justification = "Center", OffsetY = 0 })
@@ -227,7 +261,14 @@ end
 local function UpdatePanel()
 	local s = Session()
 	local ids = PlayerIds()
-	if not s:IsConnected() or #ids < 2 or not CurrentRun or not CurrentRun.Hero or not state.map then
+	if Preview() and not s:IsConnected() then
+		ids = { 1, 2, 3, 4 }
+		if preview.changed then
+			preview.changed = false
+			DestroyPanel()
+		end
+	end
+	if (not s:IsConnected() and not preview.flag) or #ids < 2 or not CurrentRun or not CurrentRun.Hero or not state.map then
 		DestroyPanel()
 		return
 	end
@@ -238,6 +279,7 @@ local function UpdatePanel()
 		log("player list on (%d players, map %s)", #ids, tostring(state.map))
 	end
 	local rows = state.panel.rows
+	local allDown = InRunRoom() and not preview.flag -- 0.6.10: every player down: the death presentation plays
 	for i, id in ipairs(ids) do
 		local row = rows[i]
 		if not row then
@@ -249,6 +291,7 @@ local function UpdatePanel()
 			rows[i], row = r, r
 		end
 		local text, color, hpText, fraction, down = PlayerLine(id)
+		if not down then allDown = false end
 		if row.text ~= text or row.color ~= color then
 			row.text, row.color = text, color
 			pcall(ModifyTextBox, { Id = row.name, Text = text, Color = color, AutoSetDataProperties = false })
@@ -256,9 +299,9 @@ local function UpdatePanel()
 		local barKey = string.format("%s|%.3f|%s", hpText, fraction, tostring(down))
 		if row.barKey ~= barKey then
 			row.barKey = barKey
-			pcall(SetAnimationFrameTarget, { Name = "EnemyHealthBarFill", Fraction = 1 - (down and 1 or fraction),
+			-- as the HUD: frame target = the lost part (down: all of it)
+			pcall(SetAnimationFrameTarget, { Name = "HealthBarFill", Fraction = down and 1 or (1 - fraction),
 				DestinationId = row.fill, Instant = true })
-			pcall(SetColor, { Id = row.fill, Color = down and COLOR_BAR_DOWN or (fraction <= 0.3 and COLOR_BAR_LOW or COLOR_BAR) })
 			pcall(ModifyTextBox, { Id = row.hp, Text = down and "down" or hpText, AutoSetDataProperties = false })
 		end
 		if row.dFill then
@@ -293,7 +336,7 @@ local function UpdatePanel()
 		rows[i] = nil
 	end
 	-- hidden while the game hides its own combat HUD (a boss's defeat, a full-screen moment)
-	local hide = type(CombatUI) == "table" and type(CombatUI.Hide) == "table" and next(CombatUI.Hide) ~= nil
+	local hide = (type(CombatUI) == "table" and type(CombatUI.Hide) == "table" and next(CombatUI.Hide) ~= nil) or allDown
 	if hide ~= state.panel.hidden then
 		state.panel.hidden = hide
 		local all = {}
@@ -303,6 +346,15 @@ local function UpdatePanel()
 			end
 		end
 		pcall(SetAlpha, { Ids = all, Fraction = hide and 0 or 1, Duration = 0.2 })
+		-- 0.6.10: SetAlpha leaves the text boxes on the obstacles: they fade on their own
+		for _, r in ipairs(rows) do
+			for _, k in ipairs({ "name", "vote", "hp", "dText", "stats" }) do
+				if r[k] then
+					pcall(ModifyTextBox, { Id = r[k], FadeTarget = hide and 0 or 1, FadeDuration = 0.2, AutoSetDataProperties = false })
+				end
+			end
+		end
+		log("player list %s%s", hide and "hidden" or "shown again", allDown and " (every player is down)" or "")
 	end
 end
 

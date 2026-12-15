@@ -470,3 +470,14 @@ themselves); dev "rejoin=1" retries every 10 s.
 | Self-test failed on this PC | the tests read the player's own settings file (enemy health +0%) | the tests use their own values | all checks pass |
 
 Not changed: a guest whose game crashed before its first kept hero of an escape still gets a copy of the host's hero.
+
+## 0.6.10 (2026-12-14): downed look, everybody down, player list bars
+
+| Question / finding | Cause | Change | Tested |
+|---|---|---|---|
+| Does P1 dying in the final boss fight end the game? | no: the Hades room (D_Boss01) is a run room; the hero's death has one way in (KillHero), the downed rule catches it | none | host bot jumped to D_Boss01, down 8 s into the fight: no death flow, Hades kept attacking P2, P2's hits went on (19009 -> 16266) |
+| A downed player was invisible (only the name label was left), on its own PC and on the others' | the downed animation was the game's death animation (ZagreusDeadStartBlood: Zagreus sinks into the blood and is gone) | the surface's injured animation: he clutches his wound and kneels, and stays kneeling (ZagreusInjured_IdleToSickKneeling -> SickKneeling_Loop); its videos are loaded in every run room of a session (PreLoadBinks) | 3 games: P2, P1, P3 down one after the other: each kneels, seen on every PC |
+| When everybody was down, only the host saw the death presentation; the guests saw the room until the House loaded | the death presentation runs only in the host's HandleDeath | the host sends "RunDeath"; each guest plays the game's DeathPresentation (an invisible stand-in as the killer) | 3 games: black-out, Zagreus in the blood pool, "God Mode" text on every PC, then the House |
+| The summary in the House did not show when nobody had dealt damage | shown only with damage counted | also when somebody went down | 3 games, nobody hit: summary on every PC |
+| The player list stayed on top of the death presentation | | hidden while every player is down | 3 games |
+| Top-right health bars should look like the game's own | the list used the enemy bar art | the HUD's player bar (HealthBar + HealthBarFill, black for lost health), scaled to the old bar's width (236 px); down = all black | one game with dev panelpreview.flag (made-up players) |

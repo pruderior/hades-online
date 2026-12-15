@@ -523,20 +523,29 @@ end
 
 -- Host: back in the House after an escape with damage counted: every player's numbers to everybody.
 local function HostSummaryTick()
-	if state.summarized or InRun() or not state.run or next(state.total) == nil then return end
+	-- 0.6.10: also with no damage counted when somebody went down (an escape lost at once)
+	if state.summarized or InRun() or not state.run or (next(state.total) == nil and next(state.downs) == nil) then return end
 	if not (CurrentRun and CurrentRun.CurrentRoom) then return end
 	state.summarized = true
-	local ids = {}
-	for p in pairs(state.total) do ids[#ids + 1] = p end
+	local ids, seen = {}, {}
+	for _, t in ipairs({ state.total, state.downs }) do
+		for p in pairs(t) do
+			if not seen[p] then seen[p] = true; ids[#ids + 1] = p end
+		end
+	end
 	local sum = 0
-	for _, p in ipairs(ids) do sum = sum + state.total[p] end
-	table.sort(ids, function(a, b) return state.total[a] > state.total[b] end)
+	for _, p in ipairs(ids) do sum = sum + (state.total[p] or 0) end
+	table.sort(ids, function(a, b)
+		local ta, tb = state.total[a] or 0, state.total[b] or 0
+		if ta ~= tb then return ta > tb end
+		return a < b
+	end)
 	local rooms = CurrentRun.RoomHistory and #CurrentRun.RoomHistory or 0
 	local lines = { string.format("Escape summary: %d rooms", rooms) }
 	for _, p in ipairs(ids) do
 		local name = Online.PlayerName and Online.PlayerName(p) or ("Player " .. p)
 		lines[#lines + 1] = string.format("P%d %s: damage %d (%d%%), peak DPS %d, down %d, revived %d", p, tostring(name),
-			math.floor(state.total[p] + 0.5), sum > 0 and math.floor(state.total[p] * 100 / sum + 0.5) or 0,
+			math.floor((state.total[p] or 0) + 0.5), sum > 0 and math.floor((state.total[p] or 0) * 100 / sum + 0.5) or 0,
 			math.floor((state.peak[p] or 0) + 0.5), state.downs[p] or 0, state.revives[p] or 0)
 	end
 	Session():Send("RunSummary", { lines = lines }, true)
