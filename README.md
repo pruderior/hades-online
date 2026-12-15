@@ -1,7 +1,7 @@
 # Hades Online
 
 Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290): up to
-4 players, the host makes a room, friends join through Steam. Current version: **0.6.8**
+4 players, the host makes a room, friends join through Steam. Current version: **0.6.9**
 (prerelease). Design: [docs/DESIGN.md](docs/DESIGN.md).
 
 [中文](#中文) · [English](#english)
@@ -11,7 +11,7 @@ Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290):
 ## 中文
 
 Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他人通过 Steam 好友加入。当前版本
-**0.6.8**（预发布）。
+**0.6.9**（预发布）。
 
 ### 能做什么
 
@@ -48,7 +48,8 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
   （时间和血量可在设置里改）。
 - **多人设置**：游戏中按 ESC → 「Multiplayer settings」，或主菜单 → Online 页面右侧，点一下
   切换数值：敌人血量 / 敌人伤害每多一人加多少、救人按住几秒、救起来多少血、伤害统计开关、
-  DPS 统计秒数、掉线等待时间。规则以主机的为准（客机显示主机的设置），保存在
+  玩家描边（正常 / 细 / 粗 / 关，关掉画面更流畅）、DPS 统计秒数、掉线等待时间。规则以主机的为准
+  （客机显示主机的设置；伤害统计和描边是每人自己的选择），保存在
   `Saved Games\Hades\HadesOnline\settings.txt`。
 - **手柄**：键盘鼠标和手柄都能用，和单机一样自动切换。
 - **离开**：任何人可以随时退出；主机退出或回到主菜单时，客机会收到提示并回到主菜单。
@@ -127,8 +128,9 @@ Current version **0.6.8** (prerelease).
   they stand up with 10 health (time and health are settings).
 - **Multiplayer settings**: in a game ESC -> "Multiplayer settings", or main menu -> Online
   page, right column; click to change: enemy health / enemy damage per extra player, revive
-  hold time, revive health, damage stats on/off, DPS window, the hold for dropped players.
-  The host's rules apply (guests see them), saved in
+  hold time, revive health, damage stats on/off, player outlines (normal / thin / thick / off;
+  off draws smoother), DPS window, the hold for dropped players.
+  The host's rules apply (guests see them; damage stats and outlines are each player's own), saved in
   `Saved Games\Hades\HadesOnline\settings.txt`.
 - **Gamepad**: keyboard/mouse and a gamepad both work, switching as in single player.
 - **Leaving**: anybody can quit at any time; when the host quits or goes back to its main menu,

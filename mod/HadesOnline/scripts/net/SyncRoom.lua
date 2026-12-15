@@ -661,13 +661,21 @@ local function DoFollow(meta, run)
 	-- away), not the copy of the host's hero its save load made
 	-- 0.6.8: also after this PC's game crashed (its hero on disk), and the room the host's save starts again
 	local restoredMoney
+	-- 0.6.9: this PC was not in this escape until now (its game just started or came back: its Lua state
+	-- has another token or none): a hero of this escape kept here is its own. Also on a "newrun" follow: a
+	-- guest that comes back while the host is still in the escape's first room loads the host's save from
+	-- before the escape (the House) and follows with "newrun"; before, that made a new hero and dropped the
+	-- kept one.
+	local fromOutside = meta.rt ~= nil and state.runToken ~= meta.rt
 	-- (every kind: a new escape's snapshots carry the new token; before, the old escape's)
 	if meta.rt then state.runToken = meta.rt end
-	if meta.rt and meta.kind ~= "newrun" and meta.kind ~= "death" then
-		if state.resumeWanted then
+	local restoredHero = false
+	if meta.rt and meta.kind ~= "death" then
+		if state.resumeWanted or fromOutside then
 			state.resumeWanted = false
 			local st, why = PickResume(meta)
 			if st then
+				restoredHero = true
 				hero = st.hero
 				hero.IsDead = false
 				if (hero.Health or 0) < 1 then hero.Health = 1 end
@@ -675,12 +683,14 @@ local function DoFollow(meta, run)
 				log("guest: back in the escape it dropped out of (run %s): its own hero again from \"%s\" (room %s #%s; %s): %s%s",
 					tostring(meta.rt), st.kind, tostring(st.room), tostring(st.rooms), why, HeroState(hero).text,
 					restoredMoney and (", obols " .. tostring(restoredMoney)) or "")
-			else
+			elseif meta.kind ~= "newrun" then
 				log("guest: back in escape %s, but no hero of it kept here: the copy of the host's hero", tostring(meta.rt))
 			end
 			OnlineStash(MY_HERO_STASH, nil)
 		end
-	elseif meta.kind == "newrun" or meta.kind == "death" then
+	end
+	-- heroes kept for older escapes (a new escape for this PC, or the escape is over)
+	if (meta.kind == "newrun" and not restoredHero) or meta.kind == "death" then
 		ForgetResume(meta.kind == "newrun" and "a new escape" or "the escape is over")
 	end
 	state.roomNonce, state.roomName, state.roomCount = meta.nonce, meta.room, meta.rooms

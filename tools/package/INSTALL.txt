@@ -142,7 +142,8 @@ What this version ({VERSION}) does and does NOT do
     for 3 s: they stand up with 10 health.
   * Multiplayer settings: in a game ESC -> "Multiplayer settings", or the
     Online page, right column. Click to change: enemy health / damage per
-    extra player, revive hold time and health, damage stats on/off, DPS
+    extra player, revive hold time and health, damage stats on/off, player
+    outlines (normal / thin / thick / off; off is smoother), DPS
     window, the hold for dropped players. The host's rules apply. Saved in
     Saved Games\Hades\HadesOnline\settings.txt.
   * A boss goes for the player with the highest DPS (last 10 s).
@@ -300,8 +301,9 @@ Logs (please send these back after a test)
     显示每个人投的门。
   * 救人：走到倒地的队友旁边按住 E（交互键，手柄也行）3 秒，队友以 10 点血站起来。
   * 多人设置：游戏中按 ESC →「Multiplayer settings」，或 Online 页面右侧，点一下
-    切换：敌人血量/伤害每多一人加多少、救人按住时间和血量、伤害统计开关、DPS 统计
-    秒数、掉线等待时间。以主机的设置为准，保存在
+    切换：敌人血量/伤害每多一人加多少、救人按住时间和血量、伤害统计开关、玩家描边
+    （正常/细/粗/关，关掉更流畅）、DPS 统计秒数、掉线等待时间。以主机的设置为准
+    （伤害统计和描边是每人自己的选择），保存在
     Saved Games\Hades\HadesOnline\settings.txt。
   * Boss 优先攻击 DPS 最高的玩家（最近 10 秒）。
   * 逃脱中有人掉线：游戏暂停最多 180 秒等他；重新加入同一次逃脱会拿回自己的英雄，

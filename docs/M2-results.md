@@ -458,3 +458,15 @@ overwrites that room's start hero with its mid-room state.
 
 Not changed: when the host's game crashes, the guests go to the main menu and must press Join again (they do not retry by
 themselves); dev "rejoin=1" retries every 10 s.
+
+## 0.6.9 (2026-12-14): the user's test of 0.6.8 (host by hand, two bots)
+
+| Report / finding | Cause | Change | Tested |
+|---|---|---|---|
+| P2 and P3 came back mid-escape with P1's gun and P1's boons | the guest's kept heroes carried the previous escape's run token (a "newrun" follow did not take the new one), and the host gave the escape its token only at the first LoadMap, after the game had saved: the rejoin was not recognised | the token on every follow; the host's StartNewRun sets the token before the save; a guest that was not in the escape until now looks for its own kept hero on every follow (a "newrun" follow too: the host's save may still be from the House) and drops kept heroes only of older escapes | host bot (spear) + guest bot (sword), guest killed in the first room and in a later room: both times back with its own sword and boons |
+| Less smooth with the player outlines | the outline costs frame rate (side by side: smoother without) | setting "Player outlines": normal / thin / thick / off, each player's own, applied at once | toggled in game, every hero updated |
+| No "Multiplayer settings" in the ESC menu in the courtyard | shown only with a guest connected | also while hosting alone | button shown with nobody joined |
+| Choppy on the new monitor | Windows ran the 4K monitor at 59 Hz (60 fps cap; the game ticks 90/s) | the user's display set to 120 Hz (not a mod change) | 120 frames per 1 s in the foreground |
+| Self-test failed on this PC | the tests read the player's own settings file (enemy health +0%) | the tests use their own values | all checks pass |
+
+Not changed: a guest whose game crashed before its first kept hero of an escape still gets a copy of the host's hero.
