@@ -390,6 +390,97 @@ local function ApplyLoadoutToPuppet(netId)
 	return true
 end
 
+
+---------------------------------------------------------------- 0.6.11: the others' boons on their puppets
+
+-- A puppet fired its weapon without the owner's boons: the others saw plain attacks (no Ares rift for a cast, no
+-- Zeus swipe, ...). Each PC sends the boons of its attack, special, cast and dash ("Boons"); on the other PCs the
+-- puppet's weapons get the visible part of those boons: the boons' weapon and projectile property changes with a
+-- name or a switch for a value (the projectile, its graphics, the fire effects, the curse switched on). Number changes (damage, speed) are
+-- left out: a puppet's hits deal nothing anyway (the owner's PC decides), and nothing else of the boon runs. A
+-- puppet's unit is new on every map, so the boons go on again there; a boon swapped mid-room is right from the next room.
+local BOON_SLOTS = { Melee = true, Secondary = true, Ranged = true, Rush = true }
+local remoteBoons = {} -- [netId] = "Name,Name,..."
+local boonGod -- [trait name] = the god's loot name (its package has the boon's art)
+
+local function LocalBoons(me)
+	local names, seen = {}, {}
+	for _, tr in pairs(me and me.Traits or {}) do
+		local n = tr and tr.Name
+		local td = n and TraitData and TraitData[n]
+		if td and BOON_SLOTS[td.Slot] and not seen[n] then
+			seen[n] = true
+			names[#names + 1] = n
+		end
+	end
+	table.sort(names)
+	return table.concat(names, ",")
+end
+
+local function BoonGod(traitName)
+	if not boonGod then
+		boonGod = {}
+		for lootName, loot in pairs(LootData or {}) do
+			if type(loot) == "table" and loot.GodLoot then
+				for _, list in ipairs({ loot.WeaponUpgrades, loot.Traits }) do
+					for _, n in pairs(type(list) == "table" and list or {}) do
+						if type(n) == "string" then boonGod[n] = lootName end
+					end
+				end
+			end
+		end
+	end
+	return boonGod[traitName]
+end
+
+local function VisibleChanges(traitName)
+	local td = TraitData and TraitData[traitName]
+	local out = {}
+	for _, pc in ipairs(td and td.PropertyChanges or {}) do
+		local v = pc.ChangeValue
+		-- (0.6.11: also the curses: a boon switches its effect on with EffectProperty "Active" = true; the puppet's hits
+		-- then put the curse on the enemy on every PC, so everybody sees it; its damage over time is the puppet's = 0)
+		if (pc.WeaponProperty or pc.ProjectileProperty or pc.EffectProperty) and (type(v) == "string" or type(v) == "boolean") then
+			local c = {}
+			for k, x in pairs(pc) do c[k] = x end
+			c.TraitName = nil -- (checked against this PC's hero otherwise)
+			out[#out + 1] = c
+		end
+	end
+	return out
+end
+
+Online.Handlers.Boons = function(d, session)
+	if not Online.IsRemoteId(d.p) or type(d.b) ~= "string" then return end
+	if remoteBoons[d.p] == d.b then return end
+	remoteBoons[d.p] = d.b
+	log("boons of player %d: %s", d.p, d.b ~= "" and d.b or "none")
+end
+
+local function ApplyBoonsToPuppet(netId, puppet, unit)
+	local str = remoteBoons[netId]
+	if not str or not unit then return end
+	local key = tostring(unit) .. "|" .. str
+	if puppet.HadesOnlineBoonsKey == key then return end
+	puppet.HadesOnlineBoonsKey = key
+	local applied, packages = {}, {}
+	for name in str:gmatch("[^,]+") do
+		local changes = VisibleChanges(name)
+		if #changes > 0 then
+			local god = BoonGod(name)
+			if god and not packages[god] then
+				packages[god] = true
+				pcall(LoadPackages, { Names = { god } })
+			end
+			local ok, err = pcall(PuppetScope, nil, function()
+				HeroContext.RunWithHeroContext(puppet, ApplyUnitPropertyChanges, puppet, changes, false)
+			end)
+			applied[#applied + 1] = name .. (ok and "" or ("(FAILED: " .. tostring(err) .. ")"))
+		end
+	end
+	log("puppet of player %d (unit %s): boons shown on its weapons: %s", netId, tostring(unit),
+		#applied > 0 and table.concat(applied, ", ") or "none with a visible change")
+end
 -- capture: this PC's input is sent; inject: remote frames drive the puppets at
 -- all (per player below). With inject off the engine leaves the virtual slots
 -- neutral, and frames that arrive meanwhile are dropped natively.
@@ -881,6 +972,12 @@ function SyncHero.Tick()
 				log("sent loadout %s", key)
 			end
 		end
+		-- 0.6.11: the boons of the attack, special, cast and dash (shown on this PC's puppet on the other PCs)
+		local boons = LocalBoons(me)
+		if boons ~= state.sentBoons and session:Send("Boons", { p = Online.LocalPlayerId(), b = boons }, true) then
+			state.sentBoons = boons
+			log("sent boons: %s", boons ~= "" and boons or "none")
+		end
 	end
 
 	-- outgoing HeroSnap (decision 14: health, max health and dead for the bars)
@@ -909,6 +1006,8 @@ function SyncHero.Tick()
 		local puppetUnit = CoopPlayers.PuppetsReady and puppet.ObjectId and not puppet.IsDead and puppet.ObjectId or nil
 		if puppetUnit then
 			local ok, changed = pcall(ApplyLoadoutToPuppet, netId)
+			local okB, errB = pcall(ApplyBoonsToPuppet, netId, CoopPlayers.GetHero(coop) or puppet, puppetUnit)
+			if not okB then log("boons on the puppet of player %d failed: %s", netId, tostring(errB)) end
 			if not ok then
 				log("puppet re-equip of player %d failed: %s", netId, tostring(changed))
 			elseif changed then
@@ -1138,7 +1237,7 @@ function SyncHero.Init()
 	local previous = Online.OnSessionState
 	Online.OnSessionState = function(session, old, new)
 		if previous then previous(session, old, new) end
-		if new == "Connected" then state.sentLoadoutKey = nil end
+		if new == "Connected" then state.sentLoadoutKey = nil; state.sentBoons = nil end
 		if new ~= "Connected" then
 			SetInput(false, false)
 		end
@@ -1149,6 +1248,7 @@ function SyncHero.Init()
 		for _, id in ipairs(added or {}) do
 			log("roster: player %d (%s) joined (%s)", id, Online.PlayerName(id), tostring(why))
 			state.sentLoadoutKey = nil -- the newcomer needs our loadout
+			state.sentBoons = nil -- and our boons (0.6.11)
 		end
 		for _, id in ipairs(removed or {}) do
 			log("roster: player %d left (%s)", id, tostring(why))

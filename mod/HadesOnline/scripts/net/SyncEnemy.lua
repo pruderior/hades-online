@@ -1038,6 +1038,16 @@ local function OnEncounterStart(d, session)
 	if d.r ~= state.serial or not enc then return end
 	enc.InProgress = true
 	enc.Completed = false
+	-- 0.6.11: the Asphodel boat (B_Wrapping01, encounter WrappingAsphodel): its start sets the boat going (the
+	-- landing moved away, the scenery moving past). Its events are the host's encounter, so a guest never ran
+	-- them, and at the end the walls between the boat and the exit stayed: the guest could not reach the door.
+	if type(enc.WrappingData) == "table" and type(WrappingEncounterStartPresentation) == "function" and not enc.HadesOnlineWrap then
+		enc.HadesOnlineWrap = "started"
+		thread(function()
+			local ok, err = pcall(WrappingEncounterStartPresentation, enc)
+			log("guest: the boat's start (WrappingEncounterStartPresentation): %s", ok and "done" or tostring(err))
+		end)
+	end
 	if enc.EncounterType ~= "NonCombat" then
 		pcall(ShowSuperMeter)
 		if not enc.DelayedStart then
@@ -1072,6 +1082,26 @@ local function OnEncounterEnd(d, session)
 	enc.InProgress = false
 	if enc.ClearTime == nil and type(_worldTime) == "number" then enc.ClearTime = _worldTime - (enc.StartTime or _worldTime) end
 	Count("encounterEnd")
+	-- 0.6.11: the boat lands (the landing comes back, the walls in the way go, the gate opens)
+	if type(enc.WrappingData) == "table" and enc.HadesOnlineWrap ~= "ended" then
+		local started = enc.HadesOnlineWrap == "started" and type(enc.WrappingData.EndingIds) == "table"
+		enc.HadesOnlineWrap = "ended"
+		thread(function()
+			local ok, err
+			if started and type(WrappingEncounterEndPresentation) == "function" then
+				ok, err = pcall(WrappingEncounterEndPresentation, enc)
+			else
+				-- this PC came in after the boat set off: the landing never moved here; only the walls and the gate
+				ok, err = pcall(function()
+					Destroy({ Ids = GetIds({ Name = "WaterEndingObjectsDestroy" }) })
+					if enc.WrappingData.StartingGroupName then Destroy({ Ids = GetIds({ Name = enc.WrappingData.StartingGroupName }) }) end
+					SetAnimation({ DestinationId = 548134, Name = "MurderBoatGateReverse" })
+				end)
+			end
+			log("guest: the boat lands (%s): %s", started and "WrappingEncounterEndPresentation" or "walls and gate only",
+				ok and "done" or tostring(err))
+		end)
+	end
 	if SyncRoom.StandUpIfDown then SyncRoom.StandUpIfDown("encounter end") end
 	thread(function()
 		local ok, err = pcall(EndEncounterEffects, CurrentRun, room, enc)
@@ -1495,6 +1525,18 @@ local function Install()
 		return base(victim, triggerArgs, ...)
 	end)
 	-- host: the room's encounter start / end
+	-- 0.6.11: guest: who takes a living boss mirror's health bar away (logged with the call stack)
+	Wrap("RemoveEnemyUI", function(base, enemy, ...)
+		if Following() and type(enemy) == "table" and enemy.HadesOnlineMirror and enemy.UseBossHealthBar and not enemy.IsDead then
+			Count("bossBarRemoved")
+			if C("bossBarRemoved", true) <= 10 then
+				local tb = debug and debug.traceback and debug.traceback("", 2) or ""
+				log("guest: RemoveEnemyUI on the living boss mirror %s %s: %s", tostring(enemy.HadesOnlineMirror),
+					tostring(enemy.Name), (tb:gsub("\n%s*", " | ")):sub(1, 600))
+			end
+		end
+		return base(enemy, ...)
+	end)
 	Wrap("StartEncounter", function(base, currentRun, currentRoom, currentEncounter, ...)
 		if IsHost() and InRunRoom() and currentRoom and currentEncounter and currentEncounter == currentRoom.Encounter then
 			Send("EncounterStart", { nm = currentEncounter.Name, ty = currentEncounter.EncounterType, t = Now() }, true)
@@ -1638,8 +1680,42 @@ function SyncEnemy.Tick()
 	elseif Following() then
 		local ok, err = pcall(GuestTick, t)
 		if not ok then log("guest tick: %s", tostring(err)) end
+		local okB, errB = pcall(SyncEnemy.BossBarWatch, t)
+		if not okB then log("guest boss bar watch: %s", tostring(errB)) end
 	end
 	StatsLog(t)
+end
+
+-- 0.6.11: guest: a boss mirror that is alive keeps its boss health bar (top of the screen; the boss's
+-- status effects show under it). Seen in the Hades fight: after a stage with the white shield a guest had no
+-- bar and no effect icons for the rest of the fight. Once a second: a living, visible boss mirror without
+-- its bar for 1.5 s gets it again (the game's CreateHealthBar; the cause is logged by the RemoveEnemyUI wrapper).
+function SyncEnemy.BossBarWatch(t)
+	if t - (state.bossBarAt or 0) < 1000 then return end
+	state.bossBarAt = t
+	if not InRunRoom() then return end
+	local titles = ScreenAnchors and ScreenAnchors.BossHealthTitles
+	for _, m in pairs(state.mirrors) do
+		local e = m.e
+		if e and e.UseBossHealthBar and not e.IsDead and not e.IsInvisible and e.ObjectId and not e.HideHealthBar then
+			local has = titles ~= nil and titles[e.ObjectId] ~= nil
+			if has then
+				m.hadBar = true -- (the bar comes with the boss's intro: only a bar it had is made again)
+				m.barMissingSince = nil
+			elseif m.hadBar then
+				m.barMissingSince = m.barMissingSince or t
+				if t - m.barMissingSince >= 1500 then
+					m.barMissingSince = nil
+					e.HasHealthBar = false
+					local ok, err = pcall(CreateHealthBar, e)
+					if ok then pcall(UpdateHealthBar, e, 0, { Force = true }) end
+					Count("bossBarRestored")
+					log("guest: boss %s (mirror %s) had no health bar: made again (%s; health %s/%s)", tostring(e.Name),
+						tostring(e.HadesOnlineMirror), ok and "ok" or tostring(err), tostring(e.Health), tostring(e.MaxHealth))
+				end
+			end
+		end
+	end
 end
 
 ---------------------------------------------------------------- init

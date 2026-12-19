@@ -234,7 +234,10 @@ function Menu.Tick()
 		return
 	end
 	local session = Online.Session
-	if session:IsConnected() then
+	-- 0.6.11: only a guest goes on by itself once connected (to the host's save). The host stays on this page
+	-- until it presses "Start game": before, the first guest's arrival started the host's game, and the others
+	-- had to join a game already running.
+	if session:IsConnected() and session.role == "guest" then
 		Proceed()
 	end
 	if not Menu.screen then
@@ -660,6 +663,11 @@ function HadesOnlineSettingPress(screen, button)
 	pcall(ModifyTextBox, { Id = button.Id, Text = GameSettingLabel(key), AutoSetDataProperties = false })
 end
 
+function HadesOnlineInvitePress(screen, button)
+	local ok, err = OnlineSteamInvite()
+	OnlineLog("[menu] in-game Invite Steam friends pressed: " .. (ok and "Steam invite dialog opened" or tostring(err)))
+end
+
 function HadesOnlineSettingsClose(screen, button)
 	DisableShopGamepadCursor()
 	PlaySound({ Name = "/SFX/Menu Sounds/FatedListClose" })
@@ -695,6 +703,21 @@ function Menu.OpenGameSettings()
 		b.SettingKey = key
 		c["Setting" .. i] = b
 		CreateTextBox({ Id = b.Id, Text = GameSettingLabel(key), OffsetX = 0, OffsetY = 0, FontSize = 22, Color = Color.White,
+			Font = "AlegreyaSansSCRegular", ShadowBlur = 0, ShadowColor = { 0, 0, 0, 1 }, ShadowOffset = { 0, 2 },
+			Justification = "Center", DataProperties = { OpacityWithOwner = true } })
+	end
+	-- 0.6.11: the host can invite more Steam friends during the game (before, "Invite friends" was only on the
+	-- Online page, before the game started: a friend not invited then had no way in)
+	local s = Online.Session
+	local ti = type(OnlineSteamInfo) == "function" and OnlineSteamInfo() or nil
+	local lb = type(ti) == "table" and type(ti.lobby) == "table" and ti.lobby or nil
+	if s.role == "host" and type(OnlineSteamInvite) == "function" and lb and lb.isOwner and lb.id ~= "" and lb.id ~= "0" then
+		local b = CreateScreenComponent({ Name = "ButtonDefault", Scale = 1.0, Group = "Combat_Menu", X = 960,
+			Y = 250 })
+		SetScaleX({ Id = b.Id, Fraction = 2.2 })
+		b.OnPressedFunctionName = "HadesOnlineInvitePress"
+		c.InviteButton = b
+		CreateTextBox({ Id = b.Id, Text = "Invite Steam friends", OffsetX = 0, OffsetY = 0, FontSize = 22, Color = Color.White,
 			Font = "AlegreyaSansSCRegular", ShadowBlur = 0, ShadowColor = { 0, 0, 0, 1 }, ShadowOffset = { 0, 2 },
 			Justification = "Center", DataProperties = { OpacityWithOwner = true } })
 	end

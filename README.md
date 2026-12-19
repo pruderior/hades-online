@@ -1,7 +1,7 @@
 # Hades Online
 
 Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290): up to
-4 players, the host makes a room, friends join through Steam. Current version: **0.6.10**
+4 players, the host makes a room, friends join through Steam. Current version: **0.6.11**
 (prerelease). Design: [docs/DESIGN.md](docs/DESIGN.md).
 
 [中文](#中文) · [English](#english)
@@ -11,7 +11,7 @@ Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290):
 ## 中文
 
 Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他人通过 Steam 好友加入。当前版本
-**0.6.10**（预发布）。
+**0.6.11**（预发布）。
 
 ### 能做什么
 
@@ -19,6 +19,8 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
   从同一个地方、同样的进度开始。客机自己的存档不会被使用或修改。
 - **跟着主机走**：主机开始逃脱，客机自动进入同一个房间；每个人保留自己的英雄（血量、
   武器、形态、信物、祝福）。
+- **看得到队友的祝福**：队友的攻击、特殊攻击、魔法和冲刺带着他们自己祝福的效果（投射物、攻击特效、
+  诅咒），敌人身上谁上的诅咒大家都看得到。伤害仍然只由出手的人自己的电脑结算。
 - **同一批敌人**：所有电脑上敌人、位置、攻击和死亡都相同；你自己的攻击会算数（由主机的
   游戏结算），敌人打你在你自己的电脑上判定。每多一个玩家，敌人血量 +50%（可在设置里改）。
 - **选门投票**：房间的门打开后，每个人走到一扇门前按 **E**（「继续前进」）就是投票，可以
@@ -67,8 +69,9 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
 1. 从 [Releases](../../releases) 页面下载 `HadesOnline-<版本>.zip`（每个玩家都要装同一个
    版本；0.6.x 不能和 0.5.x 连接）。
 2. 关闭 Hades，解压到任意位置（不要解压进游戏目录），双击 `install.cmd`。
-3. **从 Steam 启动 Hades**（Steam 加入需要 Steam 启动游戏）。
-4. 主机：主菜单 →「游戏模式」→ Online →「Host (Steam + IP)」，再按「Start game」选存档位。
+3. **从 Steam 启动 Hades**（Steam 加入需要 Steam 启动游戏）。装过旧版本直接装新版即可，安装器会替换旧文件。
+4. 主机：主菜单 →「游戏模式」→ Online →「Host (Steam + IP)」，等朋友都加入后再按「Start game」选存档位（有人加入
+   不会自动开始）。游戏开始后还想拉人：ESC →「Multiplayer settings」→「Invite Steam friends」。
 5. 客机（主机的 Steam 好友）：打开同一个 Online 页面，点「Join …'s game」按钮；也可以用
    Steam 的「加入游戏」或邀请。
 6. 包里的 `INSTALL.txt`（中英文）有完整说明、IP 直连方式和日志位置。
@@ -91,6 +94,9 @@ Current version **0.6.10** (prerelease).
   the same progress. A guest's own saves are never used or changed.
 - **Guests follow the host** into every room; each player keeps their own hero (health,
   weapon, aspect, keepsake, boons).
+- **Your friends' boons show**: their attack, special, cast and dash carry the look of their own boons
+  (projectiles, attack effects, curses), and everybody sees the curses on the enemies. Damage is still decided
+  by the attacker's own PC.
 - **The same enemies** on every PC (positions, attacks, deaths); your own hits count (the
   host's game applies them); enemies hit you on your own PC. Enemies have +50% health per
   extra player (a setting).
@@ -150,9 +156,10 @@ Current version **0.6.10** (prerelease).
 1. Download `HadesOnline-<version>.zip` from [Releases](../../releases) (every player needs
    the same version; 0.6.x does not connect to 0.5.x).
 2. Close Hades, unzip anywhere (not into the game folder), double-click `install.cmd`.
-3. **Start Hades from Steam** (joining through Steam needs it).
-4. Host: main menu -> "Select gamemode" -> Online -> "Host (Steam + IP)", then "Start game" and
-   pick a save slot.
+3. **Start Hades from Steam** (joining through Steam needs it). Over an older version: just install the new one.
+4. Host: main menu -> "Select gamemode" -> Online -> "Host (Steam + IP)"; once your friends are in, press
+   "Start game" and pick a save slot (a guest joining does not start it). To invite more during the game:
+   ESC -> "Multiplayer settings" -> "Invite Steam friends".
 5. Guests (the host's Steam friends): open the same Online page and click "Join …'s game", or
    use Steam's "Join Game" / an invitation.
 6. `INSTALL.txt` in the zip (English + 中文) has the details, IP join and where the logs are.

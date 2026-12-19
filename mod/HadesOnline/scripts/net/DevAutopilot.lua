@@ -75,6 +75,12 @@ local P = {
 	-- 0.6.6: "reroll=N": in the first N voted rooms the host rerolls a door (the game's
 	-- AttemptReroll, as Fated Persuasion; a door a guest voted for if any) before its own vote
 	reroll = num(pilot, "reroll", 0),
+	-- 0.6.11: "bosscut=N": in a boss fight, every 20 s a boss above N% health (and not in a stage transition) is set
+	-- to N% (its stages and phase changes come quickly; the guests fight it with devdown fight=1)
+	bosscut = num(pilot, "bosscut", -1),
+	-- 0.6.11: "cerberus=1": 10 s into D_Hub the host runs the game's ExitNPCPresentation for Cerberus (what the satyr
+	-- sack and his dialogue do: the block in front of the boss door goes, he moves off)
+	cerberus = num(pilot, "cerberus", 0) == 1,
 }
 if P.weapon == "none" then P.weapon = nil end
 -- 0.6.0 hardening: autopilot "elite=HeavyMeleeElite@2" spawns one elite enemy of that type with
@@ -109,7 +115,10 @@ local D = { room = num(down, "room", 2), delay = num(down, "delay", 6), done = n
 	revive = num(down, "revive", 0) == 1,
 	-- 0.6.7: "drop=N": in this PC's N-th run room, 12 s after the load, close the connection without a
 	-- goodbye (a dropped connection; with "rejoin=1" the game joins again by itself from the menu)
-	drop = num(down, "drop", -1) }
+	drop = num(down, "drop", -1),
+	-- 0.6.11: "walkdoor=1": once the doors are open, walk this PC's hero to the voted door with the game's own
+	-- pathing (Move), log how close it got after 12 s, then vote (the boat room: walls in the way)
+	walkdoor = num(down, "walkdoor", 0) == 1 }
 local GOD_FLAG = "HadesOnlineDevGod"
 local RUNS_STASH = "HadesOnline.devAutopilotRuns"
 
@@ -341,6 +350,7 @@ local function RunRoom(gen, map)
 	local eliteDone = false
 	if P.god then GodOn(CurrentRun and CurrentRun.Hero, map) end
 	local t, moved, lastStatus, released, completedFor = 0, false, 0, false, 0
+	st.bosscutAt = nil
 	local fightUntil = P.timeout
 	local downDone, encFor = false, 0
 	-- the room jump= leads to: no Kill() there (mode kill stands still; mode fight fights and
@@ -355,7 +365,7 @@ local function RunRoom(gen, map)
 		end
 		log("%s: jump target reached: mode %s%s", map, mode, mode == "idle" and ", no Kill() in this room" or "")
 	end
-	while Current(gen) and t < 300 do
+	while Current(gen) and t < (P.bosscut > 0 and 900 or 300) do
 		local room = CurrentRun and CurrentRun.CurrentRoom
 		local enc = room and room.Encounter
 		local killed = 0
@@ -450,6 +460,23 @@ local function RunRoom(gen, map)
 			KillHero(hero, {})
 			wait(5)
 			log("%s: afterdown: 5 s later the host's hero is %s", map, hero.IsDead and "STILL DOWN" or "up")
+		end
+		if P.cerberus and map == "D_Hub" and t >= 10 and not st.cerberusDone then
+			st.cerberusDone = true
+			log("%s: cerberus=1: ExitNPCPresentation for Cerberus (547487 to 551568, 551569 deleted)", map)
+			thread(ExitNPCPresentation, {}, { InitialWaitTime = 0.2, ObjectId = 547487, TeleportToId = 551568, DeleteId = 551569,
+				EndUnlockText = "ClearedCerberus", FullFadeTime = 1.8 })
+		end
+		if P.bosscut > 0 and enc and enc.InProgress and t - (st.bosscutAt or -100) >= 20 then
+			for _, e in pairs(ActiveEnemies or {}) do
+				if e.IsBoss and not e.IsDead and not e.InTransition and e.MaxHealth and e.Health and e.Health > e.MaxHealth * P.bosscut / 100 + 1 then
+					st.bosscutAt = t
+					local before = e.Health
+					e.Health = math.floor(e.MaxHealth * P.bosscut / 100)
+					pcall(UpdateHealthBar, e, 0, { Force = true })
+					log("%s: bosscut: %s health %s -> %s (phase %s)", map, tostring(e.Name), tostring(before), tostring(e.Health), tostring(e.CurrentPhase))
+				end
+			end
 		end
 		if P.elite and not eliteDone and st.roomsInRun >= P.eliteRoom and enc and enc.InProgress and t >= 8 then
 			eliteDone = true
@@ -872,6 +899,20 @@ local function OnMap(map)
 					local door = target and Party.LocalDoor(target)
 					if door then
 						wait(0.5 + math.random() * 2)
+						if D.walkdoor and st.walked ~= map then
+							st.walked = map
+							local hero = CurrentRun.Hero
+							local function Dist()
+								local a, b = GetLocation({ Id = hero.ObjectId }), GetLocation({ Id = door.ObjectId })
+								return (a and b) and math.floor(math.sqrt((a.X - b.X) ^ 2 + (a.Y - b.Y) ^ 2)) or -1
+							end
+							local d0 = Dist()
+							pcall(Move, { Id = hero.ObjectId, DestinationId = door.ObjectId, SuccessDistance = 100 })
+							wait(12)
+							log("%s (guest): walkdoor=1: walked toward door %s: distance %d -> %d%s", map, tostring(target), d0, Dist(),
+								Dist() <= 250 and " (REACHED)" or " (NOT reached)")
+							pcall(Stop, { Id = hero.ObjectId })
+						end
 						if D.door then
 							local hero = CurrentRun.Hero
 							local l = GetLocation({ Id = door.ObjectId })

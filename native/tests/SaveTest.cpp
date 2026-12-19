@@ -620,6 +620,12 @@ const char *kHostMenu = R"LUA(
     assert(Online.Session:Host(39135, "127.0.0.1"))
     assert(fakeGuest:Join("127.0.0.1", 39135))
     gamemodePage("test")
+    -- 0.6.11: the host stays on the Online page when a guest connects; "Start game" opens the save-slot screen
+    pump({ fakeGuest, tickAll }, 1500, function() return Online.Session:IsConnected() end)
+    pump({ fakeGuest, tickAll }, 500)
+    if calls.profiles ~= 0 then return false, "host: the save-slot screen opened when the guest connected (no Start game)" end
+    if not Menu.PressStart then return false, "host: no Menu.PressStart" end
+    Menu.PressStart()
     pump({ fakeGuest, tickAll }, 4000, function() return calls.profiles > 0 end)
     local hi = OnlineSaveHostInfo()
     if calls.profiles ~= 1 or not hi.armed then return false, string.format("host: profiles %d armed %s", calls.profiles, tostring(hi.armed)) end
@@ -627,7 +633,7 @@ const char *kHostMenu = R"LUA(
     fakeGuest:Send("SaveRequest", { reason = "connected" }, true)
     pump({ fakeGuest, tickAll }, 300)
     if OnlineSaveHostInfo().sent ~= hi.sent then return false, "host sent before picking a slot" end
-    return true, "host: save-slot screen opened once, pick-time send armed; a SaveRequest before the pick sends nothing"
+    return true, "host: stays on the Online page when the guest connects; Start game opens the save-slot screen once, pick-time send armed; a SaveRequest before the pick sends nothing"
 )LUA";
 
 const char *kHostPicked = R"LUA(

@@ -1000,6 +1000,20 @@ local function Install(why)
 		end
 		return base(...)
 	end)
+	-- 0.6.11: an NPC leaves after its dialogue (the game's ExitNPCPresentation: Cerberus in the Styx hub D_Hub
+	-- after the satyr sack, ...): it deletes what stood in the way and moves the NPC off. The dialogue is the
+	-- host's only, so on a guest Cerberus and the block in front of the boss door stayed: the guest could not
+	-- reach that door. The host sends what moved; a guest does the same without the fade (it is playing).
+	Wrap("ExitNPCPresentation", function(base, source, args, ...)
+		if IsHost() and GuestCount() > 0 and InRunRoom() and type(args) == "table" then
+			local obj = args.ObjectId or (type(source) == "table" and source.ObjectId) or nil
+			Session():Send("NPCExit", { map = state.map, o = obj, alt = args.AltObjectId, to = args.TeleportToId,
+				del = args.DeleteId, txt = args.EndUnlockText }, true)
+			log("host: an NPC leaves (object %s to %s, %s deleted): NPCExit sent to the guests", tostring(obj),
+				tostring(args.TeleportToId), tostring(args.DeleteId))
+		end
+		return base(source, args, ...)
+	end)
 	Wrap("HandleDeath", function(base, ...)
 		state.pendingKind = "death"
 		-- 0.6.10: everybody is down: the guests play the game's death presentation too (before, they saw the
@@ -1435,8 +1449,31 @@ local function OnRunDeath(d, session)
 	end)
 end
 
+-- 0.6.11: guest: an NPC of the host's room left (ExitNPCPresentation on the host): the same objects here
+local function OnNPCExit(d, session)
+	if session.role ~= "guest" or d.p ~= 1 or not Following() then return end
+	if d.map ~= state.map then
+		log("guest: NPCExit for %s ignored (this PC is on %s)", tostring(d.map), tostring(state.map))
+		return
+	end
+	local ok, err = pcall(function()
+		if d.del then Destroy({ Id = d.del }) end
+		if d.to then
+			if d.o then Teleport({ Id = d.o, DestinationId = d.to }) end
+			if d.alt then Teleport({ Id = d.alt, DestinationId = d.to }) end
+		end
+	end)
+	log("guest: an NPC of the host's room left: object %s to %s, %s deleted: %s", tostring(d.o), tostring(d.to),
+		tostring(d.del), ok and "done" or tostring(err))
+	if ok and type(d.txt) == "string" and type(DisplayUnlockText) == "function" then
+		thread(DisplayUnlockText, { TitleText = d.txt .. "_Title", SubtitleText = d.txt .. "_Subtitle",
+			AnimationName = "LocationTextBGGeneric", AnimationOutName = "LocationTextBGGenericOut", Delay = 0.3 })
+	end
+end
+
 function SyncRoom.Init()
 	Online.Handlers.RunDeath = OnRunDeath
+	Online.Handlers.NPCExit = OnNPCExit
 	Online.Handlers.RoomState = OnRoomState
 	Online.Handlers.RunOffer = function(d, session) OnRunMessage("RunOffer", d, session) end
 	Online.Handlers.RunChunk = function(d, session) OnRunMessage("RunChunk", d, session) end

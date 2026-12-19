@@ -17,7 +17,9 @@ Install
        install.cmd -GameDir "D:\SteamLibrary\steamapps\common\Hades"
   The installer never overwrites a file it did not install: if a target file
   already exists (for example another mod loader), it stops and changes nothing.
-  It installs into both x64 (DirectX) and x64Vk (Vulkan).
+  It installs into both x64 (DirectX) and x64Vk (Vulkan). Over an older version:
+  just run the new install.cmd; it replaces the old files (also when the old
+  install record is gone: the old mod folder is backed up next to install.cmd).
 
 Uninstall
   Close Hades, double-click uninstall.cmd. Only the files the installer copied
@@ -53,8 +55,10 @@ Play
      "Invite friends" and "Start game".
   2. "Invite friends" opens Steam's invite window (Steam overlay): pick the
      friends to invite there. You can also invite later, in the game:
-     Shift+Tab -> Friends -> right-click a friend -> "Invite to game".
-  3. "Start game" opens the save-slot screen whenever you like, also with no
+     Shift+Tab -> Friends -> right-click a friend -> "Invite to game", or (0.6.11)
+     ESC -> "Multiplayer settings" -> "Invite Steam friends".
+  3. "Start game" opens the save-slot screen whenever you like (a guest joining
+     does not start the game: you press it once everybody is in), also with no
      guest yet: you play alone until friends join. Every friend who joins later
      gets a copy of your latest save and appears next to you.
   4. When the last guest leaves you keep hosting ("Hosting (0 guests)"); friends
@@ -207,6 +211,8 @@ Logs (please send these back after a test)
        install.cmd -GameDir "D:\SteamLibrary\steamapps\common\Hades"
   安装程序绝不覆盖不是它安装的文件：如果目标文件已存在（例如别的 mod 加载器），
   它会停止并且不做任何修改。DirectX（x64）和 Vulkan（x64Vk）两个版本都会安装。
+  装过旧版本：直接运行新版的 install.cmd，它会替换旧文件（旧的安装记录丢了也可以：
+  旧的 mod 文件夹会备份到 install.cmd 旁边）。
 
 卸载
   关闭 Hades，双击 uninstall.cmd，只删除安装程序复制过去的文件。
@@ -237,8 +243,10 @@ Logs (please send these back after a test)
      页面显示 "Hosting (0 guests), up to 4 players."，下面是
      "Steam lobby ready (IP: UDP 27016)."。按钮变为「Invite friends」和「Start game」。
   2.「Invite friends」打开 Steam 的邀请窗口（Steam 界面），在里面选要邀请的好友。
-     进游戏后也可以邀请：Shift+Tab -> 好友 -> 右键好友 ->「邀请加入游戏」。
-  3.「Start game」随时打开存档选择界面，没有客机也可以：好友加入之前你一个人玩。
+     进游戏后也可以邀请：Shift+Tab -> 好友 -> 右键好友 ->「邀请加入游戏」，或者（0.6.11）
+     ESC ->「Multiplayer settings」->「Invite Steam friends」。
+  3.「Start game」随时打开存档选择界面（有人加入不会自动开始，等大家都进来再按），
+     没有客机也可以：好友加入之前你一个人玩。
      之后加入的好友会收到你最新存档的副本，并出现在你身边。
   4. 最后一个客机离开后你仍在主持（"Hosting (0 guests)"），好友可以再次加入。
      在 Online 页面按返回（或退出游戏）结束主持。

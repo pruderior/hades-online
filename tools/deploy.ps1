@@ -1,4 +1,4 @@
-# Hades Online - MIT License, Copyright (c) Hades Online contributors
+﻿# Hades Online - MIT License, Copyright (c) Hades Online contributors
 #
 # Installs the mod loader + mods into a Hades (Steam) folder, or removes exactly
 # what a previous run installed.
@@ -160,9 +160,22 @@ function Find-HadesDir {
     return $null
 }
 
+# 0.6.11: install.cmd started from inside the zip (Windows runs it from a temp copy without the rest of the
+# package): say so instead of a missing-file error
+$isPackage = (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'loader')) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Mods'))
+$isRepo = Test-Path -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'native\CMakeLists.txt')
+if (-not $SourceDir -and -not $isPackage -and -not $isRepo) {
+    Write-Host '请先把整个 zip 解压到一个文件夹，再双击解压出来的 install.cmd（不能在 zip 里面直接运行）。' -ForegroundColor Red
+    Write-Host 'Unzip the whole package into a folder first, then run install.cmd from there (not from inside the zip).' -ForegroundColor Red
+    throw "the package's loader\ and Mods\ folders are not next to install.ps1 ($PSScriptRoot)"
+}
+
 if (-not $GameDir) {
     $GameDir = Find-HadesDir
-    if (-not $GameDir) { throw 'Hades folder not found; pass -GameDir "<...>\steamapps\common\Hades"' }
+    if (-not $GameDir) {
+        Write-Host '找不到 Hades 的游戏文件夹。请用：install.cmd -GameDir "D:\SteamLibrary\steamapps\common\Hades"' -ForegroundColor Red
+        throw 'Hades folder not found; pass -GameDir "<...>\steamapps\common\Hades"'
+    }
 }
 $GameDir = (Resolve-Path -LiteralPath $GameDir).Path.TrimEnd('\')
 $modsDir = Join-Path $GameDir 'Content\Mods'
@@ -173,13 +186,34 @@ foreach ($probe in 'x64\Hades.exe', 'x64Vk\Hades.exe', 'Content\Scripts\Main.lua
     if (-not (Test-Path (Join-Path $GameDir $probe))) { throw "$GameDir does not look like a Hades install (missing $probe)" }
 }
 $running = Get-Process -Name Hades -ErrorAction SilentlyContinue
-if ($running) { throw "Hades is running (pid $($running.Id -join ', ')); close it first" }
+if ($running) {
+    Write-Host 'Hades 正在运行，请先关闭游戏再安装。' -ForegroundColor Red
+    throw "Hades is running (pid $($running.Id -join ', ')); close it first"
+}
 
 function Get-Sha256([string]$path) { (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash }
 
+# 0.6.11: the version in a meta.sjson (the installed one and the package's)
+function Get-ModVersion([string]$meta) {
+    if (-not (Test-Path -LiteralPath $meta)) { return $null }
+    $m = [regex]::Match((Get-Content -LiteralPath $meta -Raw), 'Version\s*=\s*"([^"]+)"')
+    if ($m.Success) { return $m.Groups[1].Value } else { return $null }
+}
+$installedVersion = Get-ModVersion (Join-Path $modsDir 'HadesOnline\meta.sjson')
+
+# 0.6.11: a manifest that cannot be read (cut off, edited) counts as none; it is kept as *.bad
+$script:manifestBad = $false
 function Read-Manifest {
     if (-not (Test-Path -LiteralPath $manifestPath)) { return $null }
-    return (Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json)
+    try {
+        $m = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+        if (-not $m -or -not $m.files) { throw 'no file list in it' }
+        return $m
+    } catch {
+        $script:manifestBad = $true
+        Write-Warning "the install record $manifestPath cannot be read ($_): treated as missing"
+        return $null
+    }
 }
 
 function Remove-Installed($manifest) {
@@ -213,8 +247,15 @@ function Remove-Installed($manifest) {
 $existing = Read-Manifest
 
 if ($Uninstall) {
-    if (-not $existing) { Write-Host "nothing to uninstall (no $manifestPath)"; return }
+    if (-not $existing) {
+        if (Test-Path -LiteralPath (Join-Path $modsDir 'HadesOnline')) {
+            Write-Host '没有找到安装记录：请先运行新版的 install.cmd（它会接管旧文件），再运行 uninstall.cmd。' -ForegroundColor Yellow
+            Write-Host 'No install record: run install.cmd of the new package first (it takes the old files over), then uninstall.cmd.' -ForegroundColor Yellow
+        }
+        Write-Host "nothing to uninstall (no $manifestPath)"; return
+    }
     Remove-Installed $existing
+    Write-Host '卸载完成。' -ForegroundColor Green
     Write-Host 'uninstall OK' -ForegroundColor Green
     return
 }
@@ -305,21 +346,52 @@ if ($PSBoundParameters.ContainsKey('Instance2DevDown')) {
 }
 
 # ---------------------------------------------------------------- pre-flight
+$newVersion = Get-ModVersion (Join-Path $onlineDir 'meta.sjson')
+if ($installedVersion) { Write-Host "更新 / updating Hades Online: $installedVersion -> $newVersion" }
+else { Write-Host "安装 / installing Hades Online $newVersion" }
 $ours = @{}
 if ($existing) { foreach ($f in @($existing.files)) { $ours[$f.path.ToLowerInvariant()] = $true } }
+# 0.6.11: Hades Online files without an install record (the record was deleted, cut off or unreadable, or the
+# files were copied by hand): the mod's own folder (Content\Mods\HadesOnline, used by nothing else) is moved to
+# a backup before installing; any other file is taken over only if it is identical to this package's file
+# (the loader and the menu API have been the same in every release). Anything else still stops the install.
+$orphanModDir = (-not $existing) -and ((Test-Path -LiteralPath (Join-Path $modsDir 'HadesOnline\HadesOnline.dll')) -or
+    (Test-Path -LiteralPath (Join-Path $modsDir 'HadesOnline\init.lua')))
+$adopted = 0
 $conflicts = @()
 foreach ($p in $plan) {
     $full = Join-Path $GameDir $p.Dest
-    if ((Test-Path -LiteralPath $full) -and -not $ours.ContainsKey($p.Dest.ToLowerInvariant())) { $conflicts += $p.Dest }
+    if (-not (Test-Path -LiteralPath $full) -or $ours.ContainsKey($p.Dest.ToLowerInvariant())) { continue }
+    if ($orphanModDir -and $p.Dest -like 'Content\Mods\HadesOnline\*') { continue }
+    if ((Get-Sha256 $full) -eq (Get-Sha256 $p.Src)) { $adopted++; continue }
+    $conflicts += $p.Dest
 }
 foreach ($name in $flags.Keys) {
     $flagRel = "Content\Mods\HadesOnline\$name.flag"
+    if ($orphanModDir) { continue }
     if ((Test-Path -LiteralPath (Join-Path $GameDir $flagRel)) -and -not $ours.ContainsKey($flagRel.ToLowerInvariant())) { $conflicts += $flagRel }
 }
 if ($conflicts.Count -gt 0) {
+    Write-Host '下面这些文件已经存在，但不是 Hades Online 安装的（可能是别的 mod 或别的 mod 加载器），为安全起见什么都没有改：' -ForegroundColor Red
     Write-Host 'These target files already exist and were not installed by this script:' -ForegroundColor Red
     $conflicts | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
+    Write-Host '先卸载那个 mod（或把这些文件移走），再运行 install.cmd。' -ForegroundColor Red
     throw 'refusing to overwrite files that are not ours; nothing was changed'
+}
+if ($adopted -gt 0) { Write-Host "taken over $adopted file(s) identical to this package's (an earlier install without its record)" }
+if ($script:manifestBad -and (Test-Path -LiteralPath $manifestPath)) {
+    Move-Item -LiteralPath $manifestPath -Destination "$manifestPath.bad" -Force
+    Write-Host "the unreadable install record is kept as $manifestPath.bad"
+}
+if ($orphanModDir) {
+    # next to the installer (package) or in build\ (repository); copied, not moved: it may be another drive
+    $backupRoot = if ($SourceDir) { $SourceDir } else { Join-Path (Split-Path -Parent $PSScriptRoot) 'build' }
+    $backup = Join-Path $backupRoot ('old-HadesOnline-' + $(if ($installedVersion) { $installedVersion } else { 'unknown' }) + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    New-Item -ItemType Directory -Force -Path $backup | Out-Null
+    Copy-Item -Path (Join-Path $modsDir 'HadesOnline\*') -Destination $backup -Recurse -Force
+    Remove-Item -LiteralPath (Join-Path $modsDir 'HadesOnline') -Recurse -Force
+    Write-Host "旧版 Hades Online（$(if ($installedVersion) { $installedVersion } else { '版本未知' })，没有安装记录）的文件已备份到：$backup" -ForegroundColor Yellow
+    Write-Host "old Hades Online files without an install record: backed up to $backup" -ForegroundColor Yellow
 }
 
 # Remove the previous deployment first so files dropped from the plan disappear
@@ -395,4 +467,5 @@ foreach ($i in $installed) { Write-Verbose "  $($i.path)" }
 if ($flags.Count) { Write-Host "dev switches ON: $(($flags.Keys | ForEach-Object { "$_.flag" }) -join ', ')" -ForegroundColor Yellow }
 else { Write-Host 'dev switches: none' }
 Write-Host "manifest: $manifestPath"
+if (-not $flags.Count) { Write-Host "安装完成：Hades Online $newVersion。" -ForegroundColor Green }
 Write-Host 'deploy OK' -ForegroundColor Green
