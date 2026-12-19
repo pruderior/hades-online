@@ -357,6 +357,22 @@ local function OnEnemyEffect(d, session)
 		Count("effectUnknown")
 		return
 	end
+	-- 0.6.12: the weapon that applied this effect for this player before goes first, at once (the stacking
+	-- curses come often: each report is one stack on the host's enemy, whose count every PC shows)
+	state.effectWeapon = state.effectWeapon or {}
+	local ck = tostring(d.p) .. "|" .. d.e
+	local cached = state.effectWeapon[ck]
+	if cached and not ((puppet.Weapons and puppet.Weapons[cached]) or cached == "RangedWeapon" or cached == "RushWeapon") then
+		state.effectWeapon[ck], cached = nil, nil
+	end
+	if cached then
+		local ok = pcall(ApplyEffectFromWeapon, { WeaponName = cached, EffectName = d.e, Id = puppet.ObjectId, DestinationId = e.ObjectId })
+		if ok then
+			Count("effectApplied")
+			return
+		end
+		state.effectWeapon[ck] = nil
+	end
 	thread(function()
 		local tried = {}
 		local weapons = {}
@@ -365,6 +381,7 @@ local function OnEnemyEffect(d, session)
 		for _, w in ipairs({ "RangedWeapon", "RushWeapon" }) do
 			if not (puppet.Weapons and puppet.Weapons[w]) then weapons[#weapons + 1] = w end
 		end
+		local had = false
 		for _, w in ipairs(weapons) do
 			if not tried[w] then
 				tried[w] = true
@@ -375,16 +392,18 @@ local function OnEnemyEffect(d, session)
 				local has = e.ActiveEffects and e.ActiveEffects[d.e]
 				if ok and has and (has ~= before or not before) then
 					Count("effectApplied")
+					state.effectWeapon[ck] = w
 					if C("effectApplied", true) <= 20 then
 						log("host: player %d's effect %s on %s %d applied from the puppet's %s", d.p, d.e, tostring(e.Name), d.n, w)
 					end
 					return
 				end
-				if ok and has then
-					Count("effectRefreshed")
-					return
-				end
+				if ok and has then had = true end
 			end
+		end
+		if had then
+			Count("effectRefreshed")
+			return
 		end
 		Count("effectFailed")
 		if C("effectFailed", true) <= 10 then
@@ -1109,6 +1128,64 @@ local function OnEncounterEnd(d, session)
 	end)
 end
 
+-- 0.6.12: the effects that a boon switches on (EffectProperty "Active" = true), and whether this PC's hero has one
+function SyncEnemy.BoonEffects()
+	if state.boonEffects then return state.boonEffects end
+	local t = {}
+	for _, td in pairs(TraitData or {}) do
+		for _, pc in ipairs(type(td) == "table" and type(td.PropertyChanges) == "table" and td.PropertyChanges or {}) do
+			if pc.EffectName and pc.EffectProperty == "Active" and pc.ChangeValue == true then t[pc.EffectName] = true end
+		end
+	end
+	state.boonEffects = t
+	return t
+end
+function SyncEnemy.OwnBoonEffect(name)
+	local me = CoopPlayers.GetHero(1)
+	for _, tr in pairs(me and me.Traits or {}) do
+		for _, pc in ipairs(type(tr) == "table" and type(tr.PropertyChanges) == "table" and tr.PropertyChanges or {}) do
+			if pc.EffectName == name and pc.EffectProperty == "Active" and pc.ChangeValue == true then return true end
+		end
+	end
+	return false
+end
+
+-- 0.6.12: guest: the host's enemy's curse stacks (see the wrappers in Install): shown on its mirror here
+local function OnEnemyStack(d, session)
+	if session.role ~= "guest" or d.p ~= 1 or d.r ~= state.serial then return end
+	local m = state.mirrors[d.n]
+	local e = m and m.e
+	if not e or e.IsDead or not e.ObjectId then return end
+	local st = tonumber(d.st) or 0
+	state.stackFromHost = true
+	local ok, err = pcall(function()
+		local args = { Stacks = st, triggeredById = e.ObjectId, TriggeredByTable = e }
+		if d.k == "p" then
+			if st > 0 then UpdatePoisonEffectStacks(args) else ClearPoisonEffectStacks(args) end
+		elseif d.k == "c" then
+			if st > 0 then
+				-- (the first stack tints the enemy; the clear takes the tint off again)
+				if not m.chillOn and st ~= 1 then ChillApplyPresentation(e, e.ObjectId, 1) end
+				m.chillOn = true
+				ChillApplyPresentation(e, e.ObjectId, st)
+			elseif m.chillOn then
+				m.chillOn = false
+				ChillClearPresentation(e, e.ObjectId)
+			end
+		elseif d.k == "r" then
+			if st > 0 then UpdateRuptureEffectStacks(args) else ClearRuptureEffectStacks(args) end
+		end
+	end)
+	state.stackFromHost = nil
+	Count("stackShown")
+	if not ok then
+		log("guest: EnemyStack %s %s on mirror %s failed: %s", tostring(d.k), tostring(st), tostring(d.n), tostring(err))
+	elseif C("stackShown", true) <= 12 then
+		log("guest: the host's count on mirror %d %s: %s = %d", d.n, tostring(e.Name),
+			d.k == "p" and "hangover" or (d.k == "c" and "chill" or "rupture"), st)
+	end
+end
+
 ---------------------------------------------------------------- room changes (from SyncRoom)
 
 -- Host: every LoadMap (before the capture): a new map serial.
@@ -1120,6 +1197,7 @@ function SyncEnemy.OnHostLoadMap(map)
 	state.enemies = {}
 	state.spawned = {}
 	state.flips = {}
+	state.stackSent, state.effectWeapon = {}, {}
 	state.ids:Clear()
 end
 
@@ -1451,7 +1529,16 @@ local function Install()
 				end
 				victim.InvulnerableFlags, victim.PersistentInvulnerableFlags = {}, nil
 			end
+			-- 0.6.12: a boss's stage threshold (AIEndHealthThreshold: the game's Damage cuts a hit so the health stays
+			-- above it until the boss's AI moves to the next stage). The mirror has no AI: it kept the FIRST stage's
+			-- threshold for the whole fight, so once the host's boss was past it every hit of a guest was cut to 0 or
+			-- less and never sent (seen: no damage of the other players after a boss's first stage change, in every
+			-- boss fight). The host's boss applies its own current threshold to the hit.
+			local threshold = victim.AIEndHealthThreshold
+			victim.AIEndHealthThreshold = nil
+			if threshold ~= nil then Count("mirrorThresholdLifted") end
 			local results = { pcall(base, victim, triggerArgs, ...) }
+			victim.AIEndHealthThreshold = threshold
 			if lifted then
 				victim.InvulnerableFlags, victim.PersistentInvulnerableFlags = flags, pflags
 				triggerArgs.IsInvulnerable = engineInv
@@ -1525,6 +1612,61 @@ local function Install()
 		return base(victim, triggerArgs, ...)
 	end)
 	-- host: the room's encounter start / end
+	-- 0.6.12: the curses' stack counts (hangover, chill) and the rupture mark: every PC shows the HOST's enemy's
+	-- count. Before, each PC counted only what it saw itself (its own hits; the others' through their puppets,
+	-- or not at all), so the numbers differed between the players. The host sends each change ("EnemyStack");
+	-- a guest's own count on a mirror is not shown. The stacks themselves reach the host as before (EnemyEffect).
+	local function StackHost(e, k, st)
+		local n = type(e) == "table" and e.HadesOnlineNet
+		if not n or not IsHost() or GuestCount() == 0 or not InRunRoom() then return end
+		state.stackSent = state.stackSent or {}
+		local key = tostring(n) .. k
+		if state.stackSent[key] == st then return end
+		state.stackSent[key] = st
+		Send("EnemyStack", { n = n, k = k, st = st }, true)
+		Count("stackSent")
+	end
+	local function StackGate(e)
+		if Following() and type(e) == "table" and e.HadesOnlineMirror ~= nil and not state.stackFromHost then
+			Count("stackLocalHidden")
+			return true
+		end
+		return false
+	end
+	Wrap("UpdatePoisonEffectStacks", function(base, args, ...)
+		local e = type(args) == "table" and args.TriggeredByTable
+		if StackGate(e) then return end
+		StackHost(e, "p", tonumber(type(args) == "table" and args.Stacks) or 1)
+		return base(args, ...)
+	end)
+	Wrap("ClearPoisonEffectStacks", function(base, args, ...)
+		local e = type(args) == "table" and (args.TriggeredByTable or (ActiveEnemies and ActiveEnemies[args.triggeredById]))
+		if StackGate(e) then return end
+		StackHost(e, "p", 0)
+		return base(args, ...)
+	end)
+	Wrap("ChillApplyPresentation", function(base, victim, victimId, stacks, ...)
+		if StackGate(victim) then return end
+		StackHost(victim, "c", tonumber(stacks) or 1)
+		return base(victim, victimId, stacks, ...)
+	end)
+	Wrap("ChillClearPresentation", function(base, victim, victimId, ...)
+		if StackGate(victim) then return end
+		StackHost(victim, "c", 0)
+		return base(victim, victimId, ...)
+	end)
+	Wrap("UpdateRuptureEffectStacks", function(base, args, ...)
+		local e = type(args) == "table" and args.TriggeredByTable
+		if StackGate(e) then return end
+		StackHost(e, "r", 1)
+		return base(args, ...)
+	end)
+	Wrap("ClearRuptureEffectStacks", function(base, args, ...)
+		local e = type(args) == "table" and (args.TriggeredByTable or (ActiveEnemies and ActiveEnemies[args.triggeredById]))
+		if StackGate(e) then return end
+		StackHost(e, "r", 0)
+		return base(args, ...)
+	end)
 	-- 0.6.11: guest: who takes a living boss mirror's health bar away (logged with the call stack)
 	Wrap("RemoveEnemyUI", function(base, enemy, ...)
 		if Following() and type(enemy) == "table" and enemy.HadesOnlineMirror and enemy.UseBossHealthBar and not enemy.IsDead then
@@ -1794,10 +1936,18 @@ function SyncEnemy.Init(syncRoom, syncHero)
 				if not n or victim.IsDead or type(name) ~= "string" then return end
 				-- an enemy's own attack effects on itself (grip, rotation, disables) are not from a player
 				if name:find("Grip", 1, true) or name:find("Rotation", 1, true) or name:find("Disable", 1, true) then return end
+				-- 0.6.12: a curse that only a boon switches on (hangover, chill, weak, doom, ...) and that this PC's hero
+				-- has no boon for is another player's (its puppet's hit put it on the mirror): theirs to report
+				if SyncEnemy.BoonEffects()[name] and not SyncEnemy.OwnBoonEffect(name) then
+					Count("effectNotOwnBoon")
+					return
+				end
 				state.effectSent = state.effectSent or {}
 				local key = tostring(n) .. "|" .. name
 				local now = Now()
-				if state.effectSent[key] and now - state.effectSent[key] < 300 then return end
+				-- (0.6.12: the stacking curses, chill and hangover, report every stack: the host counts them)
+				local window = (name == "DamageOverTime" or name == "DemeterSlow") and 90 or 300
+				if state.effectSent[key] and now - state.effectSent[key] < window then return end
 				local serial = state.serial
 				local etype, dur, stacks = tostring(triggerArgs.EffectType), triggerArgs.Duration, triggerArgs.Stacks
 				-- only an effect of this PC's own attack: an own hit on this mirror within 0.6 s (the
@@ -1812,7 +1962,7 @@ function SyncEnemy.Init(syncRoom, syncHero)
 						Count("effectNotOwn")
 						return
 					end
-					if state.effectSent[key] and now - state.effectSent[key] < 300 then return end
+					if state.effectSent[key] and now - state.effectSent[key] < window then return end
 					state.effectSent[key] = now
 					Send("EnemyEffect", { n = n, e = name, d = dur, st = stacks, t = now }, true)
 					Count("effectSent")
@@ -1825,6 +1975,7 @@ function SyncEnemy.Init(syncRoom, syncHero)
 		}
 	end)
 	Online.Handlers.EnemyEffect = OnEnemyEffect
+	Online.Handlers.EnemyStack = OnEnemyStack
 	Online.Ticker.Add("enemy", SyncEnemy.Tick)
 	log("initialised (role %s; snapshots %d Hz, render delay %d ms, move mode %s, teleport above %d)",
 		tostring(Session().role), SNAP_HZ, RENDER_DELAY_MS, MOVE_MODE, TELEPORT_DISTANCE)

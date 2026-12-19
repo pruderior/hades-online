@@ -440,17 +440,24 @@ local function VisibleChanges(traitName)
 		local v = pc.ChangeValue
 		-- (0.6.11: also the curses: a boon switches its effect on with EffectProperty "Active" = true; the puppet's hits
 		-- then put the curse on the enemy on every PC, so everybody sees it; its damage over time is the puppet's = 0)
-		if (pc.WeaponProperty or pc.ProjectileProperty or pc.EffectProperty) and (type(v) == "string" or type(v) == "boolean") then
+		-- (0.6.12: not on the host: its enemies get the others' curses from their own reports (EnemyEffect), one stack
+		-- per stack; the puppet's hits adding the curse too counted every stack twice there)
+		local effects = pc.EffectProperty and Online.Session.role ~= "host"
+		if (pc.WeaponProperty or pc.ProjectileProperty or effects) and (type(v) == "string" or type(v) == "boolean") then
 			local c = {}
 			for k, x in pairs(pc) do c[k] = x end
-			c.TraitName = nil -- (checked against this PC's hero otherwise)
+			-- (0.6.12: a change with a TraitName is for one aspect or another boon: ApplyUnitPropertyChange checks it
+			-- against the hero in context = the puppet, which has its owner's aspect. Stripped in 0.6.11: every
+			-- aspect's variant went on, the last one won.)
 			out[#out + 1] = c
 		end
 	end
 	return out
 end
 
-Online.Handlers.Boons = function(d, session)
+-- (0.6.12: named "HeroBoons": the host forwards Hero* messages between the guests natively; as "Boons" in 0.6.11
+-- a guest got only the host's, never another guest's)
+Online.Handlers.HeroBoons = function(d, session)
 	if not Online.IsRemoteId(d.p) or type(d.b) ~= "string" then return end
 	if remoteBoons[d.p] == d.b then return end
 	remoteBoons[d.p] = d.b
@@ -460,7 +467,11 @@ end
 local function ApplyBoonsToPuppet(netId, puppet, unit)
 	local str = remoteBoons[netId]
 	if not str or not unit then return end
-	local key = tostring(unit) .. "|" .. str
+	-- 0.6.12: again on every map (a puppet's unit is made anew there, its weapons plain again; in 0.6.11 the boons
+	-- went on only when they changed, so the others saw them for the rest of that one room), a moment after the load
+	-- (the puppet's own setup first)
+	if OnlineTimeMs() - (state.mapAt or 0) < 1200 then return end
+	local key = tostring(state.mapLoads or 0) .. "|" .. tostring(unit) .. "|" .. str
 	if puppet.HadesOnlineBoonsKey == key then return end
 	puppet.HadesOnlineBoonsKey = key
 	local applied, packages = {}, {}
@@ -974,7 +985,7 @@ function SyncHero.Tick()
 		end
 		-- 0.6.11: the boons of the attack, special, cast and dash (shown on this PC's puppet on the other PCs)
 		local boons = LocalBoons(me)
-		if boons ~= state.sentBoons and session:Send("Boons", { p = Online.LocalPlayerId(), b = boons }, true) then
+		if boons ~= state.sentBoons and session:Send("HeroBoons", { p = Online.LocalPlayerId(), b = boons }, true) then
 			state.sentBoons = boons
 			log("sent boons: %s", boons ~= "" and boons or "none")
 		end
@@ -1260,6 +1271,7 @@ function SyncHero.Init()
 		OnAnyLoad {
 			function(triggerArgs)
 				state.map = triggerArgs and triggerArgs.name
+				state.mapLoads, state.mapAt = (state.mapLoads or 0) + 1, OnlineTimeMs()
 				if state.atMainMenu then log("map %s loaded: leaving main-menu mode", tostring(state.map)) end
 				state.atMainMenu = false
 				CoopPlayers.PuppetsReady = false

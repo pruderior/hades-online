@@ -72,6 +72,9 @@ local function Load()
 		-- 0.6.0 (M3 part 1): player list, door vote, per-player room rewards.
 		local SyncParty = ModRequire "scripts/net/SyncParty.lua"
 		SyncParty.Init(SyncRoom, SyncHero)
+		-- 0.6.12: what the players share in a room: wells and pools, floor obols, urns and pillars, resource gains.
+		local SyncWorld = ModRequire "scripts/net/SyncWorld.lua"
+		SyncWorld.Init(SyncRoom)
 		-- 0.6.6: revive, damage count / boss targets by DPS, the multiplayer settings.
 		local Teamplay = ModRequire "scripts/net/Teamplay.lua"
 		Teamplay.Init(SyncRoom, SyncParty)

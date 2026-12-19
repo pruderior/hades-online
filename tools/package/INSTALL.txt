@@ -164,7 +164,10 @@ What this version ({VERSION}) does and does NOT do
     Chaos or Centaur heart appears for every player, and each player picks from
     their own choices (rolled from their own boons). Obols and Charon's shop are
     per player too: each player has their own purse and their own shop, well and
-    purging pool. Darkness, gems, keys and nectar are the host's.
+    purging pool. Obols picked up from the floor (urns, enemy drops) go to every
+    player. Darkness, gems, keys and nectar the host gains are added on every
+    screen (kept in the host's save only). An urn or pillar broken by one player
+    breaks for the others too.
   * Guests see and fight the HOST's enemies: same enemies, positions, attacks
     and deaths on every PC. Your own hits count (the host's game applies them);
     enemies hit you on your own PC. Enemies have +50% health per extra player.
@@ -327,7 +330,9 @@ Logs (please send these back after a test)
   * 房间奖励每人一份：祝福、力量石榴、代达罗斯之锤、赫尔墨斯、混沌、半人马之心，
     每个玩家都有自己的一份，从自己的选项里选（按自己已有的祝福抽取）。冥币和卡戎
     的商店也是每人一份：各有各的钱包、商店、许愿井和净化池。
-    暗黑、宝石、钥匙、花蜜只归主机。
+    地上捡到的冥币（瓶子、敌人掉落）每个人都加。暗黑、宝石、钥匙、花蜜主机拿到时
+    每个人画面上都加（只保存在主机的存档里）。一个人打碎的瓶子、打坏的柱子，
+    其他人那里也一起碎。
   * 客机能看到并攻击主机的敌人：每台电脑上的敌人、位置、攻击和死亡都相同。你
     自己的攻击会算数（由主机的游戏结算）；敌人打你，在你自己的电脑上判定。每多
     一个玩家，敌人血量 +50%。
