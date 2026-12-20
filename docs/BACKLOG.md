@@ -19,9 +19,9 @@ Two root causes cover most rows:
 
 | Feature | Notes |
 |---|---|
-| See the teammates' boons during online play (user, 2026-12-19, via a side chat) | The game's boon tray (B) and Codex show the local hero only. `HeroBoons` (0.6.13) sends the weapon-changing traits with their numbers. Missing: traits without weapon changes (health, dodge, Death Defiance, passives), rarity and level as such, and a screen. Settled (relayed from the side chat, the user's words: "队友的祝福还是用系统自带的查看祝福详情的页面，但是在那个页面新加可以看别的玩家的祝福", and for switching players "还是分页签"): the game's own boon details screen (the trait tray / advanced tooltip, B key) gets one tab per player and shows that player's boons in the game's own layout (name, rarity, level, values). Needs every trait of the other players with rarity and level. |
-| Damage breakdown per player, toggled by a key (user, 2026-12-19, via a side chat) | Press the backquote key (another key if it is taken) to show / hide, in the right-side UI (the player list area), each player's damage split by source: attack, special, cast, dash, and each curse / boon damage (hangover, doom, lightning, rift, ...), with shares. The host's Damage wrapper sees SourceWeapon / EffectName per hit, so the split is feasible; not verified. Chill deals no damage itself. Settled (relayed from the side chat, the user's words "是的，是一局游戏的意思"): available at any time during an escape, not only between rooms or in the House. |
-| Chinese text for the mod's own UI | Offered on 2026-12-14, not done. |
+| See the teammates' boons during online play (user, 2026-12-19) | DONE in 0.6.16: the game's boon details screen has a tab per player (click, or keys 1-4); a teammate's tab is the same screen built from that player's real trait tables (`HeroTraits`). Open: the tab is a snapshot (reopen to refresh); no tabs on the victory screen; pad navigation to the tabs was not tried. |
+| Damage breakdown per player, toggled by a key (user, 2026-12-19) | DONE in 0.6.16: backquote key, under the player list; attack / special / cast / dash / each effect and boon source / Call / companion, numbers and shares, for the escape. Open: damage that reaches an enemy without a source weapon or effect name is "Other"; a source's label is its group (e.g. every Zeus effect is "Lightning"). |
+| Chinese text for the mod's own UI | The damage panel has Chinese labels (0.6.16). The rest (menu, player list notes, door vote texts, settings, summary) is English: not done. |
 
 ## Gaps: high
 
@@ -33,8 +33,8 @@ Two root causes cover most rows:
 | 4 | Traps and hazards (spike, dart, saw, axe, phalanx, archer, gas, poison traps, blast and spike cubes, lava splashes) | FIXED in 0.6.15: the host's, mirrored (EnemyData types inheriting BaseTrap); a fused unit's blast is fired on guests too. A regenerating blast cube is gone for guests after its first blast | - |
 | 5 | Wretched Sneak blood mines | FIXED in 0.6.15 by the same change; not exercised in a game (the thief died before laying one) | - |
 | 6 | Invisible enemies (Hades, elites that vanish) | FIXED in 0.6.14 (the thief going up into the air is another script: not covered) | - |
-| 7 | Keepsake companions (Dusa, Skelly, ...) | a guest's own companion is destroyed on its PC; nobody sees a guest's companion | confirmed in code |
-| 8 | A guest steals Charon's forbidden item | the scene plays, then the map change is blocked: probably a black screen for that guest | inferred |
+| 7 | Keepsake companions (Dusa, Skelly, ...) | FIXED in 0.6.16: a call is told to the others (`HeroAssist`) and played from the puppet; a summoned Dusa or Skelly is the host's unit, mirrored; a guest's companion damage counts. Seen in a game: Thanatos, Skelly, Dusa. Not seen: Megaera, Achilles, Sisyphus | - |
+| 8 | A guest steals Charon's forbidden item | FIXED in 0.6.16: the host's game decides whether the shop has the bag (one bag for everybody); whoever takes it, the whole party goes to the fight; the host's card gives everybody the discount. Seen in a game (2 bots): bag on both PCs, a guest's theft, the fight, the card | - |
 
 ## Gaps: medium
 
@@ -70,13 +70,26 @@ Two root causes cover most rows:
 
 ## Could not determine
 
-- Whether a guest's Call (God's Aid) and the companions that fire weapons do real damage to the host's enemies,
-  and whether the other PCs see them.
+- Whether a guest's Call (God's Aid) does real damage to the host's enemies and whether the other PCs see it
+  (companions: answered in 0.6.16, see gap 7).
 - Whether a guest has the art of the god Theseus calls.
-- Hades' darkness and Cerberus' attack in the Hades fight on guests.
+- Cerberus' attack in the Hades fight on guests (Hades' darkness: answered and fixed in 0.6.16).
+- Whether a guest sees the victory screen (run clear) at the same moment as the host, and what it shows there.
 
 ## Not verified in a real game (released on logs or code only)
 
 - 0.6.12: the shared curse stack numbers; the host's resource gains on guests.
 - 0.6.11: Cerberus leaving on guests; the in-game "Invite Steam friends" button.
 - 0.6.13: that a curse applied from a puppet has the owner's strength (the property changes are applied; not measured).
+- 0.6.16: the camera after a boss kill by a guest's hit (the log shows the presentation running as the local hero; not
+  looked at); a click or the keys 1-4 on the boon tabs and the backquote key (dev calls and one screenshot only); the
+  escape's outro on a guest (logged, not looked at); Megaera's, Achilles' and Sisyphus' companions; 3 or 4 players in
+  any of the 0.6.16 changes.
+
+## Found in the 0.6.16 tests, open
+
+- The escape summary counts the scripted death at the end of a clear as "down 1" for a guest.
+- A script error in any game thread stops every script of that game for good (the engine's rule; the mod only keeps
+  the bug reporter away from the save folder). Each such error must be fixed at its cause; there is no general net.
+- At a map change the HUD's trait column was once put back by the watchdog ("the column was another hero's") although
+  the puppet guard was installed: some path still switches it for about a second.

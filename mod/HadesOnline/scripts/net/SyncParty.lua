@@ -199,6 +199,12 @@ local function PlayerLine(id)
 	return text, color, hpText, fraction, down
 end
 
+-- 0.6.16: where the player list ends on screen (the damage panel goes under it)
+function SyncParty.PanelBottom()
+	local n = state.panel and #state.panel.rows or 0
+	return PANEL_Y + n * RowHeight()
+end
+
 local function DestroyPanel()
 	local panel = state.panel
 	state.panel = nil
@@ -981,14 +987,21 @@ local function Install()
 	-- which on a guest exists only once its own shop has spawned (RoomReward). Run at room start
 	-- it failed there (StoreScripts.lua:388, table expected, got nil), cut the guest's room start
 	-- short and left the screen black (two-PC test 0.6.2). The guest runs it after its shop.
+	-- 0.6.16: one bag for everybody. Until 0.6.15 every PC rolled its own 22 %: one player saw a bag the
+	-- others did not have. Now only the host's game rolls; it tells the guests ("ShopBag"), whose bag appears
+	-- once their own shop stands. Who takes it: SyncWorld.
 	state.baseForbidden = Wrap("CheckForbiddenShopItem", function(base, eventSource, args, ...)
-		local room = CurrentRun and CurrentRun.CurrentRoom
-		if Following() and InRunRoom() and room and not (room.Store and room.Store.SpawnedStoreItems) then
-			state.forbiddenPending = { map = state.map, eventSource = eventSource, args = args }
-			log("guest: Charon's forbidden item waits for this PC's own shop")
+		if Following() and InRunRoom() then
+			log("guest: Charon's forbidden item: this PC does not roll its own (the host's shop decides)")
 			return
 		end
-		return base(eventSource, args, ...)
+		local before = CurrentRun and CurrentRun.ForbiddenShopItemOffered
+		local r = { base(eventSource, args, ...) }
+		if IsHost() and InRunRoom() and not before and CurrentRun and CurrentRun.ForbiddenShopItemOffered then
+			Send("ShopBag", { map = state.map }, true)
+			log("host: this shop has Charon's forbidden item: told to the guests (one bag for everybody)")
+		end
+		return table.unpack(r)
 	end)
 	-- 0.6.4: cast ammo (Bloodstones) belongs to the player who cast it. A puppet's cast (the
 	-- replay of another player's attack) lodged in this PC's enemies and dropped here as real
@@ -1077,6 +1090,18 @@ function SyncParty.Init(syncRoom, syncHero)
 			end
 		end
 		log("player outlines: width %s (0 = off): %d hero(es) updated", tostring(v), n)
+	end
+	-- 0.6.16: the host's shop has Charon's forbidden item: here too, once this PC's own shop stands
+	Online.Handlers.ShopBag = function(d, session)
+		if session.role ~= "guest" or type(d.map) ~= "string" then return end
+		local room = CurrentRun and CurrentRun.CurrentRoom
+		if d.map == state.map and state.baseForbidden and room and room.Store and room.Store.SpawnedStoreItems then
+			local ok, err = pcall(state.baseForbidden, nil, nil)
+			log("guest: the host's shop has Charon's forbidden item: spawned here too: %s", ok and "ok" or tostring(err))
+		else
+			state.forbiddenPending = { map = d.map }
+			log("guest: the host's shop has Charon's forbidden item: here once this PC's own shop stands (%s)", tostring(d.map))
+		end
 	end
 	Online.Handlers.DoorsOpen = OnDoorsOpen
 	Online.Handlers.DoorVote = OnDoorVote

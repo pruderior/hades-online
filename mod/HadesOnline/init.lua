@@ -78,6 +78,12 @@ local function Load()
 		-- 0.6.6: revive, damage count / boss targets by DPS, the multiplayer settings.
 		local Teamplay = ModRequire "scripts/net/Teamplay.lua"
 		Teamplay.Init(SyncRoom, SyncParty)
+		-- 0.6.16: each player's damage by source, on the backquote key.
+		local DamagePanel = ModRequire "scripts/net/DamagePanel.lua"
+		DamagePanel.Init(SyncRoom, SyncParty, Teamplay)
+		-- 0.6.16: every player's boons in the game's boon details screen, one tab per player.
+		local BoonTabs = ModRequire "scripts/net/BoonTabs.lua"
+		BoonTabs.Init(SyncRoom)
 		-- Dev switches autopilot.flag / devdown.flag (one-PC tests only).
 		local DevAutopilot = ModRequire "scripts/net/DevAutopilot.lua"
 		DevAutopilot.Init()

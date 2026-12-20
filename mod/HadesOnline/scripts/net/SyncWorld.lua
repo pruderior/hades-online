@@ -22,6 +22,7 @@
 
 local Online = ModRequire "Online.lua"
 local CoopPlayers = ModRequire "../coop/CoopPlayers.lua"
+local HeroContext = ModRequire "../coop/HeroContext.lua"
 
 local SyncWorld = {}
 local SyncRoom
@@ -226,6 +227,126 @@ local function OnResGain(d, session)
 	log("the host gained %s %s: added here too (%s; the host's save keeps it)", tostring(d.a), d.nm, ok and "ok" or tostring(err))
 end
 
+---------------------------------------------------------------- the keepsake companions (0.6.16)
+
+-- A player calls its companion (the Assist control; the game's DoAssist on that PC). Until 0.6.15 only the
+-- caller's PC knew: the others saw nothing, a guest's companion weapon dealt nothing (not "its hero's weapon":
+-- fixed in SyncEnemy HeroWeapon), and a guest's summoned companion (Dusa, Skelly: a unit with its own AI) was
+-- destroyed on its PC as "an enemy the host does not have".
+--   * "HeroAssist" tells the others. A companion that fires a weapon (Megaera, Thanatos, Achilles and Patroclus,
+--     Sisyphus): the caller's puppet fires it on the other PCs, for the look (a puppet's hits deal nothing; the
+--     caller's count).
+--   * A summoned companion is the HOST's unit: the host spawns it at the caller's hero (its own or the puppet),
+--     with the game's own function, and it is mirrored to every guest like an enemy (SyncEnemy ALLY_MIRRORS).
+local SUMMONS = { SkellyAssist = true, DusaAssist = true }
+
+local function PuppetFires(puppet, w, x, y)
+	local at = GetLocation({ Id = puppet.ObjectId })
+	local target = SpawnObstacle({ Name = "BlankObstacle", Group = "FX_Terrain", DestinationId = puppet.ObjectId,
+		OffsetX = (tonumber(x) or at.X) - at.X, OffsetY = (tonumber(y) or at.Y) - at.Y })
+	EquipWeapon({ DestinationId = puppet.ObjectId, Name = w, LoadPackages = true })
+	FireWeaponFromUnit({ Weapon = w, Id = puppet.ObjectId, DestinationId = target, FireFromTarget = true })
+	Destroy({ Id = target })
+end
+
+local function OnHeroAssist(d, session)
+	if not Online.IsRemoteId(d.p) or not InRunRoom() then return end
+	if session.role == "guest" and not IsGuest() then return end
+	local puppet = CoopPlayers.GetHero(Online.CoopIndexOf(d.p))
+	if not puppet or not puppet.ObjectId then return end
+	local raw = type(d.tr) == "string" and TraitData and TraitData[d.tr]
+	local assist = raw and raw.AddAssist
+	if type(assist) ~= "table" then return end
+	local fname = tostring(assist.FunctionName)
+	if SUMMONS[fname] then
+		if session.role ~= "host" then return end
+		local fn = _G[fname]
+		if type(fn) ~= "function" then return end
+		local data = DeepCopyTable(assist)
+		data.TraitName = d.tr
+		data.Duration = tonumber(d.du) or (type(data.Duration) == "number" and data.Duration) or 30
+		log("host: player %s called its companion (%s): %s at its puppet (the host's unit, mirrored to the guests)", tostring(d.p),
+			tostring(d.tr), fname)
+		-- (its own coroutine, with the caller's puppet as "the hero": spawned there)
+		HeroContext.RunWithHeroContext(puppet, fn, data)
+		return
+	end
+	local ok, err = pcall(function()
+		if type(assist.WeaponName) == "string" then
+			PuppetFires(puppet, assist.WeaponName, d.x, d.y)
+		elseif type(assist.SisyphusWeapon) == "string" then
+			PuppetFires(puppet, assist.SisyphusWeapon, d.x, d.y)
+		elseif type(assist.AssistWeapons) == "table" and type(_G[fname]) == "function" then
+			for _, w in ipairs(assist.AssistWeapons) do
+				EquipWeapon({ DestinationId = puppet.ObjectId, Name = w, LoadPackages = true })
+			end
+			HeroContext.RunWithHeroContext(puppet, _G[fname], DeepCopyTable(assist))
+		end
+	end)
+	log("player %s called its companion (%s): its puppet fires it here (for the look): %s", tostring(d.p), tostring(d.tr),
+		ok and "ok" or tostring(err))
+end
+
+---------------------------------------------------------------- Charon's forbidden item (0.6.16)
+
+-- One bag for everybody: the host's game decides whether the shop has it (SyncParty "ShopBag"). Whoever takes it,
+-- the whole party goes to the fight with Charon:
+--   * the host's hero: the game's own flow; "ShopSteal" removes the bag on the guests.
+--   * a guest: its game plays the theft and would then leave (LeaveRoomWithNoDoor), which a guest cannot do (the
+--     host changes rooms): until 0.6.15 it stood on a black screen with its hero invisible. Now the guest asks the
+--     host ("StealRequest"); the host's game plays the theft too and leaves, and everybody follows as into any room.
+-- After the fight the card (Charon's discount) drops on the host only (the boss' own script): when the host takes
+-- it, every guest's hero gets the same trait ("CharonCard").
+local function RemoveBag()
+	local n = 0
+	for _, id in pairs(GetIdsByType({ Name = "ForbiddenShopItem" }) or {}) do
+		pcall(Destroy, { Id = id })
+		n = n + 1
+	end
+	return n
+end
+
+local function OnStealRequest(d, session)
+	if session.role ~= "host" or not Online.IsRemoteId(d.p) or d.map ~= state.map or not InRunRoom() then return end
+	if state.stealing == state.map then return end
+	log("host: player %s took Charon's forbidden item on %s: the theft plays here too, then everybody goes to the fight", tostring(d.p),
+		tostring(state.map))
+	state.thief = d.p
+	RemoveBag()
+	thread(function()
+		local ok, err = pcall(ForbiddenShopItemTaken, nil, {})
+		if not ok then
+			log("host: the theft failed: %s", tostring(err))
+			pcall(RemoveInputBlock, { Name = "LeaveRoomPresentation" })
+			pcall(RemoveTimerBlock, CurrentRun, "StealPresentation")
+			pcall(FullScreenFadeInAnimation)
+			state.stealing = nil
+		end
+	end)
+end
+
+local function OnShopSteal(d, session)
+	if not IsGuest() or d.map ~= state.map then return end
+	local n = RemoveBag()
+	if d.th == Me() then return end
+	log("guest: player %s took Charon's forbidden item: the bag is gone here too (%d removed); the host leaves for the fight",
+		tostring(d.th), n)
+	if SyncRoom.ShowText then pcall(SyncRoom.ShowText, "P" .. tostring(d.th) .. " took Charon's forbidden item", 5000) end
+end
+
+local function OnCharonCard(d, session)
+	if not IsGuest() then return end
+	local hero = CoopPlayers.GetHero(1)
+	if not hero then return end
+	for _, tr in pairs(hero.Traits or {}) do
+		if tr.Name == "DiscountTrait" then return end
+	end
+	thread(function()
+		local ok, err = pcall(AddTraitToHero, { TraitName = "DiscountTrait" })
+		log("guest: the host took Charon's card: this PC's hero gets the discount too: %s", ok and "ok" or tostring(err))
+	end)
+end
+
 ---------------------------------------------------------------- wrappers
 
 local function Install()
@@ -288,7 +409,87 @@ local function Install()
 		end
 		return table.unpack(r)
 	end)
-	log("installed: wells and pools per player, shared floor obols, urns and pillars, resource gains")
+	-- 0.6.16: a player calls its companion
+	Wrap("DoAssist", function(base, unit, ...)
+		if Connected() and InRunRoom() and type(unit) == "table" and unit == CoopPlayers.GetHero(1) then
+			local assist
+			for _, a in pairs(unit.AssistWeapons or {}) do assist = a break end
+			if type(assist) == "table" and assist.TraitName then
+				local x, y
+				pcall(function()
+					local id = GetClosest({ Id = unit.ObjectId, DestinationName = "EnemyTeam", IgnoreInvulnerable = true,
+						IgnoreHomingIneligible = true, Distance = 1200 })
+					if not id or id == 0 then id = unit.ObjectId end
+					local l = GetLocation({ Id = id })
+					x, y = l.X, l.Y
+				end)
+				Send("HeroAssist", { tr = assist.TraitName, x = x, y = y, du = type(assist.Duration) == "number" and assist.Duration or nil })
+				log("this PC's hero calls its companion (%s, %s): told to the others", tostring(assist.TraitName),
+					tostring(assist.FunctionName or assist.WeaponName))
+			end
+		end
+		return base(unit, ...)
+	end)
+	-- a guest's summoned companion is the host's unit (HeroAssist): nothing spawned here
+	for name in pairs(SUMMONS) do
+		Wrap(name, function(base, ...)
+			if IsGuest() and InRunRoom() then
+				log("guest: %s: the companion is spawned by the host (mirrored here)", name)
+				return
+			end
+			return base(...)
+		end)
+	end
+	-- 0.6.16: Charon's forbidden item is taken
+	Wrap("ForbiddenShopItemTaken", function(base, source, args, ...)
+		if IsHost() and InRunRoom() then
+			if state.stealing == state.map then return end
+			state.stealing = state.map
+			local thief = state.thief or Me()
+			state.thief = nil
+			Send("ShopSteal", { map = state.map, th = thief })
+			log("host: Charon's forbidden item taken by player %s: told to the guests; everybody goes to the fight", tostring(thief))
+			if thief ~= Me() and SyncRoom.ShowText then
+				pcall(SyncRoom.ShowText, "P" .. tostring(thief) .. " took Charon's forbidden item", 5000)
+			end
+			return base(source, args, ...)
+		end
+		if IsGuest() and InRunRoom() then
+			local map = state.map
+			Send("StealRequest", { map = map })
+			log("guest: Charon's forbidden item taken: the host is asked to go to the fight (everybody follows)")
+			-- (the game's own theft scene here; its room change at the end is the host's)
+			local r = { pcall(base, source, args, ...) }
+			if not r[1] then log("guest: the theft scene failed: %s", tostring(r[2])) end
+			pcall(RemoveInputBlock, { Name = "LeaveRoomPresentation" })
+			pcall(RemoveTimerBlock, CurrentRun, "StealPresentation")
+			-- the host did not leave (it could not): not on a black screen for good
+			thread(function()
+				wait(12)
+				if state.map == map and CurrentRun and CurrentRun.Hero and CurrentRun.Hero.ObjectId then
+					log("guest: the host did not leave for the fight within 12 s: this PC's screen and hero back")
+					pcall(FullScreenFadeInAnimation)
+					pcall(SetAlpha, { Id = CurrentRun.Hero.ObjectId, Fraction = 1.0, Duration = 0.3 })
+					pcall(ShowCombatUI)
+				end
+			end)
+			return
+		end
+		return base(source, args, ...)
+	end)
+	-- the card after the fight with Charon (the host's only)
+	Wrap("LeaveCharonFight", function(base, ...)
+		if IsGuest() and InRunRoom() then
+			log("guest: LeaveCharonFight: the host leaves the fight (it takes its card)")
+			return
+		end
+		if IsHost() and InRunRoom() then
+			Send("CharonCard", { map = state.map })
+			log("host: Charon's card taken: every guest's hero gets the discount too")
+		end
+		return base(...)
+	end)
+	log("installed: wells and pools per player, shared floor obols, urns and pillars, resource gains, companions, Charon's bag")
 end
 
 function SyncWorld.Init(syncRoom)
@@ -297,6 +498,10 @@ function SyncWorld.Init(syncRoom)
 	Online.Handlers.HeroMoney = OnHeroMoney
 	Online.Handlers.HeroBreak = OnHeroBreak
 	Online.Handlers.ResGain = OnResGain
+	Online.Handlers.HeroAssist = OnHeroAssist
+	Online.Handlers.StealRequest = OnStealRequest
+	Online.Handlers.ShopSteal = OnShopSteal
+	Online.Handlers.CharonCard = OnCharonCard
 	-- a player who comes into the host's room later gets the wells too
 	local previousPlayers = Online.OnPlayersChanged
 	Online.OnPlayersChanged = function(session, players, added, removed, why)
@@ -312,7 +517,7 @@ function SyncWorld.Init(syncRoom)
 		OnAnyLoad {
 			function(triggerArgs)
 				state.map = triggerArgs and triggerArgs.name
-				state.broken, state.stage = {}, {}
+				state.broken, state.stage, state.stealing, state.thief = {}, {}, nil, nil
 				if Session().role == "host" then state.secrets = nil end
 				pcall(Install)
 			end

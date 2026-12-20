@@ -1054,7 +1054,7 @@ local function Install(why)
 		state.pendingKind = "death"
 		-- 0.6.10: everybody is down: the guests play the game's death presentation too (before, they saw the
 		-- room until the host's death took them home). Not for the scripted end of an escape (the surface).
-		if IsHost() and GuestCount() > 0 and InRunRoom() and not state.scriptedDeath then
+		if IsHost() and GuestCount() > 0 and InRunRoom() and (not state.scriptedDeath or state.outro) then
 			Session():Send("RunDeath", { map = state.map }, true)
 			log("host: the death presentation starts: RunDeath sent to the guests")
 		end
@@ -1191,6 +1191,31 @@ local function Install(why)
 		state.scriptedDeath = true
 		log("%s: SurfaceKillHero: the shipped end of the escape (no downed rule)", RoleText())
 		return base(source, args, ...)
+	end)
+	-- 0.6.16: after the true ending (TextLinesRecord Ending01) the final boss's door does not lead to the
+	-- surface: the game shows an outro text and then kills the hero on purpose (CheckRunEndPresentation ->
+	-- EndEarlyAccessPresentation -> Kill). The host's hero went "down" instead (the others were up), stood up
+	-- again, and the party was stuck in the boss room for good (seen 2026-12-19). Now it is the escape's
+	-- shipped end: no downed rule; the guests see the same outro (RunOutro) and the same death (RunDeath),
+	-- and go home with the host.
+	Wrap("EndEarlyAccessPresentation", function(base, ...)
+		if Following() then
+			log("guest: EndEarlyAccessPresentation skipped (the host's ends the escape for everybody)")
+			return
+		end
+		if IsHost() then
+			state.scriptedDeath = true
+			state.outro = true
+			log("host: the escape ends at the final boss's door (outro, then the hero's scripted death): no downed rule")
+		end
+		return base(...)
+	end)
+	Wrap("RunInterstitialPresentation", function(base, data, ...)
+		if state.outro and IsHost() and GuestCount() > 0 and InRunRoom() and type(data) == "table" and data.Header then
+			Session():Send("RunOutro", { map = state.map, hd = data.Header }, true)
+			log("host: the outro %s starts: RunOutro sent to the guests", tostring(data.Header))
+		end
+		return base(data, ...)
 	end)
 	-- 0.6.6: the downed host keeps IsDead (the enemies, the HUD, the vote read it), but the game also
 	-- reads it as "the run is over": its encounter stopped spawning waves (GetRemainingSpawns 0) and
@@ -1485,6 +1510,42 @@ local function OnRunDeath(d, session)
 	end)
 end
 
+-- 0.6.16: guest: the host's escape ends at the final boss's door with the game's outro text: the same here
+-- (the game's RunInterstitialPresentation with the host's pick). The host's death (RunDeath) and its way home
+-- follow as after a wipe.
+local function OnRunOutro(d, session)
+	if session.role ~= "guest" or d.p ~= 1 then return end
+	if not Following() or not InRunRoom() or d.map ~= state.map or state.runOutro == state.map then
+		log("guest: RunOutro for %s ignored (map %s, following %s)", tostring(d.map), tostring(state.map), tostring(Following()))
+		return
+	end
+	state.runOutro = state.map
+	local data = nil
+	for _, o in pairs(GameOutroData or {}) do
+		if type(o) == "table" and o.Header == d.hd then data = o end
+	end
+	HideText()
+	thread(function()
+		log("guest: the host's escape ends: outro %s here too (%s)", tostring(d.hd), data and "found" or "not in GameOutroData: a black screen")
+		pcall(SetPlayerInvulnerable, "HadesOnlineOutro")
+		pcall(FadeOut, { Duration = 0.375, Color = Color.Black })
+		local ok, err = true, nil
+		if data then
+			ok, err = pcall(RunInterstitialPresentation, data)
+		else
+			wait(12)
+		end
+		if not ok then
+			log("guest: outro failed: %s", tostring(err))
+			pcall(RemoveInputBlock, { Name = "ShowingInterstitial" })
+			pcall(UnblockCombatUI, "ShowingInterstitial")
+		end
+		wait(0.65)
+		pcall(SetPlayerVulnerable, "HadesOnlineOutro")
+		pcall(FadeIn, { Duration = 0.5 })
+	end)
+end
+
 -- 0.6.11: guest: an NPC of the host's room left (ExitNPCPresentation on the host): the same objects here
 local function OnNPCExit(d, session)
 	if session.role ~= "guest" or d.p ~= 1 or not Following() then return end
@@ -1509,6 +1570,7 @@ end
 
 function SyncRoom.Init()
 	Online.Handlers.RunDeath = OnRunDeath
+	Online.Handlers.RunOutro = OnRunOutro
 	Online.Handlers.NPCExit = OnNPCExit
 	Online.Handlers.RoomState = OnRoomState
 	Online.Handlers.RunOffer = function(d, session) OnRunMessage("RunOffer", d, session) end
@@ -1575,7 +1637,9 @@ function SyncRoom.Init()
 				state.map = map
 				state.mapAt = OnlineTimeMs()
 				state.scriptedDeath = false
+				state.outro = false
 				state.runDeath = nil
+				state.runOutro = nil
 				state.atMainMenu = false
 				state.hostGone = nil
 				pcall(Install, "map loaded")

@@ -131,6 +131,11 @@ local function Track(victim, triggerArgs, lost)
 	state.room[p] = (state.room[p] or 0) + amount
 	state.recent[#state.recent + 1] = { t = OnlineTimeMs(), p = p, a = amount }
 	state.dmgChanged = true
+	-- 0.6.16: the hit's source (DamagePanel)
+	if Teamplay.OnCount then
+		local ok, err = pcall(Teamplay.OnCount, p, triggerArgs, amount)
+		if not ok then Skip("source count: " .. tostring(err)) end
+	end
 end
 
 local function Dps(p, now)

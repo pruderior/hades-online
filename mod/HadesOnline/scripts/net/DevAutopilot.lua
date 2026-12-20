@@ -652,6 +652,142 @@ local function OnMap(map)
 			end
 		end)
 	end
+	-- 0.6.16 (autopilot or devdown, this PC's hero):
+	--   "assist=<TraitName>": in a fight, give this PC's hero that companion keepsake (the game's AddTraitToHero)
+	--     and call the companion with the game's DoAssist (what the Assist control does), once per room
+	--   "bag=1" (host): once this room's shop stands, the game's CheckForbiddenShopItem (as its 22 % roll)
+	--   "steal=1": 5 s after Charon's bag exists on this PC, the game's ForbiddenShopItemTaken (what using it does)
+	--   "card=1" (host): in the fight with Charon, 4 s after the card dropped: the card's own use functions
+	--   "em4=1" (host): Extreme Measures 4 for this run (Hades' third phase with his darkness)
+	--   "ending=1" (host): as a save that saw the true ending: the final boss's door ends the escape (the outro)
+	local both = (pilot or "") .. " " .. (down or "")
+	if Online.Session.role == "host" and IsRunRoom(map) and CurrentRun then
+		if both:match("em4=1") then
+			CurrentRun.MetaUpgradeCache = CurrentRun.MetaUpgradeCache or {}
+			if CurrentRun.MetaUpgradeCache.BossDifficultyShrineUpgrade ~= 4 then
+				CurrentRun.MetaUpgradeCache.BossDifficultyShrineUpgrade = 4
+				log("%s: em4=1: Extreme Measures 4 for this run (GetNumMetaUpgrades says %s)", map,
+					tostring(GetNumMetaUpgrades("BossDifficultyShrineUpgrade")))
+			end
+		end
+		if both:match("ending=1") and type(TextLinesRecord) == "table" and not TextLinesRecord.Ending01 then
+			TextLinesRecord.Ending01 = true
+			log("%s: ending=1: TextLinesRecord.Ending01 set (the final boss's door ends the escape)", map)
+		end
+	end
+	-- the host's bot in the final boss's room: the victory screen waits for a button: closed after 4 s
+	if pilot and Online.Session.role == "host" and map == "D_Boss01" then
+		thread(function()
+			for i = 1, 900 do
+				wait(1)
+				if not Current(gen) then return end
+				if IsScreenOpen and IsScreenOpen("RunClear") then
+					wait(4)
+					if not Current(gen) then return end
+					-- as a press of its close button: the screen's own input loop runs the close
+					local id
+					for _, c in pairs(ScreenAnchors.RunClear and ScreenAnchors.RunClear.Components or {}) do
+						if type(c) == "table" and c.OnPressedFunctionName == "CloseRunClearScreen" then id = c.Id end
+					end
+					log("%s: the run clear screen is open: its close button %s pressed (autopilot)", map, tostring(id))
+					NotifyResultsTable["ScreenInputRunClear"] = id
+					notifyExistingWaiters("ScreenInputRunClear")
+					return
+				end
+			end
+		end)
+	end
+	local wantAssist = both:match("assist=(%w+)")
+	if wantAssist and IsRunRoom(map) then
+		thread(function()
+			wait(6)
+			for i = 1, 60 do
+				if not Current(gen) then return end
+				local hero = CurrentRun and CurrentRun.Hero
+				if hero and not hero.IsDead and CurrentRun.CurrentRoom and IsCombatEncounterActive(CurrentRun) then
+					local has = false
+					for _, tr in pairs(hero.Traits or {}) do
+						if tr.Name == wantAssist then has = true end
+					end
+					if not has then
+						local ok, err = pcall(AddTraitToHero, { TraitName = wantAssist })
+						log("%s: assist=%s: AddTraitToHero: %s", map, wantAssist, ok and "ok" or tostring(err))
+						wait(1.5)
+						if not Current(gen) then return end
+					end
+					for _, tr in pairs(hero.Traits or {}) do
+						if tr.AddAssist and (tr.RemainingUses or 0) < 1 then tr.RemainingUses = 1 end
+					end
+					-- (only the wanted companion: the save's own assist keepsake would be called first)
+					hero.AssistWeapons = {}
+					for _, tr in pairs(hero.Traits or {}) do
+						if tr.Name == wantAssist then AddAssistWeapons(hero, tr) end
+					end
+					local can = CanFireAssist()
+					log("%s: assist=%s: CanFireAssist %s (assist weapons %d, used in this room %s)", map, wantAssist, tostring(can),
+						TableLength(hero.AssistWeapons or {}), tostring(CurrentRun.CurrentRoom.UsedAssist))
+					if can then
+						local ok, err = pcall(DoAssist, hero)
+						log("%s: assist=%s: DoAssist: %s", map, wantAssist, ok and "done" or tostring(err))
+					end
+					return
+				end
+				wait(1)
+			end
+			log("%s: assist=%s: no fight within 66 s", map, wantAssist)
+		end)
+	end
+	if both:match("bag=1") and IsRunRoom(map) and Online.Session.role == "host" then
+		thread(function()
+			for i = 1, 40 do
+				wait(1)
+				if not Current(gen) then return end
+				local room = CurrentRun and CurrentRun.CurrentRoom
+				if room and room.Store and room.Store.SpawnedStoreItems then
+					wait(4)
+					if not Current(gen) then return end
+					CurrentRun.ForbiddenShopItemOffered = nil
+					local ok, err = pcall(CheckForbiddenShopItem, nil, nil)
+					log("%s: bag=1: CheckForbiddenShopItem: %s; bags here %d", map, ok and "ok" or tostring(err),
+						#(GetIdsByType({ Name = "ForbiddenShopItem" }) or {}))
+					return
+				end
+			end
+		end)
+	end
+	if both:match("steal=1") and IsRunRoom(map) then
+		thread(function()
+			for i = 1, 90 do
+				wait(1)
+				if not Current(gen) then return end
+				if #(GetIdsByType({ Name = "ForbiddenShopItem" }) or {}) > 0 then
+					wait(5)
+					if not Current(gen) then return end
+					log("%s: steal=1: this PC's hero takes Charon's forbidden item (ForbiddenShopItemTaken)", map)
+					local ok, err = pcall(ForbiddenShopItemTaken, nil, {})
+					log("%s: steal=1: ForbiddenShopItemTaken returned: %s", map, ok and "ok" or tostring(err))
+					return
+				end
+			end
+		end)
+	end
+	if both:match("card=1") and map == "CharonFight01" and Online.Session.role == "host" then
+		thread(function()
+			for i = 1, 600 do
+				wait(1)
+				if not Current(gen) then return end
+				if #(GetIdsByType({ Name = "CharonStoreDiscount" }) or {}) > 0 then
+					wait(4)
+					if not Current(gen) then return end
+					log("%s: card=1: the host's hero takes Charon's card (AddTraitToHero DiscountTrait, LeaveCharonFight)", map)
+					pcall(AddTraitToHero, { TraitName = "DiscountTrait" })
+					local ok, err = pcall(LeaveCharonFight, nil, {})
+					log("%s: card=1: LeaveCharonFight returned: %s", map, ok and "ok" or tostring(err))
+					return
+				end
+			end
+		end)
+	end
 	if map == "DeathArea" or map == "RoomPreRun" then st.guestRunRooms = 0 end
 	if pilot then
 		if map == "RoomPreRun" then

@@ -922,6 +922,24 @@ int L_OnlineFocusInfo(lua_State *L) {
     return 1;
 }
 
+// 0.6.16: OnlineKeyDown(vk) -> true while that key (a Windows virtual-key code) is held and this game's
+// window is the one in front. For the mod's own keys (the damage panel on the backquote key): the engine's
+// key names are not documented, and a key held in another window must not count.
+int L_OnlineKeyDown(lua_State *L) {
+    bool down = false;
+    if (lua_type(L, 1) == LUA_TNUMBER) {
+        const int vk = static_cast<int>(lua_tonumber(L, 1));
+        if (vk > 0 && vk < 256) {
+            const HWND front = GetForegroundWindow();
+            DWORD pid = 0;
+            if (front != nullptr) GetWindowThreadProcessId(front, &pid);
+            if (pid == GetCurrentProcessId()) down = (GetAsyncKeyState(vk) & 0x8000) != 0;
+        }
+    }
+    lua_pushboolean(L, down ? 1 : 0);
+    return 1;
+}
+
 // 0.4.1 (HeroFire, decision 18): the input clock (input/Clock.h, the clock of the
 // input frames' sender time) in ms.
 int L_OnlineInputClockMs(lua_State *L) {
@@ -1191,6 +1209,7 @@ constexpr Fn kFunctions[] = {
     {"OnlineDevFakeInputStats", L_OnlineDevFakeInputStats},
     {"OnlineBackgroundRun", L_OnlineBackgroundRun},
     {"OnlineFocusInfo", L_OnlineFocusInfo},
+    {"OnlineKeyDown", L_OnlineKeyDown},
     {"OnlineInputClockMs", L_OnlineInputClockMs},
     {"OnlineInputExpectedMs", L_OnlineInputExpectedMs},
     {"OnlineSteamInfo", L_OnlineSteamInfo},

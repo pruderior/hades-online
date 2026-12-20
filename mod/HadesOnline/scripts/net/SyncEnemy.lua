@@ -153,10 +153,14 @@ function SyncEnemy.IsLocalThing(enemy)
 	return type(enemy) == "table" and (tostring(enemy.Name):find("Breakable", 1, true) ~= nil or enemy.DamageType == "Neutral")
 end
 
+-- 0.6.16: allies that are mirrored all the same: a summoned keepsake companion is the host's unit, seen by
+-- everybody (Dusa; Skelly is not a "traitor" unit and was always mirrored). Not a charmed enemy's flag itself.
+local ALLY_MIRRORS = { DusaSummon = true }
+
 local function Mirrorable(enemy)
 	if type(enemy) ~= "table" or not enemy.ObjectId or not enemy.Name then return false end
 	if SyncEnemy.IsLocalThing(enemy) then return false end
-	if enemy.AlwaysTraitor or enemy.IsAlly then return false end
+	if (enemy.AlwaysTraitor or enemy.IsAlly) and not ALLY_MIRRORS[tostring(enemy.Name)] then return false end
 	return true
 end
 SyncEnemy.Mirrorable = Mirrorable
@@ -458,6 +462,10 @@ local function OnEnemyHit(d, session)
 		return
 	end
 	local puppet = CoopPlayers.GetHero(Online.CoopIndexOf(d.p))
+	if ALLY_MIRRORS[tostring(e.Name)] then
+		Count("hitOnAlly")
+		return
+	end
 	local before = (e.Health or 0) + (e.HealthBuffer or 0)
 	local args = {
 		DamageAmount = amount, SourceWeapon = d.w, IsCrit = d.c and true or nil,
@@ -704,6 +712,32 @@ local function DestroyWaypoint(m)
 end
 
 -- The host said this enemy died (or left: gone).
+-- 0.6.16: Hades' darkness (Extreme Measures 4, his last phase: the game's HadesReverseDarkness puts a vignette on
+-- unit 40000, the host's hero) was the host's alone: the host fought in the dark, the guests in the light. Now
+-- every player has it around the own hero, and it ends for everybody with the fight.
+local DARK_ANIMS = { "HadesReverseDarknessVignette", "HadesReverseDarknessVignetteHold" }
+local function DarknessOff(why)
+	if not state.hadesDark then return end
+	state.hadesDark = nil
+	local hero = CoopPlayers.GetMainHero()
+	if hero and hero.ObjectId then
+		for _, name in ipairs(DARK_ANIMS) do pcall(StopAnimation, { DestinationId = hero.ObjectId, Name = name }) end
+		pcall(StopAnimation, { DestinationId = hero.ObjectId, Name = "HadesReverseDarknessGroundFog" })
+	end
+	log("guest: Hades' darkness around this PC's hero ends (%s)", tostring(why))
+end
+local function DarknessOn(m)
+	local hero = CoopPlayers.GetMainHero()
+	if state.hadesDark or not hero or not hero.ObjectId then return end
+	state.hadesDark = true
+	thread(function()
+		wait(0.5) -- the weapon's wind-up on the host
+		if not state.hadesDark or m.e.IsDead then return end
+		local ok, err = pcall(CreateAnimation, { DestinationId = hero.ObjectId, Name = DARK_ANIMS[1] })
+		log("guest: Hades' darkness around this PC's hero, as on the host: %s", ok and "on" or tostring(err))
+	end)
+end
+
 local function MirrorDie(n, m, gone, fused)
 	state.mirrors[n] = nil
 	-- a boss speaks after its death (its defeat dialogue): keep its table for BossText
@@ -716,6 +750,7 @@ local function MirrorDie(n, m, gone, fused)
 	local e = m.e
 	if e.IsDead then return end
 	e.IsDead = true
+	if e.Name == "Hades" then DarknessOff("the boss is gone") end
 	local id = e.ObjectId
 	state.dying[id] = true
 	pcall(Stop, { Id = id })
@@ -1252,10 +1287,11 @@ end
 -- the boss's own part (its dialogue comes as BossText, its health, casts and tombstones are the host's).
 local HADES_EXPIRE = { "HadesCast", "HadesAmmoDrop", "HadesAmmoWeapon", "GraspingHands", "HadesTombstoneSpawn", "HadesCastBeam",
 	"HadesCastBeamNoTracking" }
-local function HadesPhaseEnd(m, phase, why)
+local function HadesPhaseEnd(m, phase, why, dark)
 	local e = m.e
 	if not m.hadesPhase then return end
 	m.hadesPhase = nil
+	if dark then DarknessOn(m) end
 	local ok, err = pcall(function()
 		local data = EnemyData and EnemyData[e.Name] or {}
 		SetMusicSection(2)
@@ -1295,7 +1331,7 @@ local function OnBossPhase(d, session)
 	local phase = tonumber(d.ph) or 1
 	if d.s == 2 then
 		-- (in a thread: the health bar presentation in it waits)
-		thread(HadesPhaseEnd, m, phase, "the host's change is over")
+		thread(HadesPhaseEnd, m, phase, "the host's change is over", d.dk == 1)
 		return
 	end
 	if m.hadesPhase then return end
@@ -1398,6 +1434,7 @@ function SyncEnemy.OnGuestFollow(meta)
 	for _, m in pairs(state.mirrors) do DestroyWaypoint(m) end
 	state.mirrors = {}
 	state.deadMirrors = {}
+	DarknessOff("the map changes")
 	state.effectSent, state.lastOwnHit, state.lastOwnHitWeapon = {}, {}, {}
 	state.ids:Clear()
 	state.queue = {}
@@ -1463,6 +1500,37 @@ end
 local function IsMirror(t) return type(t) == "table" and t.HadesOnlineMirror ~= nil end
 
 -- A weapon of the hero's own (its equipped weapons and their linked weapons, the cast).
+-- 0.6.16: the weapons a hero's traits bring: a boon's own weapon (chain lightning, a retaliation, a rift, an
+-- area weaken, a Call), a hammer upgrade's (a sword wave), a companion's (the keepsake's assist weapon). Every
+-- weapon name anywhere in the hero's trait tables. Until 0.6.15 only the equipped weapons and their linked ones
+-- counted as "this hero's": a guest's hits with all of the above were not sent, so that damage never reached the
+-- host's enemies. Not in a trait: rubble, traps (run on the host too).
+local traitWeapons = { key = nil, set = {} }
+local function TraitWeapons(hero)
+	local traits = type(hero.Traits) == "table" and hero.Traits or {}
+	local n, last = 0, ""
+	for _, tr in pairs(traits) do
+		n = n + 1
+		if type(tr) == "table" then last = last .. tostring(tr.Name):sub(1, 3) end
+	end
+	local key = n .. last
+	if traitWeapons.key == key then return traitWeapons.set end
+	local set = {}
+	local function Scan(v, depth)
+		if type(v) == "string" then
+			if WeaponData and WeaponData[v] ~= nil then set[v] = true end
+		elseif type(v) == "table" and depth < 6 then
+			for k, x in pairs(v) do
+				if type(k) == "string" and WeaponData and WeaponData[k] ~= nil and (x == true or type(x) == "table") then set[k] = true end
+				Scan(x, depth + 1)
+			end
+		end
+	end
+	Scan(traits, 0)
+	traitWeapons.key, traitWeapons.set = key, set
+	return set
+end
+
 local function HeroWeapon(hero, name)
 	if type(name) ~= "string" or type(hero) ~= "table" or type(hero.Weapons) ~= "table" then return false end
 	if hero.Weapons[name] then return true end
@@ -1472,7 +1540,7 @@ local function HeroWeapon(hero, name)
 			if linked == name then return true end
 		end
 	end
-	return false
+	return TraitWeapons(hero)[name] == true
 end
 
 local function ScalarArgs(args, skip)
@@ -1687,9 +1755,29 @@ local function Install()
 				-- not this PC's hero's own weapon: e.g. falling rubble or a trap that the
 				-- game credits to the hero runs on the host too (counted there once)
 				Count("mirrorHitIgnored")
+				-- (0.6.16 diagnosis: a curse's own damage, hangover or doom, that is not sent: who the game says dealt it)
+				if triggerArgs.EffectName and (tonumber(triggerArgs.DamageAmount) or 0) > 0 then
+					Count("mirrorEffectDamageIgnored")
+					if C("mirrorEffectDamageIgnored", true) <= 4 then
+						log("guest: effect damage %s (%s) on mirror %s not sent: attacker %s, weapon %s", tostring(triggerArgs.EffectName),
+							tostring(triggerArgs.DamageAmount), tostring(victim.HadesOnlineMirror),
+							attacker == nil and "none" or (attacker == me and "this PC's hero" or tostring(attacker.Name)), tostring(triggerArgs.SourceWeapon))
+					end
+				end
 				if attacker == me and C("mirrorHitIgnored", true) <= 5 then
 					log("guest: a hit on mirror %s by %s (attacker this PC's hero) is not this hero's weapon: not sent",
 						tostring(victim.HadesOnlineMirror), tostring(triggerArgs.SourceWeapon or triggerArgs.EffectName))
+				end
+				return
+			end
+			-- 0.6.16: a summoned companion (Dusa) is not hurt by the players: the engine marks such a hit invulnerable,
+			-- and the rule below ("the host decides") would send it and the host's Damage would take her health
+			-- (seen: a guest's sword killed the party's Dusa in 2 s).
+			if ALLY_MIRRORS[tostring(victim.Name)] then
+				Count("allyHitNotSent")
+				if C("allyHitNotSent", true) <= 3 then
+					log("guest: a hit on the companion %s (mirror %s) is not sent: the players do not hurt it", tostring(victim.Name),
+						tostring(victim.HadesOnlineMirror))
 				end
 				return
 			end
@@ -1878,9 +1966,108 @@ local function Install()
 			log("host: Hades %s: phase %s ends (HadesPhaseTransition): sent to the guests", tostring(n), tostring(phase))
 		end
 		local r = { pcall(base, boss, currentRun, aiStage, ...) }
-		if tell then Send("BossPhase", { n = n, s = 2, ph = phase }, true) end
+		if tell then
+			-- 0.6.16: the next phase fires the darkness (Extreme Measures 4): every guest gets its own
+			local dark = false
+			if type(aiStage) == "table" and type(aiStage.DumbFireWeapons) == "table" then
+				for _, w in pairs(aiStage.DumbFireWeapons) do
+					if w == "HadesReverseDarkness" then dark = true end
+				end
+			end
+			Send("BossPhase", { n = n, s = 2, ph = phase, dk = dark and 1 or nil }, true)
+			if dark then log("host: Hades %s: its next phase has the darkness: every guest gets it around its own hero", tostring(n)) end
+		end
 		if not r[1] then error(r[2], 0) end
 		return table.unpack(r, 2)
+	end)
+	-- 0.6.16: a boss's kill presentation is this PC's player's. A guest's last hit is applied under its puppet's
+	-- hero context (the kill is that player's), and the game's presentation then took the puppet for "the
+	-- player": the host's camera followed the puppet for good after the fight (LockCamera on the "killer"), and
+	-- Hades' darkness was stopped on the puppet, not on the host's hero. It runs as this PC's hero now.
+	for _, name in ipairs({ "HarpyKillPresentation", "HadesKillPresentation", "HydraKillPresentation",
+		"TheseusMinotaurKillPresentation", "CrawlerMiniBossKillPresentation" }) do
+		Wrap(name, function(base, unit, args, ...)
+			local main = CoopPlayers.GetMainHero()
+			local cur = HeroContext.GetCurrentHeroContext()
+			local _, isMain = coroutine.running()
+			if main and cur ~= nil and cur ~= main and not isMain then
+				Count("killAsLocal")
+				log("%s of %s was started as another player's hero (its last hit): run as this PC's hero", name,
+					tostring(type(unit) == "table" and unit.Name))
+				return HeroContext.RunWithHeroContextAwait(main, base, unit, args, ...)
+			end
+			return base(unit, args, ...)
+		end)
+	end
+	-- the same for whatever else locks the camera on "the player" under a puppet's context: this PC's camera
+	-- never follows another player's hero
+	Wrap("LockCamera", function(base, args, ...)
+		if type(args) == "table" and args.Id ~= nil then
+			local main = CoopPlayers.GetMainHero()
+			if main and main.ObjectId and args.Id ~= main.ObjectId and CoopPlayers.IsPlayerUnit(args.Id) then
+				Count("cameraKept")
+				if C("cameraKept", true) <= 5 then
+					log("LockCamera on another player's hero (unit %s): this PC's hero %s instead", tostring(args.Id),
+						tostring(main.ObjectId))
+				end
+				local copy = {}
+				for k, v in pairs(args) do copy[k] = v end
+				copy.Id = main.ObjectId
+				return base(copy, ...)
+			end
+		end
+		return base(args, ...)
+	end)
+	-- 0.6.16: Hades' bloodstones lodged in a hero. The game keeps ONE list of their HUD icons (ScreenAnchors.StoredAmmo)
+	-- and clears it with the hero it runs for (ClearStoredAmmoHero: the boss's defeat, leaving the room). With two
+	-- heroes on a PC the other hero's stones stayed lodged, and their drop 12 s later read the cleared list
+	-- (Combat.lua "attempt to get length of local 'ammoAnchors'"): a script crash, which stops every script of that
+	-- game for good (seen on the host 0.7 s after a guest's hit killed Hades). The clearing is for every hero on
+	-- this PC, the list is never nil, and a drop that still fails takes only its own stone away.
+	Wrap("ClearStoredAmmoHero", function(base, ...)
+		local cur = HeroContext.GetCurrentHeroContext()
+		local r = { base(...) }
+		for _, hero in CoopPlayers.PlayersIterator() do
+			if hero ~= cur and type(hero.StoredAmmo) == "table" and not IsEmpty(hero.StoredAmmo) then
+				Count("ammoCleared")
+				if C("ammoCleared", true) <= 5 then
+					log("ClearStoredAmmoHero: %d stone(s) lodged in another hero on this PC (unit %s) cleared too",
+						TableLength(hero.StoredAmmo), tostring(hero.ObjectId))
+				end
+				HeroContext.RunWithHeroContext(hero, base, ...)
+			end
+		end
+		if ScreenAnchors and ScreenAnchors.StoredAmmo == nil then ScreenAnchors.StoredAmmo = {} end
+		return table.unpack(r)
+	end)
+	Wrap("DropStoredAmmoHero", function(base, weaponData, id, ...)
+		local hero = CurrentRun and CurrentRun.Hero
+		if ScreenAnchors and ScreenAnchors.StoredAmmo == nil then ScreenAnchors.StoredAmmo = {} end
+		local ok, err = pcall(function(...)
+			-- (the list may be cleared again while this waits: checked every half second until the stone is gone)
+			local done = false
+			local ticks = 2 * ((type(weaponData) == "table" and tonumber(weaponData.AmmoDropDelay) or 12) + 2)
+			thread(function()
+				for _ = 1, ticks do
+					if done then return end
+					if ScreenAnchors and ScreenAnchors.StoredAmmo == nil then ScreenAnchors.StoredAmmo = {} end
+					wait(0.5)
+				end
+			end)
+			local okB, errB = pcall(base, weaponData, id, ...)
+			done = true
+			if not okB then error(errB, 0) end
+		end, ...)
+		if not ok then
+			Count("ammoDropFailed")
+			log("DropStoredAmmoHero failed (%s): the stone %s is taken out of the hero's list", tostring(err), tostring(id))
+			if hero and type(hero.StoredAmmo) == "table" then
+				for i = #hero.StoredAmmo, 1, -1 do
+					local a = hero.StoredAmmo[i]
+					if type(a) == "table" and (id == nil or a.Id == id) then table.remove(hero.StoredAmmo, i) end
+				end
+			end
+		end
 	end)
 	-- 0.6.11: guest: who takes a living boss mirror's health bar away (logged with the call stack)
 	Wrap("RemoveEnemyUI", function(base, enemy, ...)

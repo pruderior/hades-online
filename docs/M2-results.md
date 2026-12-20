@@ -545,3 +545,43 @@ its start (the game cannot start minimised: its renderer fails on a zero-size wi
 
 Not covered: a regenerating blast cube (BlastCubeFusedRegenerating) is gone for guests after its first blast; whether a
 guest's own hit lights a cube's fuse on the host was not seen in a game (the path is the one of every guest hit).
+
+## 0.6.16 (2026-12-20): the user's 3-player clear on 0.6.15, two requested screens, companions, Charon's bag
+
+From the host's log of the user's session (2026-12-19 evening, 3 players, Extreme Measures 4, clear):
+
+| Reported / found | Cause | Change | Tested (2 games, background harness, Hades fight with EM4, a guest's hit kills) |
+|---|---|---|---|
+| After the boss fight P1's view followed another player | a guest's hit is applied on the host under that guest's puppet as `CurrentRun.Hero`; when it kills a boss, the game's kill presentation (`HadesKillPresentation`, `HarpyKillPresentation`, ...) locks the camera on "the player" = the puppet | the five boss kill presentations run as this PC's hero; `LockCamera` on another player's unit is turned to this PC's hero | log: "HadesKillPresentation ... was started as another player's hero: run as this PC's hero" in 4 of 4 runs; the camera itself was not looked at |
+| P1 saw black for the whole third phase | Extreme Measures 4: `HadesReverseDarkness` is a vignette the game puts on unit 40000, i.e. only the host's hero; and the kill presentation stopped it on the puppet, so the host stayed dark after the kill | every guest gets the same vignette around its own hero (BossPhase `dk`), it ends when the boss mirror dies or the map changes; the kill presentation (now as the local hero) ends the host's | guest: "darkness ... on" at the phase change, "ends (the boss is gone)" at the kill, 4 of 4 runs |
+| (log only) After the door of the last room nothing loaded; the host "went down", stood up, the party was stuck | a save that has seen the true ending ends the escape with an outro and a scripted `Kill` of the hero (`CheckRunEndPresentation`), which the downed rule turned into "down, revived" | the outro marks the death as scripted; guests play the same outro (`RunOutro`) and the death goes to everybody (`RunDeath`) | host "the outro Outro_Demises starts", guest "outro ... here too", both in the House with the summary 25 s later (1 run) |
+| (found in these tests) The host's game stopped for good 0.7 s after a guest's hit killed Hades | `ClearStoredAmmoHero` clears the one HUD list of lodged bloodstones for the hero it runs as; the other hero's stones stay, and their drop reads the cleared list: a script crash in Combat.lua, which stops every script | the clearing runs for every hero on the PC, the list is never nil, a failed drop only removes its stone | crash seen once (run 3); with the change "2 stone(s) lodged in another hero ... cleared too" and the run went on to the House (run 4) |
+| (found) A teammate's new boon put the puppet's traits into this PC's HUD trait column until the next own change | the coop fork switches the column to whichever hero's context a trait UI call runs in | a puppet's trait gets no HUD piece here; a whole-column refresh in a puppet's context runs as this PC's hero | "UpdateAdditionalTraitHint in a puppet's context ..." logged; before the change the column was put back 4-6 times per run by the new watchdog |
+
+New:
+
+| Feature | How | Tested |
+|---|---|---|
+| Damage sources panel (backquote key) | the host files every counted hit under attack / special / cast / dash (weapon sets), the effect name, or the weapon / projectile name; `DmgSplit` every 2 s; rows under the player list, Chinese labels when the game is Chinese; native `OnlineKeyDown` reads the key while the game window is in front | dev `dmgpanel=1`: panel rows logged on both PCs with the same numbers ("P2 ... 攻击 1,554 100%"); the key itself not pressed in a test |
+| Teammates' boons in the boon details screen | every PC sends its hero's trait tables (`HeroTraits`, relayed); the tray gets a tab per player (click or 1-4); a teammate's tab opens the game's own screen for a display hero with that player's traits | see the table below |
+
+Boon tabs and damage panel, 2 games (dev `boontabs=1`: 20 s into a room each PC opens the teammate's tab, then its own, then closes):
+
+| Check | Result |
+|---|---|
+| Trait tables arrive | "player 2 has 6 trait(s) (6 known here)" on both PCs, counts follow every boon taken |
+| A teammate's tab | "screen open, 6 icon(s), 2 tab(s), viewing 2 ... icons: DusaAssistTrait, SwordConsecrationTrait, ..., AresWeaponTrait": the teammate's traits, not this PC's (5 openings per PC) |
+| Back to the own tab, close | "own tab: screen open, 7 icon(s) ... SpearSpinTravel, ..." then "closed"; the HUD column is this PC's again; no script error |
+| Looked at once (host window in front for 3 s, 2 screenshots) | the teammate's tab shows that player's icons with the pinned detail card in Chinese; two tabs at the bottom centre; the damage panel under the player list reads "P1 Player 1 1,415 36% / 攻击 1,254 89% / 厄运 158 11% / RubbleFall 3 0% / P2 Player 2 2,554 64% / 攻击 2,554 100%" |
+| Not tried | a click on a tab and the keys 1-4 (the dev switch calls the tab's own handler); a pad; 3 or 4 tabs; a teammate with more than 20 boons |
+
+After the screenshots: the tab text "[1] Player 1" lost its brackets in the game's text boxes: now "P1 Player 1"; scenery damage (falling rubble, traps, lava) is one row "Scenery".
+
+Companions (dev `assist=`), Charon's bag (dev `bag=1 steal=1 card=1`):
+
+| Check | Result |
+|---|---|
+| A guest's Thanatos | "HeroAssist" both ways; the host applied `NPC_Thanatos_01_Assist` 3500 damage from the guest |
+| Host's Skelly, guest's Dusa | host "EnemySpawn 53 DusaSummon" (the guest's call) and "EnemySpawn 54 TrainingMeleeSummon"; both mirrored on the guest |
+| (found) The party's Dusa died to a guest's sword in 2 s | the guest's engine marks a hit on her invulnerable; the rule "the host decides" sent it and the host's Damage took her health. Hits on a mirrored companion are not sent and the host refuses them (Skelly takes the game's own small damage as before) |
+| Charon's bag: host decides, a guest takes it | host "this shop has Charon's forbidden item: told to the guests", guest "spawned here too: ok"; guest's theft -> host "the theft plays here too, then everybody goes to the fight"; both in CharonFight01, BossCharon started and ended on both; the host's card -> the guest's traits hold DiscountTrait; both in the next room |

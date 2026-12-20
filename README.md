@@ -1,7 +1,7 @@
 # Hades Online
 
 Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290): up to
-4 players, the host makes a room, friends join through Steam. Current version: **0.6.15**
+4 players, the host makes a room, friends join through Steam. Current version: **0.6.16**
 (prerelease). Design: [docs/DESIGN.md](docs/DESIGN.md).
 
 [中文](#中文) · [English](#english)
@@ -11,7 +11,7 @@ Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290):
 ## 中文
 
 Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他人通过 Steam 好友加入。当前版本
-**0.6.15**（预发布）。
+**0.6.16**（预发布）。
 
 ### 能做什么
 
@@ -33,10 +33,19 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
   份：各有各的钱包、商店、许愿井和净化池。地上捡到的冥币（瓶子、敌人掉落）每个人都加。暗黑、宝石、钥匙、花蜜主机拿到时每个人画面上都加（只保存在主机的存档里）。
 - **瓶子和柱子**：一个人打碎的瓶子、打坏的柱子，其他人那里也一起碎。
 - **陷阱和机关**：地刺、飞镖、斧、锯、毒气等陷阱，爆炸方块，盗贼的雷，所有人看到的是同一份：同一时刻触发，谁踩都会触发；雷和方块爆炸时每个人那里都炸。
+- **信物伙伴**（墨纪拉、塔纳托斯、阿喀琉斯和帕特罗克洛斯、西西弗斯、骷髅、杜莎）：谁召唤，所有人都看得到；召唤出来的骷髅和杜莎是全队共用的一个，它们的伤害和石化对所有人的敌人生效。客机的伙伴伤害现在也算数。
+- **卡戎的禁品**：商店里有没有那个袋子由主机决定，所有人看到的是同一个；任何一个人拿了，全队一起进卡戎战。打赢后主机捡起会员卡，所有人都得到折扣。
+- **祝福自带的额外伤害**（连锁闪电、剑气、反击、范围虚弱等）：客机打出来的现在也算到敌人身上（之前只有主机的算）。
 - **右上角玩家列表**：每个人的名字、血条（和左下角同样的原版血条）和血量数字（自己那行金色带 *）、剩余的死亡抗拒
   次数；下面是伤害条（这次逃脱的总伤害和占比）、本房间伤害和 DPS（可在设置里关掉）。倒地/
   暂停会注明，开门时显示每个人投的门。别的玩家头顶还有名字和血条。逃脱结束回到冥王殿时显示
   赛后总结：每人总伤害、占比、最高 DPS、倒地和救人次数。
+- **伤害来源面板**：按 `（数字 1 左边的键）在右上角玩家列表下面显示 / 隐藏。每个人这次逃脱的伤害按来源拆开：攻击、特殊攻击、投弹、冲刺、
+  各种诅咒和祝福伤害（宿醉、厄运、闪电、裂隙……）、援助、伙伴，带数字和占比。任何时候都能开。
+- **看队友的祝福**：打开游戏自带的祝福详情页面（默认 B 键），底部每个玩家一个页签，点页签或按数字键 1-4 切换，
+  看到的就是那个玩家的祝福：图标、稀有度、等级和说明。自己的页签和原来完全一样。
+- **冥王的黑暗**（极限措施 4 的第三阶段）：所有人都一样，每个人的视野都以自己的角色为中心变黑；冥王一倒，所有人的黑暗都消失。
+  这是契约条件自带的机制，关掉极限措施 4 就没有。
 - **Boss**：每个人都能看到 Boss、它的对话（主机关掉时所有人一起关）和被打败的画面。Boss 优先
   攻击 DPS 最高的玩家（统计最近 10 秒，可在设置里改），一直被追的人不输出时 Boss 会转去打输出
   最高的人；普通敌人还是打最近的玩家。Boss 战里场地的变化所有人都一样：提西福涅的场地缩小、冥王换阶段
@@ -89,7 +98,7 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
 ## English
 
 Online co-op for Hades, up to 4 players: the host makes a room, friends join through Steam.
-Current version **0.6.15** (prerelease).
+Current version **0.6.16** (prerelease).
 
 ### What it does
 
@@ -118,11 +127,27 @@ Current version **0.6.15** (prerelease).
   in the host's save only). An urn or pillar broken by one player breaks for the others too.
 - **Traps and hazards** (spike, dart, axe, saw and gas traps, blast cubes, the thieves' mines) are one set for
   everybody: they go off at the same moment for all, whoever steps on them; a mine or cube blows up on every screen.
+- **Keepsake companions** (Megaera, Thanatos, Achilles and Patroclus, Sisyphus, Skelly, Dusa): whoever calls one,
+  everybody sees it; a summoned Skelly or Dusa is one unit for the whole party. A guest's companion now deals damage.
+- **Charon's forbidden item**: the host's game decides whether the shop has the bag, and everybody sees the same one;
+  whoever takes it, the whole party goes to the fight with Charon. When the host picks up the card afterwards,
+  everybody gets the discount.
+- **Extra damage a boon brings** (chain lightning, a sword wave, a retaliation, an area weaken ...): a guest's now
+  reaches the enemies too (before, only the host's did).
 - **Player list** at the top right: name, health bar (the game's own, as at the bottom left) with numbers (yours in gold with *),
   Death Defiances left; under it a damage bar (this escape's total and share), this room's
   damage and DPS (a setting); down/paused, and each player's door vote. Name and health bar
   above the other heroes too. Back in the House after an escape: a summary (each player's
   damage, share, peak DPS, times down, revives).
+- **Damage sources panel**: the backquote key (left of 1) shows / hides it under the player list. Each player's damage
+  this escape by source: attack, special, cast, dash, each curse and boon damage (hangover, doom, lightning, rift ...),
+  Call, companion, with numbers and shares. Available at any time.
+- **The teammates' boons**: the game's own boon details screen (B by default) has a tab per player at the bottom;
+  click a tab or press 1-4, and the screen shows that player's boons: icons, rarity, level, descriptions. Your own
+  tab is the screen as it always was.
+- **Hades' darkness** (the third phase with Extreme Measures 4) is the same for everybody: each player's view goes
+  dark around their own hero, and it ends for everybody when Hades falls. It is that Pact condition's own mechanic:
+  without Extreme Measures 4 there is none.
 - **Bosses**: everybody sees the boss, its dialogue (closed for everybody when the host closes
   it) and its defeat. A boss goes for the player with the highest DPS (last 10 s, a setting),
   so a chased player who stops attacking loses it; the other enemies keep going for the
