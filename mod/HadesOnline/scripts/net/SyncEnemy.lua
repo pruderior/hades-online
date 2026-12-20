@@ -369,6 +369,14 @@ local function OnEnemyEffect(d, session)
 	if session.role ~= "host" or not Online.IsRemoteId(d.p) or d.r ~= state.serial then return end
 	local e = state.enemies[d.n]
 	local puppet = CoopPlayers.GetHero(Online.CoopIndexOf(d.p))
+	-- 0.6.17: a downed player puts nothing on the enemies (see the Damage wrap)
+	if puppet and puppet.HadesOnlineDown then
+		Count("effectWhileDown")
+		if C("effectWhileDown", true) <= 5 then
+			log("host: effect %s from player %d on %s not applied: that player is down", tostring(d.e), d.p, tostring(d.n))
+		end
+		return
+	end
 	if not e or e.IsDead or not e.ObjectId or not puppet or not puppet.ObjectId or type(d.e) ~= "string" then
 		Count("effectUnknown")
 		return
@@ -462,6 +470,14 @@ local function OnEnemyHit(d, session)
 		return
 	end
 	local puppet = CoopPlayers.GetHero(Online.CoopIndexOf(d.p))
+	-- 0.6.17: a downed player deals no damage (see the Damage wrap)
+	if puppet and puppet.HadesOnlineDown then
+		Count("hitWhileDown")
+		if C("hitWhileDown", true) <= 5 then
+			log("host: EnemyHit from player %d (%s, %s dmg) not applied: that player is down", d.p, tostring(d.w), tostring(d.d))
+		end
+		return
+	end
 	if ALLY_MIRRORS[tostring(e.Name)] then
 		Count("hitOnAlly")
 		return
@@ -1728,6 +1744,21 @@ local function Install()
 		if triggerArgs.HadesOnlineHit then return base(victim, triggerArgs, ...) end
 		local attacker = triggerArgs.AttackerTable
 		local online = CoopPlayers.OnlinePuppets and not Session().offlineTest
+		-- 0.6.17: a downed player deals no damage. "Down" is not the game's death (the run goes on), so what this
+		-- hero left on the enemies kept ticking: seen in the Hades fight, the host down for 40 s and its chill aura
+		-- (DemeterWorldChill, 32 every 0.5 s) still taking the boss's health. Host: the hit is not applied; guest:
+		-- not sent.
+		if attacker ~= nil and attacker == CoopPlayers.GetHero(1) and not CoopPlayers.IsPlayerHero(victim)
+			and SyncRoom and SyncRoom.IsDown() and (victim.HadesOnlineNet or IsMirror(victim))
+			-- (scenery the game credits to the hero, falling rubble or a trap, is not the player's damage: as before)
+			and (triggerArgs.EffectName ~= nil or HeroWeapon(attacker, triggerArgs.SourceWeapon)) then
+			Count("downedHit")
+			if C("downedHit", true) <= 5 then
+				log("%s: this PC's hero is down: its hit on %s (%s, %s dmg) deals 0", Session().role == "host" and "host" or "guest",
+					tostring(victim.Name), tostring(triggerArgs.SourceWeapon or triggerArgs.EffectName), tostring(triggerArgs.DamageAmount))
+			end
+			return
+		end
 		if online and attacker ~= nil and CoopPlayers.IsOtherPlayerHero(attacker) and not CoopPlayers.IsPlayerHero(victim) then
 			Count("puppetHit")
 			state.ledger:Count(Online.NetIdOfCoop(CoopPlayers.GetPlayerByHero(attacker) or 2), "puppet",

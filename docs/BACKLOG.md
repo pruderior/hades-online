@@ -86,6 +86,14 @@ Two root causes cover most rows:
   escape's outro on a guest (logged, not looked at); Megaera's, Achilles' and Sisyphus' companions; 3 or 4 players in
   any of the 0.6.16 changes.
 
+## 0.6.17
+
+- DONE: a downed player deals no damage; the hero loops that end at IsDead run again after a stand-up in the same room.
+- DONE: the Styx hub shop's stock is per player across visits.
+- Open: a guest that reconnects in the hub loses its list of bought items (they stand there again).
+- Open, seen once: a first room where neither PC's own hero could hit the enemies for 150 s (see M2-results, 0.6.17).
+- Open: effects a downed guest had put on the host's enemies before it fell (a slow, a mark) stay until they run out; only their damage is stopped.
+
 ## Found in the 0.6.16 tests, open
 
 - The escape summary counts the scripted death at the end of a clear as "down 1" for a guest.
@@ -93,3 +101,4 @@ Two root causes cover most rows:
   the bug reporter away from the save folder). Each such error must be fixed at its cause; there is no general net.
 - At a map change the HUD's trait column was once put back by the watchdog ("the column was another hero's") although
   the puppet guard was installed: some path still switches it for about a second.
+- Scenery damage (falling rubble) that the game credits to the host's hero still counts in the host's total while the host is down (it does hurt the enemies: the world is shared).

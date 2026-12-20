@@ -483,6 +483,29 @@ end
 
 local function RoleText() return Session().role == "host" and "host" or "guest" end
 
+-- 0.6.17: the game's own hero loops (chill aura, auto retaliation, regeneration, the biome timer ...) end for good
+-- the first time they see hero.IsDead: true for the game (the run is over), not for a downed online player who
+-- stands up again in the same room. Each start by this PC's hero is recorded; a loop that has ended is started
+-- again at the stand-up.
+local HERO_LOOPS = { "AutoRetaliateThread", "MaximumChillThread", "SpearImmolationThread", "NoLastStandRegeneration",
+	"SuperRegeneration", "BiomeSpeedTimerLoop" }
+local heroLoops = {} -- [name] = { map, live, args, n }
+
+local function RestartHeroLoops(hero)
+	local started = {}
+	for _, name in ipairs(HERO_LOOPS) do
+		local rec = heroLoops[name]
+		if rec and rec.map == state.map and rec.live <= 0 and type(_G[name]) == "function" then
+			started[#started + 1] = name
+			HeroContext.RunWithHeroContext(hero, function() thread(_G[name], table.unpack(rec.args, 1, rec.n)) end)
+		end
+	end
+	if #started > 0 then
+		log("%s: the local hero's loop(s) that had ended while it was down run again: %s", Session().role == "host" and "host" or "guest",
+			table.concat(started, ", "))
+	end
+end
+
 local function StandUp(hero, why, inPlace, health)
 	if not state.downed then return end
 	-- 0.6.10: the run is over (the death presentation plays): nobody stands up in this room any more
@@ -498,6 +521,12 @@ local function StandUp(hero, why, inPlace, health)
 	if inPlace and hero.ObjectId then
 		pcall(SetAnimation, { Name = "ZagreusLanding", DestinationId = hero.ObjectId })
 		pcall(UpdateHealthUI)
+	end
+	if inPlace then
+		thread(function()
+			wait(0.6) -- a loop still waiting sees IsDead false again and goes on: only the ended ones are started
+			if not state.downed and hero == MainHero() and not hero.IsDead then RestartHeroLoops(hero) end
+		end)
 	end
 	log("%s: the local hero stands up with %s/%s health (%s)", RoleText(), tostring(hero.Health), tostring(hero.MaxHealth),
 		why)
@@ -1099,6 +1128,21 @@ local function Install(why)
 		return base(args, ...)
 	end)
 	-- guest: no map change of its own
+	-- 0.6.17: see RestartHeroLoops
+	for _, name in ipairs(HERO_LOOPS) do
+		Wrap(name, function(base, ...)
+			if HeroContext.GetCurrentHeroContext() ~= MainHero() then return base(...) end
+			local rec = heroLoops[name]
+			if not rec or rec.map ~= state.map then
+				rec = { map = state.map, live = 0 }
+				heroLoops[name] = rec
+			end
+			rec.args, rec.n = { ... }, select("#", ...)
+			rec.live = rec.live + 1
+			base(...)
+			rec.live = rec.live - 1
+		end)
+	end
 	GuestGate("AttemptUseDoor", "exit door")
 	GuestGate("UseEscapeDoor", "courtyard window (run start)")
 	GuestGate("LeaveRoomWithNoDoor", "LeaveRoomWithNoDoor")

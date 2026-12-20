@@ -199,7 +199,7 @@ const char *kConnectTimeout = R"LUA(
 // and 0.2.1 (protocol 2) are refused with the version-mismatch text, whichever side runs the older
 // build; the same protocol with another mod version too.
 const char *kModVersion = R"LUA(
-    if OnlineModVersion() ~= "0.6.16" then return false, "OnlineModVersion() = " .. tostring(OnlineModVersion()) end
+    if OnlineModVersion() ~= "0.6.17" then return false, "OnlineModVersion() = " .. tostring(OnlineModVersion()) end
     if Session.PROTOCOL_VERSION ~= 7 then return false, "protocol " .. tostring(Session.PROTOCOL_VERSION) end
     local out = {}
     for _, case in ipairs({ { who = "guest", mod = "0.2.1", protocol = 2, expect = "protocol mismatch" },

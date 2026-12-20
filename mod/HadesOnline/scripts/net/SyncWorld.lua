@@ -349,6 +349,40 @@ end
 
 ---------------------------------------------------------------- wrappers
 
+---------------------------------------------------------------- the shop's stock is each player's own (0.6.17)
+
+-- The game takes a bought item out of the room's Store.StoreOptions (RemoveStoreItem), and a room that is entered
+-- again (the Styx hub, D_Hub) builds its shop from what the last visit left (GetPreviousStore). The Store is the
+-- host's (CurrentRun goes to the guests with every room), so what the host had bought was gone for everybody at the
+-- next visit (seen by the user: "P1 bought the 450 boon, P2 no longer sees it"), and what a guest had bought stood
+-- there again. Now the Store keeps its full stock and each PC keeps the list of what its own hero bought, per room
+-- name, and leaves those out when its own shop is set up. The host's list is in CurrentRun (in its save); a guest's
+-- is this table (for one escape).
+local function BoughtList(create)
+	local room = CurrentRun and CurrentRun.CurrentRoom
+	if not room or not room.Name then return nil end
+	local all
+	if Session().role == "guest" then
+		state.bought = state.bought or {}
+		all = state.bought
+	else
+		if not CurrentRun.HadesOnlineShopBought and create then CurrentRun.HadesOnlineShopBought = {} end
+		all = CurrentRun.HadesOnlineShopBought
+	end
+	if not all then return nil end
+	if not all[room.Name] and create then all[room.Name] = {} end
+	return all[room.Name]
+end
+
+local function StoreNames(options)
+	local names = {}
+	for _, data in pairs(options or {}) do
+		names[#names + 1] = tostring(data.Type == "Boon" and data.Args and data.Args.ForceLootName or data.Name)
+	end
+	table.sort(names)
+	return table.concat(names, ",")
+end
+
 local function Install()
 	if state.installed then return end
 	if type(Kill) ~= "function" or type(AddMoney) ~= "function" or type(DoReaction) ~= "function" then return end
@@ -489,6 +523,40 @@ local function Install()
 		end
 		return base(...)
 	end)
+	-- 0.6.17: see BoughtList
+	state.baseRemoveStoreItem = Wrap("RemoveStoreItem", function(base, args, ...)
+		local room = CurrentRun and CurrentRun.CurrentRoom
+		if type(args) ~= "table" or not InRunRoom() or Session().role == nil or not room or not room.Store
+			or IsEmpty(room.Store.StoreOptions) then
+			return base(args, ...)
+		end
+		local list = BoughtList(true)
+		if not list then return base(args, ...) end
+		list[#list + 1] = { Name = args.Name, IsBoon = args.IsBoon, StackNum = args.StackNum,
+			BoonRaritiesOverride = args.BoonRaritiesOverride and ShallowCopyTable(args.BoonRaritiesOverride) or nil }
+		room.StoreItemsPurchased = (room.StoreItemsPurchased or 0) + 1
+		log("%s: this PC's hero bought %s in the shop of %s: left out of this PC's shop from now on (%d bought here); the "
+			.. "shop's stock stays as it is for the other players (%d item(s))", Session().role == "host" and "host" or "guest",
+			tostring(args.Name), tostring(room.Name), #list, TableLength(room.Store.StoreOptions))
+	end)
+	Wrap("SpawnStoreItemsInWorld", function(base, ...)
+		local room = CurrentRun and CurrentRun.CurrentRoom
+		local list = BoughtList(false)
+		if not state.baseRemoveStoreItem or not list or #list == 0 or not room.Store or IsEmpty(room.Store.StoreOptions) then
+			return base(...)
+		end
+		local full, purchased = room.Store.StoreOptions, room.StoreItemsPurchased
+		room.Store.StoreOptions = DeepCopyTable(full)
+		for _, a in ipairs(list) do pcall(state.baseRemoveStoreItem, a) end -- the game's own matching, on the copy
+		room.StoreItemsPurchased = purchased
+		local mine = StoreNames(room.Store.StoreOptions)
+		local results = { pcall(base, ...) }
+		room.Store.StoreOptions = full
+		log("%s: the shop of %s for this PC's hero: %s (stock: %s; %d bought here earlier)", Session().role == "host" and "host" or "guest",
+			tostring(room.Name), mine, StoreNames(full), #list)
+		if not results[1] then error(results[2], 0) end
+		return table.unpack(results, 2)
+	end)
 	log("installed: wells and pools per player, shared floor obols, urns and pillars, resource gains, companions, Charon's bag")
 end
 
@@ -518,6 +586,7 @@ function SyncWorld.Init(syncRoom)
 			function(triggerArgs)
 				state.map = triggerArgs and triggerArgs.name
 				state.broken, state.stage, state.stealing, state.thief = {}, {}, nil, nil
+				if state.map == "RoomOpening" or state.map == "DeathArea" or state.map == "RoomPreRun" then state.bought = nil end
 				if Session().role == "host" then state.secrets = nil end
 				pcall(Install)
 			end

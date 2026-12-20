@@ -1,7 +1,7 @@
 # Hades Online
 
 Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290): up to
-4 players, the host makes a room, friends join through Steam. Current version: **0.6.16**
+4 players, the host makes a room, friends join through Steam. Current version: **0.6.17**
 (prerelease). Design: [docs/DESIGN.md](docs/DESIGN.md).
 
 [中文](#中文) · [English](#english)
@@ -11,7 +11,7 @@ Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290):
 ## 中文
 
 Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他人通过 Steam 好友加入。当前版本
-**0.6.16**（预发布）。
+**0.6.17**（预发布）。
 
 ### 能做什么
 
@@ -30,7 +30,7 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
   （最后 30 秒有提示）。第一个房间要等所有人拿完祝福才开打（最多 60 秒）。
 - **奖励每人一份**：祝福、力量石榴、代达罗斯之锤、赫尔墨斯、混沌、半人马之心，每个玩家
   都有自己的一份，从自己的选项里选（按自己已有的祝福抽取）。冥币和卡戎的商店也是每人一
-  份：各有各的钱包、商店、许愿井和净化池。地上捡到的冥币（瓶子、敌人掉落）每个人都加。暗黑、宝石、钥匙、花蜜主机拿到时每个人画面上都加（只保存在主机的存档里）。
+  份：各有各的钱包、商店、许愿井和净化池（冥河大厅的商店也一样：一个人买走的东西，别人回到大厅时仍然有自己的那份）。地上捡到的冥币（瓶子、敌人掉落）每个人都加。暗黑、宝石、钥匙、花蜜主机拿到时每个人画面上都加（只保存在主机的存档里）。
 - **瓶子和柱子**：一个人打碎的瓶子、打坏的柱子，其他人那里也一起碎。
 - **陷阱和机关**：地刺、飞镖、斧、锯、毒气等陷阱，爆炸方块，盗贼的雷，所有人看到的是同一份：同一时刻触发，谁踩都会触发；雷和方块爆炸时每个人那里都炸。
 - **信物伙伴**（墨纪拉、塔纳托斯、阿喀琉斯和帕特罗克洛斯、西西弗斯、骷髅、杜莎）：谁召唤，所有人都看得到；召唤出来的骷髅和杜莎是全队共用的一个，它们的伤害和石化对所有人的敌人生效。客机的伙伴伤害现在也算数。
@@ -59,7 +59,7 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
   改天接着打同一次逃脱。
 - **倒地**：血量归零（死亡抗拒用完）时倒地而不是死亡，本房间战斗结束时以一半血量站起来（战斗之外倒地 3 秒后就站起来）；
   所有人都倒地，这次逃脱对所有人结束：每个人都播放原版的死亡画面，回到冥王殿后显示赛后总结。主机倒地也一样，游戏不会结束（最终 Boss 战也是）。
-  倒地的人跪在地上（自己和别人都看得到）。
+  倒地的人跪在地上（自己和别人都看得到）。倒地期间不造成任何伤害（挂在敌人身上的持续伤害、光环也停），站起来后恢复。
 - **救人**：走到倒地的队友旁边，按住 **E**（交互键，手柄也行）3 秒，队友以 10 点血站起来
   （时间和血量可在设置里改）。
 - **多人设置**：游戏中按 ESC → 「Multiplayer settings」，或主菜单 → Online 页面右侧，点一下
@@ -98,7 +98,7 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
 ## English
 
 Online co-op for Hades, up to 4 players: the host makes a room, friends join through Steam.
-Current version **0.6.16** (prerelease).
+Current version **0.6.17** (prerelease).
 
 ### What it does
 
@@ -122,7 +122,8 @@ Current version **0.6.16** (prerelease).
   starts when everybody has taken their boon (at most 60 s).
 - **Rewards per player**: boon, Pom of Power, Daedalus hammer, Hermes, Chaos, Centaur heart:
   every player gets their own and picks from their own choices. Obols and Charon's shop are
-  per player too (own purse, shop, well and purging pool). Obols picked up from the floor (urns, enemy
+  per player too (own purse, shop, well and purging pool; also the shop of the Styx hub: what one player bought is
+  still there for the others when the party comes back). Obols picked up from the floor (urns, enemy
   drops) go to every player. Darkness, gems, keys and nectar the host gains are added on every screen (kept
   in the host's save only). An urn or pillar broken by one player breaks for the others too.
 - **Traps and hazards** (spike, dart, axe, saw and gas traps, blast cubes, the thieves' mines) are one set for
@@ -167,6 +168,7 @@ Current version **0.6.16** (prerelease).
   room's fight ends (down outside a fight: after 3 s); when everybody is down, the escape is over for all.
   Everybody then sees the game's death presentation, and the summary in the House. The same for the host:
   its fall does not end the game (the final boss fight too). A downed hero kneels (seen by everybody).
+  A downed player deals no damage (what it left on the enemies, damage over time and auras, stops too) until it stands up.
 - **Revive**: stand next to a downed player and hold **E** (Interact, also on a pad) for 3 s:
   they stand up with 10 health (time and health are settings).
 - **Multiplayer settings**: in a game ESC -> "Multiplayer settings", or main menu -> Online

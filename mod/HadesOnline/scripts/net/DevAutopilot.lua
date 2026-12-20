@@ -64,6 +64,9 @@ local P = {
 	-- 0.6.0: the sword unless weapon= says otherwise (a save's bow fights slowly and badly)
 	weapon = pilot and pilot:match("weapon=(%w+)") or "SwordWeapon",
 	downat = num(pilot, "hostdown", -1), alldownat = num(pilot, "alldown", -1),
+	-- 0.6.17: "chill=1" with hostdown: the host's hero gets Demeter's Arctic Blast aura trait and its effect is on
+	-- every enemy when it goes down (what was seen in a game: the aura went on ticking)
+	chill = num(pilot, "chill", 0) == 1,
 	-- 0.6.6: "afterdown=N": KillHero on the host's hero right after the encounter of run room N ended
 	-- (it must stand up after 3 s); "surfacekill=N": the game's SurfaceKillHero 8 s into the encounter
 	-- of run room N (the end of an escape: the shipped death for everybody, no downed rule)
@@ -437,11 +440,22 @@ local function RunRoom(gen, map)
 		-- encounter of run room N (the downed rule decides what happens; dev call, not enemy damage)
 		if (P.downat == st.roomsInRun or P.alldownat == st.roomsInRun) and enc and enc.InProgress and not downDone then
 			encFor = encFor + 1
+			if P.chill and encFor == 4 and CurrentRun.Hero then
+				local ok, err = pcall(AddTraitToHero, { TraitName = "MaximumChillBonusSlow" })
+				log("%s: chill=1: MaximumChillBonusSlow given to the host's hero: %s", map, ok and "ok" or tostring(err))
+			end
 			if encFor >= 8 then
 				downDone = true
 				local hero = CurrentRun.Hero
 				log("%s: room %d: health %s -> 0, KillHero on the host's hero (%s)", map, st.roomsInRun, tostring(hero.Health),
 					P.downat == st.roomsInRun and "downat" or "alldownat")
+				if P.chill then
+					local ids = GetAllKeys(RequiredKillEnemies or {})
+					local ok, err = pcall(ApplyEffectFromWeapon, { Id = hero.ObjectId, DestinationIds = ids, WeaponName = "DemeterWorldChill",
+						EffectName = "DemeterWorldChill" })
+					log("%s: chill=1: DemeterWorldChill put on %d enemies right before the host's hero goes down: %s", map, #ids,
+						ok and "ok" or tostring(err))
+				end
 				hero.Health = 0
 				KillHero(hero, {})
 			end
@@ -750,6 +764,48 @@ local function OnMap(map)
 					local ok, err = pcall(CheckForbiddenShopItem, nil, nil)
 					log("%s: bag=1: CheckForbiddenShopItem: %s; bags here %d", map, ok and "ok" or tostring(err),
 						#(GetIdsByType({ Name = "ForbiddenShopItem" }) or {}))
+					return
+				end
+			end
+		end)
+	end
+	-- 0.6.17: "buyshop=first|last": 5 s after this PC's shop stands, its items are logged and the first / last boon
+	-- of it is bought (the game's own bookkeeping, RemoveStoreItem; no boon menu, no obols)
+	local buy = both:match("buyshop=(%a+)")
+	if buy and IsRunRoom(map) then
+		thread(function()
+			for i = 1, 40 do
+				wait(1)
+				if not Current(gen) then return end
+				local room = CurrentRun and CurrentRun.CurrentRoom
+				local store = room and room.Store
+				if store and store.SpawnedStoreItems and #store.SpawnedStoreItems > 0 then
+					wait(5)
+					if not Current(gen) then return end
+					local names, boons, alive = {}, {}, 0
+					for _, it in ipairs(store.SpawnedStoreItems) do
+						if IsAlive({ Id = it.ObjectId }) then
+							alive = alive + 1
+							local obj = LootObjects and LootObjects[it.ObjectId]
+							if obj then boons[#boons + 1] = obj end
+							names[#names + 1] = obj and tostring(obj.Name) or ("item@" .. tostring(it.Cost))
+						end
+					end
+					log("%s: buyshop: this PC's shop has %d item(s): %s; stock in the room's Store: %d", map, alive, table.concat(names, ","),
+						TableLength(store.StoreOptions or {}))
+					local obj = boons[buy == "last" and #boons or 1]
+					if obj then
+						obj.Purchased = true
+						local ok, err = pcall(RemoveStoreItem, { Name = obj.Name, IsBoon = true, BoonRaritiesOverride = obj.BoonRaritiesOverride,
+							StackNum = obj.StackNum })
+						LootObjects[obj.ObjectId] = nil
+						if ActivatedObjects then ActivatedObjects[obj.ObjectId] = nil end
+						pcall(Destroy, { Id = obj.ObjectId })
+						log("%s: buyshop=%s: bought %s (RemoveStoreItem: %s); stock in the room's Store now: %d", map, buy, tostring(obj.Name),
+							ok and "ok" or tostring(err), TableLength(store.StoreOptions or {}))
+					else
+						log("%s: buyshop=%s: no boon in this PC's shop", map, buy)
+					end
 					return
 				end
 			end
