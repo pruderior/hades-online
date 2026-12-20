@@ -1,7 +1,7 @@
 # Hades Online
 
 Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290): up to
-4 players, the host makes a room, friends join through Steam. Current version: **0.6.13**
+4 players, the host makes a room, friends join through Steam. Current version: **0.6.14**
 (prerelease). Design: [docs/DESIGN.md](docs/DESIGN.md).
 
 [中文](#中文) · [English](#english)
@@ -11,7 +11,7 @@ Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290):
 ## 中文
 
 Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他人通过 Steam 好友加入。当前版本
-**0.6.13**（预发布）。
+**0.6.14**（预发布）。
 
 ### 能做什么
 
@@ -38,7 +38,8 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
   赛后总结：每人总伤害、占比、最高 DPS、倒地和救人次数。
 - **Boss**：每个人都能看到 Boss、它的对话（主机关掉时所有人一起关）和被打败的画面。Boss 优先
   攻击 DPS 最高的玩家（统计最近 10 秒，可在设置里改），一直被追的人不输出时 Boss 会转去打输出
-  最高的人；普通敌人还是打最近的玩家。
+  最高的人；普通敌人还是打最近的玩家。Boss 战里场地的变化所有人都一样：提西福涅的场地缩小、冥王换阶段
+  （场地、灯光、无敌时间）、冥王的隐身，以及冥王的治疗墓碑（谁都能打掉）。
 - **掉线**：逃脱中有人掉线或游戏没有响应，主机让游戏暂停（几乎停住）等他重连，最多 180 秒
   （可在设置里改或关掉）；掉线的人重新加入同一次逃脱时拿回自己的英雄（祝福、血量等）。
 - **崩溃后续玩**：每个客机在每个房间开始时、以及每 10 秒，把自己的英雄存到自己的硬盘上。
@@ -87,7 +88,7 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
 ## English
 
 Online co-op for Hades, up to 4 players: the host makes a room, friends join through Steam.
-Current version **0.6.13** (prerelease).
+Current version **0.6.14** (prerelease).
 
 ### What it does
 
@@ -122,7 +123,9 @@ Current version **0.6.13** (prerelease).
 - **Bosses**: everybody sees the boss, its dialogue (closed for everybody when the host closes
   it) and its defeat. A boss goes for the player with the highest DPS (last 10 s, a setting),
   so a chased player who stops attacking loses it; the other enemies keep going for the
-  nearest player.
+  nearest player. What a boss does to the room is the same for everybody: Tisiphone's shrinking arena, Hades'
+  phase changes (arena, lights, the invulnerable moment), his vanishing, and his heal tombstones (anybody can
+  break them).
 - **Dropped players**: when a player loses the connection or stops answering during an
   escape, the host holds the game (nearly stopped) for up to 180 s (a setting, or off) until
   they are back; joining the same escape again gives them their own hero back.

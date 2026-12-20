@@ -21,6 +21,7 @@
 
 #include "Log.h"
 #include "lua/LuaApi.h"
+#include "lua/LuaBindings.h"
 #include "net/Slots.h"
 #include "save/RunTransfer.h"
 #include "save/SaveShare.h"
@@ -256,6 +257,17 @@ int L_GuestLoad(lua_State *L) {
     return 1;
 }
 
+// OnlineDevLoadProfile(slot) -> true | false, err. DEV: only with autoslot.flag, slots 2..4.
+int L_DevLoadProfile(lua_State *L) {
+    std::string content, error;
+    if (!ho::lua::ReadFlag("autoslot", content))
+        return PushFail(L, "no autoslot.flag");
+    if (!DevLoadProfile(static_cast<int>(lua_tonumber(L, 1)), error))
+        return PushFail(L, error);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
 int L_GuestBegin(lua_State *) {
     BeginGuestMode();
     return 0;
@@ -423,6 +435,7 @@ void RegisterSaveFunctions(lua_State *L) {
     lua_register(L, "OnlineSaveReset", L_Reset);
     lua_register(L, "OnlineGuestStore", L_GuestStore);
     lua_register(L, "OnlineGuestLoad", L_GuestLoad);
+    lua_register(L, "OnlineDevLoadProfile", L_DevLoadProfile);
     lua_register(L, "OnlineGuestBegin", L_GuestBegin);
     lua_register(L, "OnlineGuestEnd", L_GuestEnd);
     lua_register(L, "OnlineGuestInfo", L_GuestInfo);

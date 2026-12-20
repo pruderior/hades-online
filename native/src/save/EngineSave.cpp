@@ -99,12 +99,13 @@ void __fastcall HSetDoLoadName(void *nameByValue) {
     oSetDoLoadName(nameByValue);
 }
 
-bool Load(const std::string &profile, const std::string &file, std::string &error) {
+bool LoadImpl(const std::string &profile, const std::string &file, std::string &error, bool devSlot) {
     if (!gReady) {
         error = "the game's save functions were not found (see HadesOnline.log)";
         return false;
     }
-    if (!dev::FileGuardInstalled() || !dev::GuestProtection()) {
+    // (dev slot load, autoslot.flag: the dev slot guard instead, which kills the game on slot 1)
+    if (devSlot ? !(dev::FileGuardInstalled() && dev::SlotGuardActive()) : (!dev::FileGuardInstalled() || !dev::GuestProtection())) {
         error = "the save-file guard is not active; refusing to load (this PC's own saves could be written)";
         return false;
     }
@@ -138,6 +139,9 @@ bool Load(const std::string &profile, const std::string &file, std::string &erro
          before.c_str(), ActiveProfile().c_str(), previousDevice, *gDefaultLoadDevice, file.c_str());
     return true;
 }
+
+bool Load(const std::string &profile, const std::string &file, std::string &error) { return LoadImpl(profile, file, error, false); }
+bool DevLoad(const std::string &profile, const std::string &file, std::string &error) { return LoadImpl(profile, file, error, true); }
 
 } // namespace
 
@@ -242,6 +246,7 @@ bool Install(uint64_t (*resolve)(const char *)) {
         return true;
     };
     e.load = &Load;
+    e.devLoad = &DevLoad;
     e.guestMode = &GuestMode;
     e.debugState = [] { return DebugState(); };
     SetEngine(std::move(e));

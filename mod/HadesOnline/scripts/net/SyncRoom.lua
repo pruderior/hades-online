@@ -64,7 +64,11 @@ SyncRoom.Hooks = {}
 SyncRoom.mirrorSetup = false
 
 -- Pots (Breakable*) and neutral hazards (traps, blast cubes) are each PC's own.
+-- 0.6.14: except the neutral units that are part of the fight itself: Hades' heal tombstones (he heals for every
+-- one left standing; as each PC's own, a guest could not break the host's). They are the host's and mirrored.
+SyncRoom.SHARED_NEUTRAL = { HadesTombstone = true }
 local function LocalThing(name, data)
+	if SyncRoom.SHARED_NEUTRAL[tostring(name)] then return false end
 	return tostring(name):find("Breakable", 1, true) ~= nil or (type(data) == "table" and data.DamageType == "Neutral")
 end
 

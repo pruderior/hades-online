@@ -19,19 +19,20 @@ Two root causes cover most rows:
 
 | Feature | Notes |
 |---|---|
-| See the teammates' boons during online play (user, 2026-12-19, via a side chat) | The game's boon tray (B) and Codex show the local hero only. `HeroBoons` (0.6.13) sends the weapon-changing traits with their numbers. Missing: traits without weapon changes (health, dodge, Death Defiance, passives), rarity and level as such, and a screen. Two options, not chosen yet: a "teammates' boons" page in ESC -> Multiplayer settings (name, rarity, level per player), or a row of boon icons under each player in the top-right list. Ask the user which. |
+| See the teammates' boons during online play (user, 2026-12-19, via a side chat) | The game's boon tray (B) and Codex show the local hero only. `HeroBoons` (0.6.13) sends the weapon-changing traits with their numbers. Missing: traits without weapon changes (health, dodge, Death Defiance, passives), rarity and level as such, and a screen. Settled (relayed from the side chat, the user's words: "队友的祝福还是用系统自带的查看祝福详情的页面，但是在那个页面新加可以看别的玩家的祝福", and for switching players "还是分页签"): the game's own boon details screen (the trait tray / advanced tooltip, B key) gets one tab per player and shows that player's boons in the game's own layout (name, rarity, level, values). Needs every trait of the other players with rarity and level. |
+| Damage breakdown per player, toggled by a key (user, 2026-12-19, via a side chat) | Press the backquote key (another key if it is taken) to show / hide, in the right-side UI (the player list area), each player's damage split by source: attack, special, cast, dash, and each curse / boon damage (hangover, doom, lightning, rift, ...), with shares. The host's Damage wrapper sees SourceWeapon / EffectName per hit, so the split is feasible; not verified. Chill deals no damage itself. Settled (relayed from the side chat, the user's words "是的，是一局游戏的意思"): available at any time during an escape, not only between rooms or in the House. |
 | Chinese text for the mod's own UI | Offered on 2026-12-14, not done. |
 
 ## Gaps: high
 
 | # | What the player notices | Now | Sure |
 |---|---|---|---|
-| 1 | Tisiphone's arena shrinking (fade, rubble, teleport to the middle, new walls) | host only; guests keep the phase-1 arena and are not teleported (`Harpy3MapTransition`) | confirmed |
-| 2 | Hades' phase changes (arena groups switched, lighting, casts and obstacles cleared, invulnerable during the change) | host only (`HadesPhaseTransition`) | confirmed |
-| 3 | Hades' heal tombstones | each PC's own; guests cannot break the host's, so cannot stop him healing | confirmed (guest copies inferred) |
+| 1 | Tisiphone's arena shrinking | FIXED in 0.6.14 | - |
+| 2 | Hades' phase changes | FIXED in 0.6.14 | - |
+| 3 | Hades' heal tombstones | FIXED in 0.6.14 (mirrored) | - |
 | 4 | Traps and hazards: spike, dart, saw, axe, phalanx/archer, gas/poison traps, blast cubes, lava splashes | each PC's own: other timing and targets; a guest's trap deals 0 to the real enemy; a cube blown on one PC stays on the others | confirmed |
 | 5 | Wretched Sneak blood mines | host only; guests never see them | confirmed |
-| 6 | Invisible / blended enemies (Hades, Sneaks) | guests see them fully visible; their hits are refused on the host | confirmed |
+| 6 | Invisible enemies (Hades, elites that vanish) | FIXED in 0.6.14 (the thief going up into the air is another script: not covered) | - |
 | 7 | Keepsake companions (Dusa, Skelly, ...) | a guest's own companion is destroyed on its PC; nobody sees a guest's companion | confirmed in code |
 | 8 | A guest steals Charon's forbidden item | the scene plays, then the map change is blocked: probably a black screen for that guest | inferred |
 

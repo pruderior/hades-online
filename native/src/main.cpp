@@ -256,7 +256,7 @@ void FirstLuaStateInit() {
     bool devKill = false;
     for (const char *flag : {"demo", "echo", "calibrate", "menutest", "slotguard", "goto", "savetest", "noloadout",
                              "loopback", "diag", "puppetpos", "steamtest", "lobbyprivate", "lobby", "multiinstance",
-                             "autopilot", "devdown"}) {
+                             "autopilot", "devdown", "bgrun", "autoslot"}) {
         if (ho::lua::ReadFlag(flag, content)) {
             devKill = true;
             break;
@@ -311,6 +311,12 @@ void FirstLuaStateInit() {
     // DESIGN.md 6.1 decision 11 rule 3: keep running in the background while an
     // online session exists (Lua switches it with OnlineBackgroundRun).
     ho::app::engine::Install(&Resolve);
+    // DEV (bgrun.flag, one-PC tests): keep running in the background from the start, also at the main menu, so
+    // a test needs no window in front (before, the main menu stood still until the window was focused).
+    if (ho::lua::ReadFlag("bgrun", content)) {
+        ho::app::SetSessionActive(true, "dev bgrun.flag");
+        ho::Log::Write("DEV switch active: bgrun.flag (the game runs in the background from the start)");
+    }
     // 0.4.0: a normal quit sends Bye (the others read "player left", not "lost").
     ho::app::InstallExitHook();
     // M2 stage 1: a guest cannot give up (the host decides when the run ends).

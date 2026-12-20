@@ -149,6 +149,7 @@ end
 -- Pots (Breakable*) and neutral hazards (traps, blast cubes: DamageType "Neutral")
 -- are each PC's own; SyncRoom sets them up on the guest too.
 function SyncEnemy.IsLocalThing(enemy)
+	if type(enemy) == "table" and SyncRoom and SyncRoom.SHARED_NEUTRAL and SyncRoom.SHARED_NEUTRAL[tostring(enemy.Name)] then return false end
 	return type(enemy) == "table" and (tostring(enemy.Name):find("Breakable", 1, true) ~= nil or enemy.DamageType == "Neutral")
 end
 
@@ -310,6 +311,16 @@ local function HostTick(t)
 	if GuestCount() == 0 or not InRunRoom() or (SyncHero and SyncHero.state.atMainMenu) then return end
 	if t - state.lastSnap < 1000 / SNAP_HZ then return end
 	state.lastSnap = t
+	-- 0.6.14: an enemy that went invisible or came back (the game's EnemyInvisibility / EnemyHandleInvisibleAttack)
+	state.visSent = state.visSent or {}
+	for n, e in pairs(state.enemies) do
+		local inv = e.IsInvisible and true or false
+		if (state.visSent[n] or false) ~= inv then
+			state.visSent[n] = inv
+			Send("EnemyVis", { n = n, v = inv or nil }, true)
+			Count("visSent")
+		end
+	end
 	local list = {}
 	for n, e in pairs(state.enemies) do
 		local x, y = Loc(e.ObjectId)
@@ -1201,6 +1212,156 @@ local function OnEnemyStack(d, session)
 	end
 end
 
+-- 0.6.14: guest: a boss script of the host's boss that changes the room (see the wrappers in Install)
+local GUEST_BOSS_SCRIPTS = { Harpy3MapTransition = true }
+local function OnBossScript(d, session)
+	if session.role ~= "guest" or d.p ~= 1 or d.r ~= state.serial or not Following() then return end
+	local m = state.mirrors[d.n]
+	local fn = type(d.f) == "string" and GUEST_BOSS_SCRIPTS[d.f] and _G[d.f]
+	if not m or not m.e or type(fn) ~= "function" then
+		log("guest: BossScript %s for mirror %s: not run (%s)", tostring(d.f), tostring(d.n), m and "no such script" or "no mirror")
+		return
+	end
+	m.e.BossSpawnsUses = m.e.BossSpawnsUses or 0
+	thread(function()
+		local ok, err = pcall(fn, m.e, CurrentRun)
+		-- (whatever happened in it: never leave this PC without input or slowed down)
+		if not ok then
+			pcall(RemoveInputBlock, { Name = d.f })
+			pcall(RemoveSimSpeedChange, d.f, { LerpTime = 0 })
+			pcall(FullScreenFadeInAnimation)
+			if CurrentRun and CurrentRun.CurrentRoom then CurrentRun.CurrentRoom.InStageTransition = false end
+		end
+		log("guest: %s of the host's %s (mirror %s) run here: %s", d.f, tostring(m.e.Name), tostring(d.n), ok and "done" or tostring(err))
+	end)
+end
+
+-- Hades' phase change on a guest: what the game's HadesPhaseTransition does for the player and the room, without
+-- the boss's own part (its dialogue comes as BossText, its health, casts and tombstones are the host's).
+local HADES_EXPIRE = { "HadesCast", "HadesAmmoDrop", "HadesAmmoWeapon", "GraspingHands", "HadesTombstoneSpawn", "HadesCastBeam",
+	"HadesCastBeamNoTracking" }
+local function HadesPhaseEnd(m, phase, why)
+	local e = m.e
+	if not m.hadesPhase then return end
+	m.hadesPhase = nil
+	local ok, err = pcall(function()
+		local data = EnemyData and EnemyData[e.Name] or {}
+		SetMusicSection(2)
+		if phase == 2 then SetSoundCueValue({ Names = { "Duel" }, Id = MusicId, Value = 1 }) end
+		local function Groups(key, on)
+			local names = e[key] or data[key]
+			if type(names) ~= "table" then return end
+			if on then
+				Activate({ Names = names })
+				SetAlpha({ Ids = GetIds({ Names = names }), Fraction = 0.0 })
+				SetAlpha({ Ids = GetIds({ Names = names }), Fraction = 1.0, Duration = 0.3 })
+			else
+				SetAlpha({ Ids = GetIds({ Names = names }), Fraction = 0.0, Duration = 0.3 })
+			end
+		end
+		if phase == 1 then Groups("Phase2ActivateGroups", true); Groups("Phase2DeactivateGroups", false) end
+		if phase == 2 then Groups("Phase3ActivateGroups", true); Groups("Phase3DeactivateGroups", false) end
+		BossHealthBarPresentation(e)
+		local vfx = e.Phase2VFX or data.Phase2VFX
+		if phase == 1 and vfx ~= nil then CreateAnimation({ Name = vfx, DestinationId = e.ObjectId }) end
+		if phase == 2 then
+			SetAlpha({ Ids = GetIds({ Name = "Terrain_Lighting_01" }), Fraction = 0, Duration = 1.0 })
+			Destroy({ Ids = GetIdsByType({ Name = "HadesBidentReturnPoint" }) })
+		end
+	end)
+	pcall(SetPlayerVulnerable, "HadesPhaseTransition")
+	e.CurrentPhase = phase + 1
+	e.InTransition = false
+	log("guest: Hades' phase %d -> %d here (%s): %s", phase, phase + 1, why, ok and "done" or tostring(err))
+end
+
+local function OnBossPhase(d, session)
+	if session.role ~= "guest" or d.p ~= 1 or d.r ~= state.serial or not Following() then return end
+	local m = state.mirrors[d.n]
+	local e = m and m.e
+	if not e or e.IsDead or not e.ObjectId then return end
+	local phase = tonumber(d.ph) or 1
+	if d.s == 2 then
+		-- (in a thread: the health bar presentation in it waits)
+		thread(HadesPhaseEnd, m, phase, "the host's change is over")
+		return
+	end
+	if m.hadesPhase then return end
+	m.hadesPhase = phase
+	local ok, err = pcall(function()
+		e.InTransition = true
+		if e.IsInvisible then
+			e.IsInvisible = false
+			SetAlpha({ Id = e.ObjectId, Fraction = 1.0 })
+		end
+		local hero = CurrentRun.Hero
+		if hero.SuperActive then
+			StopSuper()
+			if hero.CurrentSuperMeterDecrement then
+				hero.SuperMeter = hero.SuperMeter - ((hero.SuperMeterDecrement or 0) - hero.CurrentSuperMeterDecrement)
+			end
+			hero.CurrentSuperMeterDecrement = hero.SuperMeterDecrement
+			UpdateSuperMeterUI()
+		end
+		SetPlayerInvulnerable("HadesPhaseTransition")
+		ClearStoredAmmoHero()
+		ExpireProjectiles({ Names = HADES_EXPIRE, ExcludeNames = { "HadesCerberusAssist" } })
+		Destroy({ Ids = GetIdsByType({ Name = "HadesBidentReturnPoint" }) })
+		ClearShadeWeapons()
+		thread(LastKillPresentation, e)
+		local ammoIds = GetIdsByType({ Name = "AmmoPack" })
+		SetObstacleProperty({ Property = "Magnetism", Value = 3000, DestinationIds = ammoIds })
+		SetObstacleProperty({ Property = "MagnetismSpeedMax", Value = hero.LeaveRoomAmmoMangetismSpeed, DestinationIds = ammoIds })
+		StopAnimation({ DestinationIds = ammoIds, Name = "AmmoReturnTimer" })
+		SetMusicSection(1)
+	end)
+	log("guest: Hades' phase %d ends on the host: this PC's hero invulnerable, casts cleared: %s", phase, ok and "done" or tostring(err))
+	-- the host's end never came (its boss thread ended): not invulnerable for good
+	thread(function()
+		wait(40)
+		if state.mirrors[d.n] == m and m.hadesPhase == phase then HadesPhaseEnd(m, phase, "no end from the host after 40 s") end
+	end)
+end
+
+-- 0.6.14: guest: an enemy of the host's went invisible / came back (Hades' vanishing, the thief's): the same on
+-- its mirror. Before, a guest saw it standing there and hit it; the host refused those hits.
+local function EnemyVisNow(d, session)
+	if session.role ~= "guest" or d.p ~= 1 or d.r ~= state.serial then return end
+	local m = state.mirrors[d.n]
+	local e = m and m.e
+	if not e or e.IsDead or not e.ObjectId then return end
+	local hide = d.v and true or false
+	e.IsInvisible = hide
+	local ok, err = pcall(function()
+		if hide then
+			SetAlpha({ Id = e.ObjectId, Fraction = 0.0, Duration = 0.25 })
+			SetColor({ Id = e.ObjectId, Color = { 0, 0, 0, 0 }, Duration = 0.25 })
+			if not e.UseBossHealthBar and e.HasHealthBar then
+				e.RemovingHealthBar = nil
+				RemoveEnemyHealthBar(e)
+				e.HasHealthBar = false
+				e.RemovingHealthBar = nil
+			end
+		else
+			SetAlpha({ Id = e.ObjectId, Fraction = 1.0, Duration = 0.25 })
+			SetColor({ Id = e.ObjectId, Color = { 255, 255, 255, 255 }, Duration = 0.25 })
+			if not e.UseBossHealthBar and (e.Health or 0) < (e.MaxHealth or 0) then
+				CreateHealthBar(e)
+				UpdateHealthBar(e, 0, { Force = true })
+			end
+		end
+	end)
+	Count("visShown")
+	if C("visShown", true) <= 8 or not ok then
+		log("guest: mirror %d %s %s (the host's): %s", d.n, tostring(e.Name), hide and "invisible" or "visible again", ok and "ok" or tostring(err))
+	end
+end
+-- (in a thread: removing a health bar waits)
+local function OnEnemyVis(d, session)
+	thread(EnemyVisNow, d, session)
+end
+
+
 ---------------------------------------------------------------- room changes (from SyncRoom)
 
 -- Host: every LoadMap (before the capture): a new map serial.
@@ -1212,7 +1373,7 @@ function SyncEnemy.OnHostLoadMap(map)
 	state.enemies = {}
 	state.spawned = {}
 	state.flips = {}
-	state.stackSent, state.effectWeapon, state.effectEquipped = {}, {}, {}
+	state.stackSent, state.effectWeapon, state.effectEquipped, state.visSent = {}, {}, {}, {}
 	state.ids:Clear()
 end
 
@@ -1684,6 +1845,31 @@ local function Install()
 		StackHost(e, "r", 0)
 		return base(args, ...)
 	end)
+	-- 0.6.14: boss scripts that change the room for the players. They run in the host's boss AI only (a mirror
+	-- has none), so a guest kept the old room: Tisiphone's arena did not shrink for it (no fade, no teleport to the
+	-- middle, no new walls), and Hades' phase changes did nothing (no arena change, no lights out, its hero
+	-- vulnerable through the change). The host tells the guests; each runs the same on its own PC.
+	Wrap("Harpy3MapTransition", function(base, enemy, currentRun, ...)
+		local n = type(enemy) == "table" and enemy.HadesOnlineNet
+		if n and IsHost() and GuestCount() > 0 then
+			Send("BossScript", { n = n, f = "Harpy3MapTransition" }, true)
+			log("host: %s %s: Harpy3MapTransition (the arena shrinks): sent to the guests", tostring(enemy.Name), tostring(n))
+		end
+		return base(enemy, currentRun, ...)
+	end)
+	Wrap("HadesPhaseTransition", function(base, boss, currentRun, aiStage, ...)
+		local n = type(boss) == "table" and boss.HadesOnlineNet
+		local tell = n and IsHost() and GuestCount() > 0
+		local phase = type(boss) == "table" and boss.CurrentPhase or 1
+		if tell then
+			Send("BossPhase", { n = n, s = 1, ph = phase }, true)
+			log("host: Hades %s: phase %s ends (HadesPhaseTransition): sent to the guests", tostring(n), tostring(phase))
+		end
+		local r = { pcall(base, boss, currentRun, aiStage, ...) }
+		if tell then Send("BossPhase", { n = n, s = 2, ph = phase }, true) end
+		if not r[1] then error(r[2], 0) end
+		return table.unpack(r, 2)
+	end)
 	-- 0.6.11: guest: who takes a living boss mirror's health bar away (logged with the call stack)
 	Wrap("RemoveEnemyUI", function(base, enemy, ...)
 		if Following() and type(enemy) == "table" and enemy.HadesOnlineMirror and enemy.UseBossHealthBar and not enemy.IsDead then
@@ -1995,6 +2181,9 @@ function SyncEnemy.Init(syncRoom, syncHero)
 	end)
 	Online.Handlers.EnemyEffect = OnEnemyEffect
 	Online.Handlers.EnemyStack = OnEnemyStack
+	Online.Handlers.BossScript = OnBossScript
+	Online.Handlers.BossPhase = OnBossPhase
+	Online.Handlers.EnemyVis = OnEnemyVis
 	Online.Ticker.Add("enemy", SyncEnemy.Tick)
 	log("initialised (role %s; snapshots %d Hz, render delay %d ms, move mode %s, teleport above %d)",
 		tostring(Session().role), SNAP_HZ, RENDER_DELAY_MS, MOVE_MODE, TELEPORT_DISTANCE)

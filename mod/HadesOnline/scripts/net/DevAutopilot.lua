@@ -1005,6 +1005,21 @@ function Dev.Init()
 	Online.Deferred.WhenDefined("dev autopilot", { "OnAnyLoad" }, function()
 		OnAnyLoad { function(triggerArgs) OnMap(triggerArgs and triggerArgs.name) end }
 	end)
+	-- 0.6.14: with the autopilot, a dialogue that waits for a key (a boss's intro, its phase lines) goes on by
+	-- itself after a moment: a test needs no mouse click and no window in front. Not a choice (it has its own wait).
+	if pilot then
+		local at, said = 0, 0
+		Online.Ticker.Add("dev dialogue", function()
+			local now = OnlineTimeMs()
+			if now - at < 700 then return end
+			at = now
+			if _eventListeners and _eventListeners["NarrativeLineNextInput"] then
+				said = said + 1
+				if said <= 5 then log("a dialogue line waits for a key: advanced (autopilot; #%d)", said) end
+				pcall(notifyExistingWaiters, "NarrativeLineNextInput")
+			end
+		end)
+	end
 	log("DEV switches: autopilot %s (rooms=%d runs=%d die=%s start=%d mode=%s god=%s timeout=%d kill=%s weapon=%s jump=%s), devdown %s "
 		.. "(room=%d delay=%d%s fight=%s approach=%s god=%s dieonhostdown=%s dieroom=%d; host hostdown=%d alldown=%d)", pilot and "ON" or "off", P.rooms, P.runs,
 		tostring(P.die), P.start, P.mode, tostring(P.god), P.timeout, tostring(P.kill), tostring(P.weapon), tostring(P.jump), down and "ON" or "off",

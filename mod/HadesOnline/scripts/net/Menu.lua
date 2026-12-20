@@ -169,6 +169,18 @@ local function Proceed()
 	-- Stop touching this page's components: the profile screen takes over and
 	-- may close it.
 	Menu.screen = nil
+	-- DEV (autoslot.flag "2"): load that slot without the save-slot screen (no click, no window in front)
+	local auto = type(OnlineFlag) == "function" and OnlineFlag("autoslot") or nil
+	if auto and type(OnlineDevLoadProfile) == "function" then
+		local slot = tonumber(auto:match("%d")) or 2
+		local ok, err = OnlineDevLoadProfile(slot)
+		OnlineLog("[menu] DEV autoslot: slot " .. slot .. ": " .. (ok and "the game loads it" or tostring(err)))
+		if ok then
+			if s.menu then pcall(function() s.menu:ExitScreen() end) end
+			if type(ExitMenu) == "function" then ExitMenu({ Name = "MainMenuScreen" }) end
+			return
+		end
+	end
 	MainMenuOpenProfiles()
 end
 Menu.Proceed = Proceed

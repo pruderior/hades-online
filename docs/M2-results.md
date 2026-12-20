@@ -514,3 +514,23 @@ things and per-PC copies are defects, not limits.
 |---|---|---|
 | The host tried the puppet's weapons one by one for a guest's effect (0.15 s each); effects of a boon's own projectile (Ares' rift: 75 of 75 failed on 2026-12-18) had no weapon on the puppet | the guest names the weapon of its last hit on that mirror (EnemyEffect.w): the host applies from it first; a weapon the puppet lacks is equipped on it | 2 games, 4 rooms: Doom applied from the named weapon at once; no failures logged |
 | A puppet had only the visible string/switch changes of the slot boons: curses applied from it had default strength | every trait with weapon changes (all boons, hammer upgrades) is sent with its processed numbers (ChangeValue per index); the puppet gets them all in the owner's order, with the trait's own weapons equipped; once per map, new traits at once | 2 games: AresWeaponTrait 43 changes, AthenaWeaponTrait 50, on again after every map; strength not measured |
+
+## 0.6.14 (2026-12-19): boss fights the same for everybody; tests without a window in front
+
+From the audit (docs/BACKLOG.md, gaps 1, 2, 3, 6).
+
+| Gap | Cause | Change | Tested |
+|---|---|---|---|
+| Tisiphone's arena shrinks only for the host | `Harpy3MapTransition` is a stage function of the host's boss AI | the host sends "BossScript"; a guest runs the game's function with its mirror (fade, teleport to the middle, walls, rubble) | 2 games, A_Boss03: twice on the host, twice "done" on the guest |
+| Hades' phase changes only for the host | `HadesPhaseTransition` runs in the host's boss AI | the host sends "BossPhase" at its start and end; a guest does the player's and the room's part (invulnerable, casts cleared, arena groups, lights, health bar, phase number), not the boss's (dialogue is BossText; health, casts, tombstones are the host's); 40 s fallback | 2 games, D_Boss01: phase 1 -> 2 and 2 -> 3 "done" on the guest |
+| Hades' heal tombstones are each PC's own | `HadesTombstone` is a neutral unit | `SyncRoom.SHARED_NEUTRAL`: mirrored like an enemy; a guest's own copies are destroyed | 2 games: the guest broke the host's tombstones ("killer puppet of player 2") |
+| Invisible enemies are visible on guests | alpha, colour and `IsInvisible` are set by the host's AI only | the host sends "EnemyVis" when `IsInvisible` changes; the mirror fades and loses / gets its health bar | 2 games: Hades invisible / visible again on the guest; a non-boss elite after the thread fix: see the last run |
+
+Found on the way: a tombstone Hades consumed leaves the host's snapshots (its unit is gone) but stays in
+ActiveEnemies until the phase change; the guest removes its mirror after 5 s (orphan). Not changed.
+
+Test harness (dev switches, not in a plain install): `bgrun.flag` (the game runs in the background from the start,
+also at the main menu), `autoslot.flag` (the host loads slot 2..4 without the save-slot screen; never slot 1, only
+with the dev slot guard), the autopilot advances dialogue lines that wait for a key, `mute.flag` (master volume 0).
+A test now needs no window in front, no mouse and makes no sound; each game's window shows for a few seconds at
+its start (the game cannot start minimised: its renderer fails on a zero-size window).

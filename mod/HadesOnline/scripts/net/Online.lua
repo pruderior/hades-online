@@ -152,7 +152,9 @@ SaveShare.Init(Online)
 local function UpdateBackgroundRun(session, why)
 	if type(OnlineBackgroundRun) == "function" then
 		-- (dev "rejoin=1": also while it joins again by itself, Menu.lua)
-		OnlineBackgroundRun(session.state == Session.State.Connected or Online.devKeepRunning == true, why)
+		-- (dev bgrun.flag: always, so a one-PC test needs no window in front)
+		OnlineBackgroundRun(session.state == Session.State.Connected or Online.devKeepRunning == true
+			or (type(OnlineFlag) == "function" and OnlineFlag("bgrun") ~= nil), why)
 	end
 end
 
@@ -389,5 +391,24 @@ end)
 Deferred.WhenDefined("ticker", { "update" }, function()
 	Ticker.Install("update() defined")
 end)
+
+-- DEV (mute.flag, one-PC tests): no sound from a test game. The master volume is set to 0 while this game runs
+-- (again every 2 s: a save load brings the profile's own value back). The test scripts keep and restore the
+-- profiles' settings files, so the player's own volume is never changed.
+if type(OnlineFlag) == "function" and OnlineFlag("mute") then
+	local function Mute()
+		if type(SetConfigOption) == "function" then pcall(SetConfigOption, { Name = "MasterVolume", Value = 0.0 }) end
+	end
+	Mute()
+	local at = 0
+	Ticker.Add("dev mute", function()
+		local now = OnlineTimeMs()
+		if now - at >= 2000 then
+			at = now
+			Mute()
+		end
+	end)
+	OnlineLog("[online] DEV mute.flag: master volume 0 while this game runs")
+end
 
 return Online

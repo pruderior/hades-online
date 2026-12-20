@@ -37,6 +37,8 @@ struct Engine {
     std::function<bool(bool &easyMode)> easyMode;
     // Makes the engine load `file` (relative to the save folder) as profile `profile`.
     std::function<bool(const std::string &profile, const std::string &file, std::string &error)> load;
+    // DEV (autoslot.flag): the same for a slot 2..4 of this PC, allowed only while the dev slot guard is active.
+    std::function<bool(const std::string &profile, const std::string &file, std::string &error)> devLoad;
     // Guest protection on/off (no write to Profile1..4 files / activeProfile, no
     // MarkAsLastLoaded); `restoreProfile` = profile name to put back when turning off.
     std::function<void(bool on, const std::string &restoreProfile)> guestMode;
@@ -118,6 +120,7 @@ int RemoveGuestExtras(const std::string &why);
 void BeginGuestMode();
 // Protection on (if not yet), then asks the engine to load the stored copy.
 bool LoadGuestSave(std::string &error);
+bool DevLoadProfile(int slot, std::string &error); // DEV (autoslot.flag): slot 2..4 without the save-slot screen
 // Protection off; puts the engine's previous profile name back.
 void EndGuestMode(const std::string &why);
 

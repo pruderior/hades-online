@@ -404,6 +404,28 @@ bool LoadGuestSave(std::string &error) {
     return true;
 }
 
+// DEV (autoslot.flag, one-PC tests): the host's game loads save slot 2..4 without the save-slot screen (no mouse
+// click, no window in front). Never slot 1 (the user's real save). The engine goes through SetDoLoadName as after
+// the screen, so the pick-time save sending and the slot guard see the same load.
+bool DevLoadProfile(int slot, std::string &error) {
+    if (slot < 2 || slot > 4) {
+        error = "dev load: only slots 2..4";
+        return false;
+    }
+    if (!gEngine.devLoad) {
+        error = "engine functions not available";
+        return false;
+    }
+    const std::string profile = "Profile" + std::to_string(slot);
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(GuestDir().parent_path() / (profile + ".sav"), ec)) {
+        error = "no save in slot " + std::to_string(slot);
+        return false;
+    }
+    Logf("[save] DEV autoslot: loading %s without the save-slot screen", profile.c_str());
+    return gEngine.devLoad(profile, profile + ".sav", error);
+}
+
 void EndGuestMode(const std::string &why) {
     if (!gGuest.mode)
         return;
