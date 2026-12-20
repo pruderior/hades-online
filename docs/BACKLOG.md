@@ -30,8 +30,8 @@ Two root causes cover most rows:
 | 1 | Tisiphone's arena shrinking | FIXED in 0.6.14 | - |
 | 2 | Hades' phase changes | FIXED in 0.6.14 | - |
 | 3 | Hades' heal tombstones | FIXED in 0.6.14 (mirrored) | - |
-| 4 | Traps and hazards: spike, dart, saw, axe, phalanx/archer, gas/poison traps, blast cubes, lava splashes | each PC's own: other timing and targets; a guest's trap deals 0 to the real enemy; a cube blown on one PC stays on the others | confirmed |
-| 5 | Wretched Sneak blood mines | host only; guests never see them | confirmed |
+| 4 | Traps and hazards (spike, dart, saw, axe, phalanx, archer, gas, poison traps, blast and spike cubes, lava splashes) | FIXED in 0.6.15: the host's, mirrored (EnemyData types inheriting BaseTrap); a fused unit's blast is fired on guests too. A regenerating blast cube is gone for guests after its first blast | - |
+| 5 | Wretched Sneak blood mines | FIXED in 0.6.15 by the same change; not exercised in a game (the thief died before laying one) | - |
 | 6 | Invisible enemies (Hades, elites that vanish) | FIXED in 0.6.14 (the thief going up into the air is another script: not covered) | - |
 | 7 | Keepsake companions (Dusa, Skelly, ...) | a guest's own companion is destroyed on its PC; nobody sees a guest's companion | confirmed in code |
 | 8 | A guest steals Charon's forbidden item | the scene plays, then the map change is blocked: probably a black screen for that guest | inferred |
@@ -40,7 +40,7 @@ Two root causes cover most rows:
 
 | # | What the player notices | Now | Sure |
 |---|---|---|---|
-| 9 | Traps keep firing after the fight | guests only | confirmed |
+| 9 | Traps keep firing after the fight | FIXED in 0.6.15 (a guest's trap is a mirror without AI) | - |
 | 10 | The fight starts only when the HOST walks into the trigger area | host only | confirmed |
 | 11 | Enemy attack warnings (white flash, shake, tint, wind-up sound) | host only (the wind-up animation is mirrored) | confirmed |
 | 12 | Story NPCs (Sisyphus, Eurydice, Patroclus, Charon, Cerberus) | each PC's own copy; the host's conversation is not shown; a guest's own conversation gives it its own benefit; coins from a guest's Sisyphus are shared too (0.6.12 "Sisyphus" source), so they may double | copy confirmed, rest inferred |
@@ -50,7 +50,7 @@ Two root causes cover most rows:
 | 16 | Erebus gate "don't get hit" | judged on the host's hero only | confirmed |
 | 17 | Enemy death explosions (elite on-death weapons) | probably host only | inferred |
 | 18 | Other boss stage scripts (stage text, invulnerable bubble, Theseus' dismount, Asterius' armour colour, Hydra neck) | host only except animations and fires | inferred |
-| 19 | Trap chains | host only | inferred |
+| 19 | Trap chains | FIXED in 0.6.15 (the host's fires are mirrored); not exercised | - |
 | 20 | A guest's on-kill boon effects | never fire | confirmed |
 
 ## Gaps: low

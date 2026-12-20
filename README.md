@@ -1,7 +1,7 @@
 # Hades Online
 
 Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290): up to
-4 players, the host makes a room, friends join through Steam. Current version: **0.6.14**
+4 players, the host makes a room, friends join through Steam. Current version: **0.6.15**
 (prerelease). Design: [docs/DESIGN.md](docs/DESIGN.md).
 
 [中文](#中文) · [English](#english)
@@ -11,7 +11,7 @@ Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290):
 ## 中文
 
 Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他人通过 Steam 好友加入。当前版本
-**0.6.14**（预发布）。
+**0.6.15**（预发布）。
 
 ### 能做什么
 
@@ -32,6 +32,7 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
   都有自己的一份，从自己的选项里选（按自己已有的祝福抽取）。冥币和卡戎的商店也是每人一
   份：各有各的钱包、商店、许愿井和净化池。地上捡到的冥币（瓶子、敌人掉落）每个人都加。暗黑、宝石、钥匙、花蜜主机拿到时每个人画面上都加（只保存在主机的存档里）。
 - **瓶子和柱子**：一个人打碎的瓶子、打坏的柱子，其他人那里也一起碎。
+- **陷阱和机关**：地刺、飞镖、斧、锯、毒气等陷阱，爆炸方块，盗贼的雷，所有人看到的是同一份：同一时刻触发，谁踩都会触发；雷和方块爆炸时每个人那里都炸。
 - **右上角玩家列表**：每个人的名字、血条（和左下角同样的原版血条）和血量数字（自己那行金色带 *）、剩余的死亡抗拒
   次数；下面是伤害条（这次逃脱的总伤害和占比）、本房间伤害和 DPS（可在设置里关掉）。倒地/
   暂停会注明，开门时显示每个人投的门。别的玩家头顶还有名字和血条。逃脱结束回到冥王殿时显示
@@ -88,7 +89,7 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
 ## English
 
 Online co-op for Hades, up to 4 players: the host makes a room, friends join through Steam.
-Current version **0.6.14** (prerelease).
+Current version **0.6.15** (prerelease).
 
 ### What it does
 
@@ -115,6 +116,8 @@ Current version **0.6.14** (prerelease).
   per player too (own purse, shop, well and purging pool). Obols picked up from the floor (urns, enemy
   drops) go to every player. Darkness, gems, keys and nectar the host gains are added on every screen (kept
   in the host's save only). An urn or pillar broken by one player breaks for the others too.
+- **Traps and hazards** (spike, dart, axe, saw and gas traps, blast cubes, the thieves' mines) are one set for
+  everybody: they go off at the same moment for all, whoever steps on them; a mine or cube blows up on every screen.
 - **Player list** at the top right: name, health bar (the game's own, as at the bottom left) with numbers (yours in gold with *),
   Death Defiances left; under it a damage bar (this escape's total and share), this room's
   damage and DPS (a setting); down/paused, and each player's door vote. Name and health bar

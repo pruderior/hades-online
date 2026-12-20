@@ -66,9 +66,41 @@ SyncRoom.mirrorSetup = false
 -- Pots (Breakable*) and neutral hazards (traps, blast cubes) are each PC's own.
 -- 0.6.14: except the neutral units that are part of the fight itself: Hades' heal tombstones (he heals for every
 -- one left standing; as each PC's own, a guest could not break the host's). They are the host's and mirrored.
-SyncRoom.SHARED_NEUTRAL = { HadesTombstone = true }
+-- 0.6.15: and every trap and hazard (EnemyData entries that inherit BaseTrap: spike, axe, dart, saw, archer, phalanx,
+-- gas and poison traps, blast and spike cubes, the thieves' mines, lava splashes) and the dart traps' emitters. As
+-- each PC's own they fired at other times and at other targets on every PC, a guest's trap dealt nothing to the
+-- real enemy, a cube blown on one PC stood on the others, and a guest never saw a mine the host's enemy laid.
+-- Now the host's trap decides (its AI, triggered by any player's hero or puppet, or an enemy); a guest's is a
+-- mirror that plays the host's animations and fires. Not the hero's own bomb (GunBombUnit).
+SyncRoom.SHARED_NEUTRAL = { HadesTombstone = true, DartTrapEmitter = true }
+local NOT_SHARED = { GunBombUnit = true, BaseTrap = true }
+local sharedBuilt = false
+local function BuildShared()
+	if sharedBuilt or type(EnemyData) ~= "table" then return end
+	sharedBuilt = true
+	local function IsTrap(name, depth)
+		local d = EnemyData[name]
+		if type(d) ~= "table" or depth > 6 then return false end
+		for _, parent in ipairs(type(d.InheritFrom) == "table" and d.InheritFrom or {}) do
+			if parent == "BaseTrap" or IsTrap(parent, depth + 1) then return true end
+		end
+		return false
+	end
+	local n = 0
+	for name in pairs(EnemyData) do
+		if not NOT_SHARED[name] and IsTrap(name, 0) then
+			SyncRoom.SHARED_NEUTRAL[name] = true
+			n = n + 1
+		end
+	end
+	OnlineLog(string.format("[room] shared neutral units: %d trap / hazard types of EnemyData, Hades' tombstones, dart emitters", n))
+end
+function SyncRoom.IsSharedNeutral(name)
+	BuildShared()
+	return SyncRoom.SHARED_NEUTRAL[tostring(name)] == true
+end
 local function LocalThing(name, data)
-	if SyncRoom.SHARED_NEUTRAL[tostring(name)] then return false end
+	if SyncRoom.IsSharedNeutral(name) then return false end
 	return tostring(name):find("Breakable", 1, true) ~= nil or (type(data) == "table" and data.DamageType == "Neutral")
 end
 
@@ -373,7 +405,7 @@ local function ScaleEnemyHealth(enemy)
 	local players = 1 + GuestCount()
 	if players <= 1 or not enemy.MaxHealth or enemy.AlwaysTraitor or enemy.IsAlly then return end
 	-- enemies in run rooms only: not the courtyard's training dummy, not pots (Breakable*) or traps
-	if not InRunRoom() or LocalThing(enemy.Name, enemy) or enemy.MaxHealth <= 1 then return end
+	if not InRunRoom() or LocalThing(enemy.Name, enemy) or enemy.MaxHealth <= 1 or enemy.DamageType == "Neutral" then return end
 	local mult = 1 + HEALTH_PER_PLAYER * (players - 1)
 	local before = enemy.MaxHealth
 	enemy.MaxHealth = enemy.MaxHealth * mult

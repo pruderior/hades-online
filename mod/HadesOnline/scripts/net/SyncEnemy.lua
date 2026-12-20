@@ -149,7 +149,7 @@ end
 -- Pots (Breakable*) and neutral hazards (traps, blast cubes: DamageType "Neutral")
 -- are each PC's own; SyncRoom sets them up on the guest too.
 function SyncEnemy.IsLocalThing(enemy)
-	if type(enemy) == "table" and SyncRoom and SyncRoom.SHARED_NEUTRAL and SyncRoom.SHARED_NEUTRAL[tostring(enemy.Name)] then return false end
+	if type(enemy) == "table" and SyncRoom and SyncRoom.IsSharedNeutral and SyncRoom.IsSharedNeutral(enemy.Name) then return false end
 	return type(enemy) == "table" and (tostring(enemy.Name):find("Breakable", 1, true) ~= nil or enemy.DamageType == "Neutral")
 end
 
@@ -286,7 +286,8 @@ local function HostDeath(n, e, gone, triggerArgs)
 	state.ids:Remove(n)
 	if GuestCount() == 0 then return end
 	local x, y = Loc(e.ObjectId)
-	if Send("EnemyDeath", { n = n, x = x, y = y, g = gone and 1 or nil, t = Now() }, true) then
+	-- (0.6.15: fz: its fuse had burnt down (a mine, a blast cube): the guests fire its blast too)
+	if Send("EnemyDeath", { n = n, x = x, y = y, g = gone and 1 or nil, t = Now(), fz = (e.FuseActivated and not gone) and 1 or nil }, true) then
 		Count(gone and "despawnSent" or "deathSent")
 		local killer = triggerArgs and triggerArgs.AttackerTable
 		local by = killer and (killer == CoopPlayers.GetHero(1) and "host hero"
@@ -703,7 +704,7 @@ local function DestroyWaypoint(m)
 end
 
 -- The host said this enemy died (or left: gone).
-local function MirrorDie(n, m, gone)
+local function MirrorDie(n, m, gone, fused)
 	state.mirrors[n] = nil
 	-- a boss speaks after its death (its defeat dialogue): keep its table for BossText
 	if m.e and m.e.IsBoss then
@@ -753,6 +754,17 @@ local function MirrorDie(n, m, gone)
 		pcall(Destroy, { Id = id })
 		state.dying[id] = nil
 		return
+	end
+	-- 0.6.15: a mine or a blast cube whose fuse burnt down on the host: the game fires its blast when the unit is
+	-- killed (the unit's own death weapon); a mirror is only removed, so a guest saw no explosion and was never
+	-- hurt by one. The same blast from the mirror here (it hurts this PC's hero; enemies are the host's).
+	if fused and type(e.FuseWarningWeapon) == "string" then
+		local ok, err = pcall(FireWeaponFromUnit, { Weapon = e.FuseWarningWeapon, Id = id, DestinationId = id, AutoEquip = true })
+		Count("mirrorBlast")
+		if C("mirrorBlast", true) <= 5 or not ok then
+			log("guest: mirror %d %s: its fuse burnt down on the host: %s fired here: %s", n, tostring(e.Name), e.FuseWarningWeapon,
+				ok and "ok" or tostring(err))
+		end
 	end
 	-- 0.6.0: a boss's own defeat presentation (camera on the boss, black backdrop, "FURY
 	-- VANQUISHED" / "BIOME CLEARED" banner, its voice line), as the game runs it on the PC
@@ -889,7 +901,7 @@ local function PlayDeath(d)
 		Count("deathUnknown")
 		return
 	end
-	MirrorDie(d.n, m, d.g == 1)
+	MirrorDie(d.n, m, d.g == 1, d.fz == 1)
 end
 
 local PLAY = { spawn = PlaySpawn, fire = PlayFire, anim = PlayAnim, death = PlayDeath }

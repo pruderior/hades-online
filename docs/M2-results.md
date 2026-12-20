@@ -534,3 +534,14 @@ also at the main menu), `autoslot.flag` (the host loads slot 2..4 without the sa
 with the dev slot guard), the autopilot advances dialogue lines that wait for a key, `mute.flag` (master volume 0).
 A test now needs no window in front, no mouse and makes no sound; each game's window shows for a few seconds at
 its start (the game cannot start minimised: its renderer fails on a zero-size window).
+
+## 0.6.15 (2026-12-19): traps and hazards are the host's (audit gaps 4, 5, 9, 19)
+
+| Gap | Change | Tested (2 games, background harness) |
+|---|---|---|
+| Every trap and hazard was each PC's own: other timing and targets, a guest's trap dealt nothing to the real enemy, a blown cube stood on the others | the 23 EnemyData types that inherit BaseTrap and the dart emitters are mirrored like enemies (`SyncRoom.IsSharedNeutral`): the host's trap has the AI (triggered by any hero, puppet or enemy), a guest's is a mirror playing the host's animations and fires. Never health-scaled. Not the hero's own bomb (GunBombUnit) | A_Combat14: 10 spike traps and 4 blast cubes mirrored from the map's own units; SpikeTrapWeapon fires played on the guest (at its hero, at the puppet, at a mirror); no errors over 5 rooms |
+| A mine / blast cube blew up on the host only (the unit's death weapon; a mirror is just removed) | EnemyDeath carries `fz` when the fuse had burnt down; the guest fires the unit's FuseWarningWeapon from the mirror | two BlastCubeExplosion fired on the guest |
+| Blood mines never seen by guests | the same two changes (a unit spawned by the host's enemy is mirrored; its blast as above) | not exercised: the thief died within 3 s both times |
+
+Not covered: a regenerating blast cube (BlastCubeFusedRegenerating) is gone for guests after its first blast; whether a
+guest's own hit lights a cube's fuse on the host was not seen in a game (the path is the one of every guest hit).
