@@ -504,3 +504,13 @@ Not changed: a guest whose game crashed before its first kept hero of an escape 
 | Coins from urns should go to everybody | each PC's own | obols picked up from the floor (source an enemy / obstacle name, Sisyphus) go to every player ("HeroMoney") | 2 games: host picked up 3, guest got 3 |
 | Broken urns / pillars not shared | each PC's own | "HeroBreak": an urn broken by a player's hero (or anything on the host) breaks elsewhere without coins; a pillar's stage change (DoReaction with SwapData) is repeated elsewhere | 2 games: urns and pillars both ways |
 | Other players get nothing from non-boon rewards | Darkness, gems, keys, nectar are the save's (the host's) | the host's AddResource in a run room is repeated on the guests ("ResGain") | not run |
+
+## 0.6.13 (2026-12-19): a guest's curses on the host's enemies, without guessing
+
+Design principle stated by the user: every player must feel they are in ONE map fighting the SAME enemies. Host-only
+things and per-PC copies are defects, not limits.
+
+| Before | Change | Tested |
+|---|---|---|
+| The host tried the puppet's weapons one by one for a guest's effect (0.15 s each); effects of a boon's own projectile (Ares' rift: 75 of 75 failed on 2026-12-18) had no weapon on the puppet | the guest names the weapon of its last hit on that mirror (EnemyEffect.w): the host applies from it first; a weapon the puppet lacks is equipped on it | 2 games, 4 rooms: Doom applied from the named weapon at once; no failures logged |
+| A puppet had only the visible string/switch changes of the slot boons: curses applied from it had default strength | every trait with weapon changes (all boons, hammer upgrades) is sent with its processed numbers (ChangeValue per index); the puppet gets them all in the owner's order, with the trait's own weapons equipped; once per map, new traits at once | 2 games: AresWeaponTrait 43 changes, AthenaWeaponTrait 50, on again after every map; strength not measured |

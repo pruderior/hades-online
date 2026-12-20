@@ -131,6 +131,7 @@ param(
     [string]$Instance2DevDown = '',
     [int]$MenuTestStartS = 0,
     [string]$SourceDir = '',
+    [switch]$NoUpdate,     # package mode: install this folder's version, do not look on GitHub for a newer one
     [ValidateSet('Release', 'Debug', 'RelWithDebInfo')]
     [string]$Config = 'Release'
 )
@@ -258,6 +259,57 @@ if ($Uninstall) {
     Write-Host '卸载完成。' -ForegroundColor Green
     Write-Host 'uninstall OK' -ForegroundColor Green
     return
+}
+
+# ---------------------------------------------------------------- newest release (package mode)
+# 0.6.13: install.cmd installs the NEWEST release: it reads the version on the repository's main branch; if that is newer
+# than this folder's version, that release's zip is downloaded,
+# unpacked next to this folder and ITS installer runs (-NoUpdate). No network, GitHub not reachable, or nothing
+# newer: this folder's version is installed as before. Never with dev switches or -SourceDir; off with -NoUpdate.
+$UpdateRepo = 'pruderior/hades-online'
+$devAsked = @($PSBoundParameters.Keys | Where-Object { $_ -notin 'GameDir', 'Verbose', 'Debug', 'Config' }).Count -gt 0
+if ($isPackage -and -not $NoUpdate -and -not $devAsked) {
+    $localVersion = Get-ModVersion (Join-Path $PSScriptRoot 'Mods\HadesOnline\meta.sjson')
+    $updateDir = $null
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        Write-Host "正在检查最新版本 / checking GitHub for the newest release (this folder: $localVersion) ..."
+        # (not the GitHub API: it allows few anonymous requests per hour and address. The version on the main
+        # branch names the newest release; its zip has a fixed address.)
+        $meta = Invoke-WebRequest -Uri "https://raw.githubusercontent.com/$UpdateRepo/main/mod/HadesOnline/meta.sjson" -UseBasicParsing -Headers @{ 'User-Agent' = 'HadesOnline-installer' } -TimeoutSec 15
+        $best = $null
+        if ([string]$meta.Content -match 'Version\s*=\s*"(\d+\.\d+\.\d+)"') { $best = [pscustomobject]@{ Version = [version]$Matches[1] } }
+        if ($best -and $localVersion -and $best.Version -gt [version]$localVersion) {
+            $url = "https://github.com/$UpdateRepo/releases/download/v$($best.Version)/HadesOnline-$($best.Version).zip"
+            $dlRoot = Join-Path (Split-Path -Parent $PSScriptRoot) "HadesOnline-$($best.Version)"
+            if (Test-Path -LiteralPath $dlRoot) { $dlRoot = Join-Path $env:TEMP ("HadesOnline-$($best.Version)-" + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
+            $zip = "$dlRoot.download.zip"
+            Write-Host "发现新版本 $($best.Version)，正在下载 / newer release $($best.Version): downloading ..." -ForegroundColor Yellow
+            Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing -Headers @{ 'User-Agent' = 'HadesOnline-installer' } -TimeoutSec 120
+            $tmp = "$dlRoot.unzip"
+            if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
+            Expand-Archive -LiteralPath $zip -DestinationPath $tmp
+            Remove-Item -LiteralPath $zip -Force
+            $inner = Get-ChildItem -LiteralPath $tmp -Recurse -Filter install.ps1 -File | Select-Object -First 1
+            if (-not $inner -or -not (Test-Path -LiteralPath (Join-Path $inner.DirectoryName 'Mods\HadesOnline\meta.sjson'))) { throw 'the downloaded package has no installer' }
+            Move-Item -LiteralPath $inner.DirectoryName -Destination $dlRoot
+            Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+            Write-Host "新版本已解压到 / unpacked to $dlRoot ; 开始安装 / installing it"
+            $updateDir = $dlRoot
+        } else {
+            Write-Host "已是最新 / nothing newer on GitHub (newest there: $(if ($best) { $best.Version } else { 'none found' }))"
+        }
+    } catch {
+        Write-Warning "无法从 GitHub 获取最新版本，改为安装本文件夹里的 $localVersion / could not get the newest release from GitHub ($_): installing this folder's $localVersion"
+    }
+    if ($updateDir) {
+        # (outside the try: a failure of that installer is its own, not a reason to install the older one)
+        $innerScript = Join-Path $updateDir 'install.ps1'
+        $innerArgs = @{ GameDir = $GameDir }
+        if ((Get-Command $innerScript).Parameters.ContainsKey('NoUpdate')) { $innerArgs.NoUpdate = $true }
+        & $innerScript @innerArgs
+        return
+    }
 }
 
 # ---------------------------------------------------------------- sources

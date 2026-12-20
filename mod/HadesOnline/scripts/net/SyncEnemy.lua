@@ -362,7 +362,8 @@ local function OnEnemyEffect(d, session)
 	state.effectWeapon = state.effectWeapon or {}
 	local ck = tostring(d.p) .. "|" .. d.e
 	local cached = state.effectWeapon[ck]
-	if cached and not ((puppet.Weapons and puppet.Weapons[cached]) or cached == "RangedWeapon" or cached == "RushWeapon") then
+	if cached and not ((puppet.Weapons and puppet.Weapons[cached]) or cached == "RangedWeapon" or cached == "RushWeapon"
+		or (state.effectEquipped and state.effectEquipped[tostring(puppet.ObjectId) .. "|" .. cached])) then
 		state.effectWeapon[ck], cached = nil, nil
 	end
 	if cached then
@@ -382,6 +383,20 @@ local function OnEnemyEffect(d, session)
 			if not (puppet.Weapons and puppet.Weapons[w]) then weapons[#weapons + 1] = w end
 		end
 		local had = false
+		-- 0.6.13: the weapon the guest hit with goes first. A weapon the puppet does not have (a boon's own: a
+		-- lightning bolt, a rift, a blade) is equipped on it for this (its effects are defined there; it fires nothing)
+		if type(d.w) == "string" and WeaponData and WeaponData[d.w] then
+			if not (puppet.Weapons and puppet.Weapons[d.w]) then
+				state.effectEquipped = state.effectEquipped or {}
+				local ek = tostring(puppet.ObjectId) .. "|" .. d.w
+				if not state.effectEquipped[ek] then
+					state.effectEquipped[ek] = true
+					pcall(EquipWeapon, { Name = d.w, DestinationId = puppet.ObjectId })
+					Count("effectWeaponEquipped")
+				end
+			end
+			table.insert(weapons, 1, d.w)
+		end
 		for _, w in ipairs(weapons) do
 			if not tried[w] then
 				tried[w] = true
@@ -1197,7 +1212,7 @@ function SyncEnemy.OnHostLoadMap(map)
 	state.enemies = {}
 	state.spawned = {}
 	state.flips = {}
-	state.stackSent, state.effectWeapon = {}, {}
+	state.stackSent, state.effectWeapon, state.effectEquipped = {}, {}, {}
 	state.ids:Clear()
 end
 
@@ -1210,7 +1225,7 @@ function SyncEnemy.OnGuestFollow(meta)
 	for _, m in pairs(state.mirrors) do DestroyWaypoint(m) end
 	state.mirrors = {}
 	state.deadMirrors = {}
-	state.effectSent, state.lastOwnHit = {}, {}
+	state.effectSent, state.lastOwnHit, state.lastOwnHitWeapon = {}, {}, {}
 	state.ids:Clear()
 	state.queue = {}
 	state.dying = {}
@@ -1552,6 +1567,8 @@ local function Install()
 			-- 0.6.4: this PC's own hit reached the mirror (with or without damage): its effects are this PC's
 			state.lastOwnHit = state.lastOwnHit or {}
 			state.lastOwnHit[victim.HadesOnlineMirror] = Now()
+			state.lastOwnHitWeapon = state.lastOwnHitWeapon or {}
+			state.lastOwnHitWeapon[victim.HadesOnlineMirror] = triggerArgs.SourceWeapon
 			if cap.amount and cap.amount > 0 then
 				local d = { n = victim.HadesOnlineMirror, d = cap.amount, w = triggerArgs.SourceWeapon, pj = triggerArgs.SourceProjectile,
 					c = triggerArgs.IsCrit and 1 or nil }
@@ -1964,7 +1981,9 @@ function SyncEnemy.Init(syncRoom, syncHero)
 					end
 					if state.effectSent[key] and now - state.effectSent[key] < window then return end
 					state.effectSent[key] = now
-					Send("EnemyEffect", { n = n, e = name, d = dur, st = stacks, t = now }, true)
+					-- 0.6.13: with the weapon of this PC's last hit on that mirror: the host applies the effect from it
+					local hitWeapon = state.lastOwnHitWeapon and state.lastOwnHitWeapon[n] or nil
+					Send("EnemyEffect", { n = n, e = name, d = dur, st = stacks, t = now, w = hitWeapon }, true)
 					Count("effectSent")
 					if C("effectSent", true) <= 20 then
 						log("guest: effect %s (%s, %s s) on mirror %d after an own hit: EnemyEffect sent", name, etype,

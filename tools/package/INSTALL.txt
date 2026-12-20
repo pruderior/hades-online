@@ -20,6 +20,9 @@ Install
   It installs into both x64 (DirectX) and x64Vk (Vulkan). Over an older version:
   just run the new install.cmd; it replaces the old files (also when the old
   install record is gone: the old mod folder is backed up next to install.cmd).
+  Since 0.6.13 install.cmd first looks on GitHub for a newer release: if there is
+  one, it downloads it next to this folder and installs that instead. Without
+  network it installs this folder's version. To skip the check: install.cmd -NoUpdate
 
 Uninstall
   Close Hades, double-click uninstall.cmd. Only the files the installer copied
@@ -183,8 +186,10 @@ What this version ({VERSION}) does and does NOT do
   * Each player keeps their own hero: health, weapon, aspect, keepsake, boons.
   * NOT yet: dialogue with characters other than bosses needs the HOST's
     clicks, the guests wait.
-  * Known: the guests' boon effects (Doom, stun, chill, weak, ...) reach the host's
-    enemies, but a few kinds can not be copied; the other players' weapons still push
+  * The guests' boon effects (Doom, stun, chill, weak, ...) reach the host's
+    enemies with the strength of the guest's own boon (rarity, Pom levels; since
+    0.6.13 the host applies them from the weapon the guest hit with). Known: the
+    other players' weapons still push
     enemies back a little on your screen although they deal no damage there.
   * Each player sees the other players' heroes with coloured outlines, name
     and health bar; movement and attacks are copied with their aim, also at
@@ -216,6 +221,8 @@ Logs (please send these back after a test)
   它会停止并且不做任何修改。DirectX（x64）和 Vulkan（x64Vk）两个版本都会安装。
   装过旧版本：直接运行新版的 install.cmd，它会替换旧文件（旧的安装记录丢了也可以：
   旧的 mod 文件夹会备份到 install.cmd 旁边）。
+  从 0.6.13 起，install.cmd 会先去 GitHub 看有没有更新的版本：有就下载到本文件夹旁边
+  并安装那个版本；没有网络就安装本文件夹里的版本。不想检查：install.cmd -NoUpdate
 
 卸载
   关闭 Hades，双击 uninstall.cmd，只删除安装程序复制过去的文件。
@@ -343,8 +350,9 @@ Logs (please send these back after a test)
   * 每个玩家保留自己的英雄：血量、武器、形态、信物、祝福。
   * 尚未支持：和 Boss 以外的角色对话需要主机点击，
     客机等待。
-  * 已知：客机祝福带来的效果（厄运、眩晕、寒冷、虚弱等）会作用到主机的敌人，但个别
-    种类复制不过去；其他玩家的武器在你的画面上虽然不造成伤害，仍会把敌人稍微击退。
+  * 客机祝福带来的效果（厄运、眩晕、寒冷、虚弱等）会作用到主机的敌人，强度和客机自己的
+    祝福一致（稀有度、石榴等级；0.6.13 起主机直接用客机打中时的那把武器来施加）。
+    已知：其他玩家的武器在你的画面上虽然不造成伤害，仍会把敌人稍微击退。
   * 每个玩家都能看到其他玩家的角色（彩色描边、名字和血条）；移动和攻击连同
     瞄准方向都会同步，帧率不同或游戏最小化时也一样。
 

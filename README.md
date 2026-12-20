@@ -1,7 +1,7 @@
 # Hades Online
 
 Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290): up to
-4 players, the host makes a room, friends join through Steam. Current version: **0.6.12**
+4 players, the host makes a room, friends join through Steam. Current version: **0.6.13**
 (prerelease). Design: [docs/DESIGN.md](docs/DESIGN.md).
 
 [中文](#中文) · [English](#english)
@@ -11,7 +11,7 @@ Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290):
 ## 中文
 
 Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他人通过 Steam 好友加入。当前版本
-**0.6.12**（预发布）。
+**0.6.13**（预发布）。
 
 ### 能做什么
 
@@ -19,8 +19,9 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
   从同一个地方、同样的进度开始。客机自己的存档不会被使用或修改。
 - **跟着主机走**：主机开始逃脱，客机自动进入同一个房间；每个人保留自己的英雄（血量、
   武器、形态、信物、祝福）。
-- **看得到队友的祝福**：队友的攻击、特殊攻击、魔法和冲刺带着他们自己祝福的效果（投射物、攻击特效、
-  诅咒），敌人身上谁上的诅咒大家都看得到。伤害仍然只由出手的人自己的电脑结算。
+- **看得到队友的祝福**：队友的攻击、特殊攻击、魔法和冲刺带着他们自己祝福和代达罗斯之锤升级的效果（投射物、攻击特效、
+  诅咒），每个房间都有；诅咒的强度、时长按出手的人自己祝福的稀有度和等级算，敌人身上的诅咒层数大家看到的一样。
+  伤害仍然只由出手的人自己的电脑结算。
 - **同一批敌人**：所有电脑上敌人、位置、攻击和死亡都相同；你自己的攻击会算数（由主机的
   游戏结算），敌人打你在你自己的电脑上判定。每多一个玩家，敌人血量 +50%（可在设置里改）。
 - **选门投票**：房间的门打开后，每个人走到一扇门前按 **E**（「继续前进」）就是投票，可以
@@ -61,7 +62,7 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
 ### 还不支持 / 已知问题
 
 - 和 Boss 以外的角色对话需要主机点击，客机等待。
-- 客机祝福带来的效果（厄运、眩晕、寒冷、虚弱等）会作用到主机的敌人，个别种类复制不过去。
+- 其他玩家的武器在你的画面上虽然不造成伤害，仍会把敌人稍微击退。
 - 卡戎商店的食物满血时买不了（原版规则，只会抖一下）。
 - 开着中文输入法时 WASD / E 可能被输入法吞掉，请切到英文输入。
 
@@ -86,7 +87,7 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
 ## English
 
 Online co-op for Hades, up to 4 players: the host makes a room, friends join through Steam.
-Current version **0.6.12** (prerelease).
+Current version **0.6.13** (prerelease).
 
 ### What it does
 
@@ -95,9 +96,10 @@ Current version **0.6.12** (prerelease).
   the same progress. A guest's own saves are never used or changed.
 - **Guests follow the host** into every room; each player keeps their own hero (health,
   weapon, aspect, keepsake, boons).
-- **Your friends' boons show**: their attack, special, cast and dash carry the look of their own boons
-  (projectiles, attack effects, curses), and everybody sees the curses on the enemies. Damage is still decided
-  by the attacker's own PC.
+- **Your friends' boons show**: their attack, special, cast and dash carry the look of their own boons and Daedalus
+  hammer upgrades (projectiles, attack effects, curses) in every room; a curse has the strength of the attacker's
+  own boon (rarity, level), and everybody sees the same stack count on an enemy. Damage is still decided by the
+  attacker's own PC.
 - **The same enemies** on every PC (positions, attacks, deaths); your own hits count (the
   host's game applies them); enemies hit you on your own PC. Enemies have +50% health per
   extra player (a setting).
@@ -149,7 +151,7 @@ Current version **0.6.12** (prerelease).
 ### Not yet / known
 
 - Dialogue with characters other than bosses needs the host's clicks; the guests wait.
-- A guest's boon effects (Doom, stun, chill, weak, ...) reach the host's enemies; a few kinds cannot be copied.
+- The other players' weapons still push enemies back a little on your screen although they deal no damage there.
 - Charon's food cannot be bought at full health (the game's own rule: it only shakes).
 - A Chinese input method can swallow WASD / E: switch to English input.
 

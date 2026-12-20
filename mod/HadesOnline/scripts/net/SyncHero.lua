@@ -394,27 +394,63 @@ end
 ---------------------------------------------------------------- 0.6.11: the others' boons on their puppets
 
 -- A puppet fired its weapon without the owner's boons: the others saw plain attacks (no Ares rift for a cast, no
--- Zeus swipe, ...). Each PC sends the boons of its attack, special, cast and dash ("Boons"); on the other PCs the
--- puppet's weapons get the visible part of those boons: the boons' weapon and projectile property changes with a
--- name or a switch for a value (the projectile, its graphics, the fire effects, the curse switched on). Number changes (damage, speed) are
--- left out: a puppet's hits deal nothing anyway (the owner's PC decides), and nothing else of the boon runs. A
--- puppet's unit is new on every map, so the boons go on again there; a boon swapped mid-room is right from the next room.
-local BOON_SLOTS = { Melee = true, Secondary = true, Ranged = true, Rush = true }
-local remoteBoons = {} -- [netId] = "Name,Name,..."
+-- Zeus swipe, ...), and a curse the owner's boon put on an enemy could not be repeated from the puppet (the
+-- effect is part of the boon's weapon data, which the puppet did not have).
+-- 0.6.13: each PC sends every trait of its hero that changes weapons ("HeroBoons"): the boons of attack, special,
+-- cast and dash, the other boons with weapon changes (jolted, exposed, ...) and the Daedalus hammer upgrades, each
+-- with the NUMBERS its hero really has (rarity, Pom levels: the processed ChangeValue of each property change, by
+-- its index in TraitData). On the other PCs the puppet's weapons get all of those property changes, in the
+-- owner's order, as the game's ApplyTraitUpgrade does: projectiles, graphics, fire effects, and the curses'
+-- strength, duration and stack limit. Not applied: Lua-side values (a puppet's hits deal nothing: the owner's PC
+-- decides), and on the host the curses' "Active" switch (its enemies get a guest's curses from the guest's own
+-- reports, one per stack: SyncEnemy EnemyEffect). A puppet's unit is new on every map: everything goes on again
+-- there. A boon taken mid-room goes on at once; one whose numbers changed mid-room (a Pom) is right from the next room.
+local SKIP_SLOTS = { Keepsake = true, Assist = true, Aspect = true } -- the puppet has these from the loadout
+local WEAPON_KEYS = { "PreEquipWeapons", "AddOnHitWeapons", "AddOnDamageWeapons", "AddOnSlamWeapons", "AddOnFireWeapons" }
+local remoteBoons = {} -- [netId] = { sig = "...", names = "A,B", list = { { n = name, v = {i, value, ...}, c = {i, type, ...} } } }
 local boonGod -- [trait name] = the god's loot name (its package has the boon's art)
 
+local function WeaponChange(pc)
+	return type(pc) == "table" and (pc.WeaponName ~= nil or pc.WeaponNames ~= nil)
+		and (pc.WeaponProperty ~= nil or pc.ProjectileProperty ~= nil or pc.EffectProperty ~= nil)
+end
+
+-- this PC's hero's traits that change weapons, in its own order, with their processed numbers
 local function LocalBoons(me)
-	local names, seen = {}, {}
-	for _, tr in pairs(me and me.Traits or {}) do
-		local n = tr and tr.Name
-		local td = n and TraitData and TraitData[n]
-		if td and BOON_SLOTS[td.Slot] and not seen[n] then
-			seen[n] = true
-			names[#names + 1] = n
+	local list, names, parts = {}, {}, {}
+	-- (in the hero's own order; the list may have holes)
+	local keys = {}
+	for k in pairs(me and me.Traits or {}) do if type(k) == "number" then keys[#keys + 1] = k end end
+	table.sort(keys)
+	for _, k in ipairs(keys) do
+		local tr = me.Traits[k]
+		local n = type(tr) == "table" and tr.Name
+		local raw = n and TraitData and TraitData[n]
+		if raw and type(raw.PropertyChanges) == "table" and type(tr.PropertyChanges) == "table" and not SKIP_SLOTS[raw.Slot or ""]
+			and not raw.MetaUpgrade and n ~= "GodModeTrait" then
+			local v, c, any = {}, {}, false
+			for i, pc in ipairs(tr.PropertyChanges) do
+				if WeaponChange(pc) then
+					any = true
+					if type(pc.ChangeValue) == "number" then
+						v[#v + 1] = i
+						v[#v + 1] = math.floor(pc.ChangeValue * 10000 + 0.5) / 10000
+					end
+					local rawPc = raw.PropertyChanges[i]
+					if type(pc.ChangeType) == "string" and (type(rawPc) ~= "table" or rawPc.ChangeType ~= pc.ChangeType) then
+						c[#c + 1] = i
+						c[#c + 1] = pc.ChangeType
+					end
+				end
+			end
+			if any then
+				list[#list + 1] = { n = n, v = v, c = c }
+				names[#names + 1] = n
+				parts[#parts + 1] = n .. ":" .. table.concat(v, ",") .. ":" .. table.concat(c, ",")
+			end
 		end
 	end
-	table.sort(names)
-	return table.concat(names, ",")
+	return list, table.concat(names, ","), table.concat(parts, ";")
 end
 
 local function BoonGod(traitName)
@@ -422,9 +458,10 @@ local function BoonGod(traitName)
 		boonGod = {}
 		for lootName, loot in pairs(LootData or {}) do
 			if type(loot) == "table" and loot.GodLoot then
-				for _, list in ipairs({ loot.WeaponUpgrades, loot.Traits }) do
-					for _, n in pairs(type(list) == "table" and list or {}) do
+				for _, list in ipairs({ loot.WeaponUpgrades, loot.Traits, loot.PriorityUpgrades, loot.LinkedUpgrades }) do
+					for k, n in pairs(type(list) == "table" and list or {}) do
 						if type(n) == "string" then boonGod[n] = lootName end
+						if type(k) == "string" then boonGod[k] = lootName end
 					end
 				end
 			end
@@ -433,65 +470,109 @@ local function BoonGod(traitName)
 	return boonGod[traitName]
 end
 
-local function VisibleChanges(traitName)
-	local td = TraitData and TraitData[traitName]
+Online.Handlers.HeroBoons = function(d, session)
+	if not Online.IsRemoteId(d.p) or type(d.t) ~= "table" then return end
+	local list, names, parts = {}, {}, {}
+	for _, e in ipairs(d.t) do
+		if type(e) == "table" and type(e.n) == "string" and TraitData and TraitData[e.n] then
+			local v, c = type(e.v) == "table" and e.v or {}, type(e.c) == "table" and e.c or {}
+			list[#list + 1] = { n = e.n, v = v, c = c }
+			names[#names + 1] = e.n
+			parts[#parts + 1] = e.n .. ":" .. table.concat(v, ",") .. ":" .. table.concat(c, ",")
+		end
+	end
+	local sig = table.concat(parts, ";")
+	if remoteBoons[d.p] and remoteBoons[d.p].sig == sig then return end
+	remoteBoons[d.p] = { sig = sig, names = table.concat(names, ","), list = list }
+	log("boons of player %d: %s", d.p, #names > 0 and table.concat(names, ",") or "none")
+end
+
+-- The property changes of one of the owner's traits for this puppet: this PC's TraitData entry with the owner's
+-- numbers. `owned`: the trait names the owner has (its boons and what the puppet has from the loadout): a change
+-- for one aspect or for a second boon (TraitName) goes on only with that trait.
+local function PuppetChanges(entry, owned, repeated)
+	local raw = TraitData[entry.n]
+	if not raw or type(raw.PropertyChanges) ~= "table" then return {} end
+	local values, types = {}, {}
+	for j = 1, #entry.v - 1, 2 do values[entry.v[j]] = entry.v[j + 1] end
+	for j = 1, #entry.c - 1, 2 do types[entry.c[j]] = entry.c[j + 1] end
+	local host = Online.Session.role == "host"
 	local out = {}
-	for _, pc in ipairs(td and td.PropertyChanges or {}) do
-		local v = pc.ChangeValue
-		-- (0.6.11: also the curses: a boon switches its effect on with EffectProperty "Active" = true; the puppet's hits
-		-- then put the curse on the enemy on every PC, so everybody sees it; its damage over time is the puppet's = 0)
-		-- (0.6.12: not on the host: its enemies get the others' curses from their own reports (EnemyEffect), one stack
-		-- per stack; the puppet's hits adding the curse too counted every stack twice there)
-		local effects = pc.EffectProperty and Online.Session.role ~= "host"
-		if (pc.WeaponProperty or pc.ProjectileProperty or effects) and (type(v) == "string" or type(v) == "boolean") then
+	for i, rawPc in ipairs(raw.PropertyChanges) do
+		if WeaponChange(rawPc) and (rawPc.TraitName == nil or owned[rawPc.TraitName])
+			and not (host and rawPc.EffectProperty == "Active") then
 			local c = {}
-			for k, x in pairs(pc) do c[k] = x end
-			-- (0.6.12: a change with a TraitName is for one aspect or another boon: ApplyUnitPropertyChange checks it
-			-- against the hero in context = the puppet, which has its owner's aspect. Stripped in 0.6.11: every
-			-- aspect's variant went on, the last one won.)
-			out[#out + 1] = c
+			for k, x in pairs(rawPc) do c[k] = x end
+			c.TraitName = nil
+			if values[i] ~= nil then c.ChangeValue = values[i] end
+			if types[i] ~= nil then c.ChangeType = types[i] end
+			-- (the game's ApplyTraitUpgrade: a change whose type the trait data leaves open is absolute the first
+			-- time and added for a second trait of the same name)
+			if c.ChangeType and not rawPc.ChangeType and not rawPc.DeriveValueFrom then c.ChangeType = repeated and "Add" or "Absolute" end
+			local t = type(c.ChangeValue)
+			if t == "number" or t == "string" or t == "boolean" then out[#out + 1] = c end
 		end
 	end
 	return out
 end
 
--- (0.6.12: named "HeroBoons": the host forwards Hero* messages between the guests natively; as "Boons" in 0.6.11
--- a guest got only the host's, never another guest's)
-Online.Handlers.HeroBoons = function(d, session)
-	if not Online.IsRemoteId(d.p) or type(d.b) ~= "string" then return end
-	if remoteBoons[d.p] == d.b then return end
-	remoteBoons[d.p] = d.b
-	log("boons of player %d: %s", d.p, d.b ~= "" and d.b or "none")
-end
-
 local function ApplyBoonsToPuppet(netId, puppet, unit)
-	local str = remoteBoons[netId]
-	if not str or not unit then return end
-	-- 0.6.12: again on every map (a puppet's unit is made anew there, its weapons plain again; in 0.6.11 the boons
-	-- went on only when they changed, so the others saw them for the rest of that one room), a moment after the load
-	-- (the puppet's own setup first)
+	local rb = remoteBoons[netId]
+	if not rb or not unit then return end
+	-- 0.6.12: again on every map (a puppet's unit is made anew there, its weapons plain again), a moment after
+	-- the load (the puppet's own setup first)
 	if OnlineTimeMs() - (state.mapAt or 0) < 1200 then return end
-	local key = tostring(state.mapLoads or 0) .. "|" .. tostring(unit) .. "|" .. str
-	if puppet.HadesOnlineBoonsKey == key then return end
-	puppet.HadesOnlineBoonsKey = key
-	local applied, packages = {}, {}
-	for name in str:gmatch("[^,]+") do
-		local changes = VisibleChanges(name)
-		if #changes > 0 then
-			local god = BoonGod(name)
+	local base = tostring(state.mapLoads or 0) .. "|" .. tostring(unit)
+	local st = puppet.HadesOnlineBoons
+	if not st or st.base ~= base then
+		st = { base = base, done = {}, sig = nil, changedLogged = false }
+		puppet.HadesOnlineBoons = st
+	end
+	if st.sig == rb.sig then return end
+	st.sig = rb.sig
+	-- (what the puppet has itself, from the loadout: its aspect, keepsake, companion: applied by its own setup)
+	local owned, own = {}, {}
+	for _, tr in pairs(puppet.Traits or {}) do
+		if type(tr) == "table" and tr.Name then owned[tr.Name], own[tr.Name] = true, true end
+	end
+	for _, e in ipairs(rb.list) do owned[e.n] = true end
+	local applied, packages, seen, later = {}, {}, {}, 0
+	for _, e in ipairs(rb.list) do
+		local nth = (seen[e.n] or 0) + 1
+		seen[e.n] = nth
+		local id = e.n .. "#" .. nth
+		local sig = table.concat(e.v, ",") .. ":" .. table.concat(e.c, ",")
+		if own[e.n] then
+			-- already on the puppet
+		elseif st.done[id] == nil then
+			st.done[id] = sig
+			local changes = PuppetChanges(e, owned, nth > 1)
+			local god = BoonGod(e.n)
 			if god and not packages[god] then
 				packages[god] = true
 				pcall(LoadPackages, { Names = { god } })
 			end
+			local raw = TraitData[e.n]
 			local ok, err = pcall(PuppetScope, nil, function()
-				HeroContext.RunWithHeroContext(puppet, ApplyUnitPropertyChanges, puppet, changes, false)
+				-- the weapons the trait brings (a lightning bolt, a rift, ...): its changes act on them too
+				for _, key in ipairs(WEAPON_KEYS) do
+					for _, w in pairs(type(raw[key]) == "table" and raw[key] or {}) do
+						if type(w) == "string" then EquipWeapon({ Name = w, DestinationId = unit }) end
+					end
+				end
+				if #changes > 0 then HeroContext.RunWithHeroContext(puppet, ApplyUnitPropertyChanges, puppet, changes, false) end
 			end)
-			applied[#applied + 1] = name .. (ok and "" or ("(FAILED: " .. tostring(err) .. ")"))
+			applied[#applied + 1] = e.n .. "(" .. #changes .. ")" .. (ok and "" or (" FAILED: " .. tostring(err)))
+		elseif st.done[id] ~= sig then
+			later = later + 1 -- its numbers changed in this room (a Pom): cannot be taken back, right on the next map
 		end
 	end
-	log("puppet of player %d (unit %s): boons shown on its weapons: %s", netId, tostring(unit),
-		#applied > 0 and table.concat(applied, ", ") or "none with a visible change")
+	if #applied > 0 or later > 0 then
+		log("puppet of player %d (unit %s): boons on its weapons: %s%s", netId, tostring(unit),
+			#applied > 0 and table.concat(applied, ", ") or "-", later > 0 and (" (" .. later .. " changed: from the next room)") or "")
+	end
 end
+
 -- capture: this PC's input is sent; inject: remote frames drive the puppets at
 -- all (per player below). With inject off the engine leaves the virtual slots
 -- neutral, and frames that arrive meanwhile are dropped natively.
@@ -984,10 +1065,10 @@ function SyncHero.Tick()
 			end
 		end
 		-- 0.6.11: the boons of the attack, special, cast and dash (shown on this PC's puppet on the other PCs)
-		local boons = LocalBoons(me)
-		if boons ~= state.sentBoons and session:Send("HeroBoons", { p = Online.LocalPlayerId(), b = boons }, true) then
-			state.sentBoons = boons
-			log("sent boons: %s", boons ~= "" and boons or "none")
+		local list, names, sig = LocalBoons(me)
+		if sig ~= state.sentBoons and session:Send("HeroBoons", { p = Online.LocalPlayerId(), t = list }, true) then
+			state.sentBoons = sig
+			log("sent boons (%d with weapon changes): %s", #list, names ~= "" and names or "none")
 		end
 	end
 
