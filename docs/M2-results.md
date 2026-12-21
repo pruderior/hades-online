@@ -646,3 +646,24 @@ logs only: nothing of this version was looked at on screen.
 
 Not exercised: Eurydice, Patroclus, a gift to Bouldy, Charon's fight (cover pillars, his giving up), Asterius leaving
 early (the Elysium mini-boss), a money trove, a trove with 3 or 4 players.
+
+## 0.6.20 (2026-12-20)
+
+The low gaps of the backlog (rows 21 to 30). Two games on one PC in the background (slot 2, muted, bots), logs only:
+nothing of this version was looked at on screen.
+
+| What | Result |
+|---|---|
+| Chaos gate from the room's start (`jump=A_Combat03 gate`) | host "A_Combat03 ... closed gate(s) of this room sent to the guests at its start"; guest "SecretDoor of the host (2000086) spawned here as 2000147 on secret point 487924 (0 units from the host's)", "stands here closed from the room's start"; at the exits "the host's 2 door(s) set up here (2 ok)" with no second spawn. The next room had an Erebus gate of the game's own roll: the same lines for ShrinePointDoor |
+| Urn looks and valuable urns (`goldurn`: the host rolls with the chance x1000) | host "A_Combat03: the looks of 15 urn(s) sent to the guests, 4 of them valuable"; guest "the host's urn looks set here: 15 of 15 (4 valuable, 0 failed)"; the same in 4 more rooms |
+| The party's room reward, taken by the guest (`reward=RoomRewardMetaPointDrop party=guest`, devdown `party=1`) | guest "the party's copy of the room reward ... spawned", "takes the party's room reward: asked the host"; host "player 2 takes the party's room reward ...: the host's game takes its item", "gained 12 MetaPoints ...: added on every guest too"; guest "the host gained 12 MetaPoints: added here too" |
+| The party's room reward, taken by the host (`reward=GemDrop party=host`) | host "the party's room reward GemDrop was taken (by player 1): the guests' copies go", "gained 6 Gems"; guest "1 copy(ies) removed here", "the host gained 6 Gems: added here too" |
+| Fishing by the guest (`fish=guest`, devdown `fish=1`) | host "fishing spot 507320 (sent to the guests, room start)"; guest "the room's fishing spot 507320 stands here too: ok", "this PC's hero fishes at the room's spot", "caught Fish_Tartarus_Legendary_01: sent to the host's save"; host "player 2 fishes at this room's spot: gone here", "player 2 caught Fish_Tartarus_Legendary_01: recorded in the host's save (ok)" |
+| The run's clocks | host "the run's clocks go to the guests every 500 ms". First version (set only, every 2 s): the guest was off by 1.3 to 2.0 s at every message, its own run time did not run. With the guest's clocks driven by the host's "runs / stands": 5 corrections of 0.3 to 0.5 s in the first minute |
+| Other players' damage numbers | host "damage numbers sent 282" (the Theseus fight; all were the guest's own hits, which it shows itself), guest "other players' damage numbers shown" 4, 2 and 1 in rooms where the host's hero or a trap did damage, 0 failed |
+| Asterius leaving (`boss-bg.sh C_MiniBoss01`) | before the fix: guest "mirror 2 Minotaur2 died: the boss's own TheseusMinotaurKillPresentation" (row 22 confirmed). After: guest "boss effect exit MinotaurEarlyExitPresentation ... here: done", "mirror 2 Minotaur2 was taken away silently on the host (no defeat presentation): removed" |
+| Frontal shield (`elite=ShadeShieldUnit@2`, only the guest attacks) | about 100 attacks at the shield bearer in 22 s, the bot turning round it; the hits that counted went to the host, and for the others the guest's hit code was never called (no line of the invulnerability path): a hit into the shield has no damage from the engine. Nothing to fix |
+| Script errors | one in a first run (the guest's clock function was named before it was defined: "attempt to call global 'GuestTimers'"), fixed and rerun; none in either log of the runs after ("Script Crash", "attempt to", "cannot wrap": 0) |
+
+Not exercised: the food of an Asphodel healing urn (code only), the Tight Deadline pact itself, a key, nectar or a
+boss's reward as the party's reward, Charon's end of his fight, 3 or 4 players.

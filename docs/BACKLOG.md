@@ -57,16 +57,16 @@ Two root causes cover most rows:
 
 | # | What the player notices | Now | Sure |
 |---|---|---|---|
-| 21 | Status effects from the host's traps or other enemies on mirrors | not shown (only hangover, chill, rupture counts are sent) | confirmed |
-| 22 | Asterius retreating early | guests may see the boss-defeat presentation | inferred |
-| 23 | Tight Deadline timer | each PC's own countdown | confirmed (drift inferred) |
-| 24 | Asphodel healing urn food | only the breaker's PC | confirmed |
-| 25 | Health fountain | each PC's own | confirmed |
-| 26 | Fishing spot | host only | confirmed |
-| 27 | Chaos and Erebus gates | guests see them only once the exits open | confirmed |
-| 28 | Darkness, gems, keys, nectar and boss rewards lying on the floor | only on the host's floor (the gain is copied) | confirmed |
-| 29 | Other players' damage numbers | not shown | confirmed |
-| 30 | Which urns are valuable, optional extra exit doors | may differ (a random re-sync inside the host-only secret-spawn step) | inferred |
+| 21 | Status effects from the host's traps or other enemies on mirrors | PARTLY in 0.6.20: the damage numbers of those effects now show on guests (row 29). The effect's own look on a mirror (the green of Styx poison, lava, a stun) is still not shown: these are engine effects without a script part, and putting them on a mirror would also deal their damage there. Left open, cosmetic | confirmed |
+| 22 | Asterius retreating early | FIXED in 0.6.20: confirmed first (the guest ran the boss-defeat presentation while he only walks out); the host's silent kill is now a quiet removal on guests | - |
+| 23 | Tight Deadline timer | FIXED in 0.6.20: the run time and the countdown are the host's (sent twice a second with "runs / stands"; a guest's clocks run exactly while the host's do). Found on the way: a guest's run time often did not run at all | - |
+| 24 | Asphodel healing urn food | CHANGED in 0.6.20: the food drops on every PC when the urn breaks, one per player (like the fountain) | - |
+| 25 | Health fountain | BY DESIGN: each player drinks from their own (health is per player) | - |
+| 26 | Fishing spot | FIXED in 0.6.20: the host's spot stands on every PC; the first player to cast takes the room's catch (the spot goes for the others); a guest's fish is recorded in the host's save | - |
+| 27 | Chaos and Erebus gates | FIXED in 0.6.20: guests see the closed gate from the room's start | - |
+| 28 | Darkness, gems, keys, nectar and boss rewards lying on the floor | FIXED in 0.6.20: a copy lies on every guest's floor; whoever takes theirs first takes it for the party (the host's save, every counter), the other copies go | - |
+| 29 | Other players' damage numbers | FIXED in 0.6.20: the host sends every damage number of an enemy; a guest shows those that are not its own | - |
+| 30 | Which urns are valuable, optional extra exit doors | FIXED in 0.6.20 (urns): the host's roll of the looks and of the valuable urns is everybody's; a guest no longer rolls its own. Extra exit doors: not a gap (the game sets that chance in no room) | - |
 
 ## Could not determine
 
@@ -78,6 +78,10 @@ Two root causes cover most rows:
 
 ## Not verified in a real game (released on logs or code only)
 
+- 0.6.20: everything of this version on screen (other players' damage numbers, the closed gate, the party's
+  reward copy, the urn looks, the fishing spot on a guest); the healing urn's food (code only); the Tight Deadline
+  pact itself (only the clocks' sync ran); a key, nectar or boss reward as the party's (Darkness and gems ran);
+  Charon's silent end of his fight; 3 or 4 players.
 - 0.6.19: everything of this version on screen (the trove chest and its value text on a guest, the bubble and the
   blocked-hit effect on a mirror, Alecto's rage meter, Theseus on foot, the Hydra's neck, the "who took what"
   line); Eurydice, Patroclus, a gift to Bouldy; Charon's fight; a money trove; 3 or 4 players.
@@ -91,6 +95,17 @@ Two root causes cover most rows:
   looked at); a click or the keys 1-4 on the boon tabs and the backquote key (dev calls and one screenshot only); the
   escape's outro on a guest (logged, not looked at); Megaera's, Achilles' and Sisyphus' companions; 3 or 4 players in
   any of the 0.6.16 changes.
+
+## 0.6.20
+
+- DONE: the low rows 22, 23, 24, 26, 27, 28, 29, 30 (see the table); 25 is by design; 21 is partly done and stays
+  open as cosmetic.
+- The 0.6.19 note about frontal shields was wrong: checked with a shield bearer, a hit into the front of a shield
+  comes from the engine without damage and the game's hit code never calls Damage for it, so it was never sent to
+  the host. Nothing to fix (a guard written for it was taken out again before the release).
+- Found and fixed: a guest's run time often did not run at all (its own game kept a timer block); the run summary
+  of a guest showed a different time.
+- Open (low): the look of engine-only status effects on mirrors (row 21); Alecto's rage meter message rate (0.6.19).
 
 ## 0.6.19
 

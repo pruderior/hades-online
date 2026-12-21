@@ -563,6 +563,12 @@ local RUNTIME_DOORS = { SecretDoor = "SecretDoorUsedPresentation", ShrinePointDo
 
 local function SpawnRuntimeDoor(info)
 	if not (info.nm and RUNTIME_DOORS[info.nm] and ObstacleData and ObstacleData[info.nm] and info.x) then return nil end
+	-- (0.6.20: the closed gate that came with "DoorsEarly" is this door)
+	local old = state.runtimeDoors and state.runtimeDoors[info.id]
+	if type(old) == "table" and old.ObjectId and state.hostToLocal and state.hostToLocal[info.id] == old.ObjectId then
+		old.HealthCost, old.ShrinePointReq = info.hcost, info.spr
+		return old
+	end
 	local best, bestD
 	for _, id in pairs(GetIdsByType({ Name = "SecretPoint" }) or {}) do
 		local okL, l = pcall(GetLocation, { Id = id })
@@ -580,9 +586,53 @@ local function SpawnRuntimeDoor(info)
 	door.OnUsedPresentationFunctionName = RUNTIME_DOORS[info.nm]
 	state.localToHost[door.ObjectId] = info.id
 	state.hostToLocal[info.id] = door.ObjectId
+	state.runtimeDoors = state.runtimeDoors or {}
+	state.runtimeDoors[info.id] = door
 	log("guest: %s of the host (%s) spawned here as %s on secret point %s (%.0f units from the host's)", info.nm,
 		tostring(info.id), tostring(door.ObjectId), tostring(best), math.sqrt(bestD))
 	return door
+end
+
+-- 0.6.20: the Chaos gate and the Erebus gate stand in the host's room from its start (closed, until the exits
+-- unlock). A guest got them only with "DoorsOpen": through the fight it saw an empty spot. The host sends them when
+-- its game has spawned them ("DoorsEarly"); the guest spawns the same closed gate, which DoorsOpen later opens.
+local function HostDoorsEarly()
+	local list = {}
+	for _, door in pairs(OfferedExitDoors or {}) do
+		if type(door) == "table" and door.ObjectId and RUNTIME_DOORS[door.Name or ""] then list[#list + 1] = DoorInfo(door) end
+	end
+	if #list == 0 then return end
+	table.sort(list, function(a, b) return a.id < b.id end)
+	Send("DoorsEarly", { doors = list, map = state.map }, true)
+	local names = {}
+	for _, info in ipairs(list) do names[#names + 1] = tostring(info.nm) .. " " .. tostring(info.id) end
+	log("host: %s: closed gate(s) of this room sent to the guests at its start: %s", tostring(state.map), table.concat(names, ", "))
+end
+
+local function OnDoorsEarly(d, session)
+	if session.role ~= "guest" or d.p ~= 1 or not Following() or type(d.doors) ~= "table" then return end
+	thread(function()
+		local waited = 0
+		while (state.map ~= d.map or not (CurrentRun and CurrentRun.CurrentRoom)) and waited < 60 do
+			wait(0.25)
+			waited = waited + 0.25
+		end
+		if state.map ~= d.map then return end
+		wait(0.5) -- (this PC's own room start first)
+		if state.map ~= d.map or state.applied then return end
+		state.localToHost, state.hostToLocal = state.localToHost or {}, state.hostToLocal or {}
+		for _, info in ipairs(d.doors) do
+			if type(info) == "table" and info.id and not state.hostToLocal[info.id] then
+				local ok, r = pcall(SpawnRuntimeDoor, info)
+				if ok and r then
+					r.ReadyToUse = false
+					log("guest: the host's %s stands here closed from the room's start (opens with the exits)", tostring(info.nm))
+				elseif not ok then
+					log("guest: cannot spawn the host's closed %s: %s", tostring(info.nm), tostring(r))
+				end
+			end
+		end
+	end)
 end
 
 function SyncParty.LocalDoor(hostId)
@@ -691,6 +741,12 @@ local function ApplyDoors(d)
 			end
 		end
 	end
+	-- 0.6.20: the room's fishing spot (it came with RoomSecrets) becomes available with the exits, as on the host
+	if room and room.ForceFishing and room.FishingPointId and not room.CompletedFishing then
+		pcall(function()
+			if IsUseable({ Id = room.FishingPointId }) then thread(FishingPointAvailablePresentation, room) end
+		end)
+	end
 	state.applied = true
 	log("guest: the host's %d door(s) set up here (%d ok%s); using one is a vote", #(d.doors or {}), n,
 		#missing > 0 and (", not: " .. table.concat(missing, " ")) or "")
@@ -751,9 +807,60 @@ end
 
 ---------------------------------------------------------------- room rewards per player
 
+-- 0.6.20: a room reward that is not per player (Darkness, gems, a key, nectar, a boss's reward: the host's save's)
+-- lay on the host's floor only; a guest saw an empty room and its counter rise when the host took it. Now every
+-- guest has a copy of it on its floor ("the party's"): whoever takes theirs first takes it for the party. A guest's
+-- take goes to the host ("RewardGrab"), whose game takes its own item (its save, and every counter through
+-- "ResGain"); the host tells the others, whose copies go ("RewardGone").
+local function PartyItems(map)
+	local list = {}
+	for id, item in pairs(state.partyItems or {}) do
+		if item.HadesOnlineParty == map then list[#list + 1] = item end
+	end
+	return list
+end
+
+local function OnRewardGone(d, session)
+	if session.role ~= "guest" or d.p ~= 1 or d.map ~= state.map then return end
+	local n = 0
+	for _, item in ipairs(PartyItems(state.map)) do
+		state.partyItems[item.ObjectId] = nil
+		if not item.HadesOnlineGrabbed then
+			pcall(Destroy, { Id = item.ObjectId })
+			n = n + 1
+		end
+	end
+	log("guest: the party's room reward %s was taken (by player %s): %d copy(ies) removed here", tostring(d.rt), tostring(d.by), n)
+end
+
+-- host: its own item of the room's reward
+local function HostPartyItem(rt)
+	for _, item in pairs(ActivatedObjects or {}) do
+		if type(item) == "table" and item.Name == rt and item.ObjectId and item.AddResources ~= nil then return item end
+	end
+end
+
+local function OnRewardGrab(d, session)
+	if session.role ~= "host" or d.map ~= state.map or not InRunRoom() then return end
+	local pr = state.partyReward
+	if not pr or pr.map ~= state.map or pr.taken or pr.rt ~= d.rt then return end
+	local item = HostPartyItem(d.rt)
+	if not item then
+		log("host: player %s takes the party's %s: the host's item is not there (taken already?)", tostring(d.p), tostring(d.rt))
+		return
+	end
+	pr.by = d.p
+	log("host: player %s takes the party's room reward %s: the host's game takes its item", tostring(d.p), tostring(d.rt))
+	thread(function()
+		local ok, err = pcall(PurchaseConsumableItem, CurrentRun, item, { AttachedTable = item })
+		if not ok then log("host: taking the party's %s failed: %s", tostring(d.rt), tostring(err)) end
+	end)
+end
+
 local function OnRoomReward(d, session)
 	if session.role ~= "guest" or d.p ~= 1 or not Following() then return end
-	if not PER_PLAYER[d.rt or ""] then
+	local party = not PER_PLAYER[d.rt or ""]
+	if party and not (ConsumableData and ConsumableData[d.rt or ""] and type(ConsumableData[d.rt].AddResources) == "table") then
 		log("guest: the host's room reward %s/%s is the host's (not per player)", tostring(d.rt), tostring(d.loot))
 		return
 	end
@@ -780,7 +887,7 @@ local function OnRoomReward(d, session)
 		-- flag: SpawnRoomReward waits inside, and another (the game's own) must not pass meanwhile
 		local ok, err = pcall(SpawnRoomReward, room.Encounter or room, { HadesOnlineOwnCopy = true })
 		room.ChangeReward = beforeType
-		log("guest: own copy of the room reward %s%s spawned for this PC's hero: %s", tostring(d.rt),
+		log("guest: %s of the room reward %s%s spawned for this PC's hero: %s", party and "the party's copy" or "own copy", tostring(d.rt),
 			d.loot and ("/" .. d.loot) or "", ok and "ok" or tostring(err))
 		room.ForceLootName = beforeLoot
 		-- 0.6.4: tell the host once this PC's own copy has been taken (a reward given before the
@@ -789,6 +896,19 @@ local function OnRoomReward(d, session)
 		local mine = {}
 		for id in pairs(ActivatedObjects or {}) do
 			if not before[id] then mine[#mine + 1] = id end
+		end
+		if party then
+			-- (not this PC's own to take before a vote: the host's game holds the exits until somebody takes it)
+			state.partyItems = state.partyItems or {}
+			for _, id in ipairs(mine) do
+				local item = ActivatedObjects[id]
+				if type(item) == "table" then
+					item.HadesOnlineParty = state.map
+					state.partyItems[id] = item
+				end
+				ActivatedObjects[id] = nil
+			end
+			return
 		end
 		local map = state.map
 		thread(function()
@@ -829,6 +949,14 @@ end
 local function Install()
 	if state.installed then return end
 	state.installed = true
+	Wrap("HandleSecretSpawns", function(base, ...)
+		local r = { base(...) }
+		if IsHost() and InRunRoom() and GuestCount() > 0 then
+			local ok, err = pcall(HostDoorsEarly)
+			if not ok then log("host: DoorsEarly failed: %s", tostring(err)) end
+		end
+		return table.unpack(r)
+	end)
 	Wrap("DoUnlockRoomExits", function(base, run, room, ...)
 		local r = { base(run, room, ...) }
 		if IsHost() and InRunRoom() and GuestCount() > 0 then
@@ -903,6 +1031,28 @@ local function Install()
 		if currentRun and currentRun.CurrentRoom then currentRun.CurrentRoom.HadesOnlineLeft = true end
 		return base(currentRun, door, ...)
 	end)
+	-- 0.6.20: the party's room reward (see OnRoomReward)
+	Wrap("PurchaseConsumableItem", function(base, run, item, args, ...)
+		if type(item) == "table" and item.HadesOnlineParty and not IsHost() then
+			if not item.HadesOnlineGrabbed and item.HadesOnlineParty == state.map then
+				item.HadesOnlineGrabbed = true
+				Send("RewardGrab", { map = state.map, rt = item.Name }, true)
+				log("guest: this PC's hero takes the party's room reward %s: asked the host", tostring(item.Name))
+				pcall(ConsumableUsedPresentation, run, item, args)
+				pcall(Destroy, { Id = item.ObjectId })
+			end
+			return
+		end
+		local pr = state.partyReward
+		local mine = pr and not pr.taken and pr.map == state.map and type(item) == "table" and item.Name == pr.rt and IsHost()
+			and ActivatedObjects and ActivatedObjects[item.ObjectId] == item
+		if mine then
+			pr.taken = true
+			Send("RewardGone", { map = state.map, rt = pr.rt, by = pr.by or (Session().localPlayerId or 1) }, true)
+			log("host: the party's room reward %s was taken (by player %s): the guests' copies go", tostring(pr.rt), tostring(pr.by or 1))
+		end
+		return base(run, item, args, ...)
+	end)
 	Wrap("SpawnRoomReward", function(base, eventSource, args, ...)
 		if IsHost() and InRunRoom() and GuestCount() > 0 then
 			local room = CurrentRun and CurrentRun.CurrentRoom
@@ -921,8 +1071,9 @@ local function Install()
 					state.rewardWait = { map = state.map, taken = {}, who = who, at = OnlineTimeMs() }
 				end
 				Send("RoomReward", { rt = rt, loot = room.ForceLootName, map = state.map }, true)
+				state.partyReward = (not PER_PLAYER[rt] and ConsumableData and ConsumableData[rt] and type(ConsumableData[rt].AddResources) == "table") and { map = state.map, rt = rt } or nil
 				log("host: RoomReward %s%s sent (%s)", tostring(rt), room.ForceLootName and ("/" .. room.ForceLootName) or "",
-					PER_PLAYER[rt] and "every player gets their own" or "the host's alone")
+					PER_PLAYER[rt] and "every player gets their own" or (state.partyReward and "the party's: a copy on every floor" or "the host's alone"))
 			end
 		end
 		return base(eventSource, args, ...)
@@ -1106,6 +1257,9 @@ function SyncParty.Init(syncRoom, syncHero)
 		end
 	end
 	Online.Handlers.DoorsOpen = OnDoorsOpen
+	Online.Handlers.DoorsEarly = OnDoorsEarly
+	Online.Handlers.RewardGrab = OnRewardGrab
+	Online.Handlers.RewardGone = OnRewardGone
 	Online.Handlers.DoorVote = OnDoorVote
 	Online.Handlers.DoorVotes = OnDoorVotes
 	Online.Handlers.DoorChosen = OnDoorChosen
@@ -1144,6 +1298,7 @@ function SyncParty.Init(syncRoom, syncHero)
 				state.panel = nil -- the screen obstacles went with the old map
 				state.doors, state.votes, state.chosen, state.leaving, state.applied, state.myVote = nil, {}, nil, false, false, nil
 				state.localToHost, state.hostToLocal = {}, {}
+				state.partyItems, state.partyReward, state.runtimeDoors = nil, nil, nil
 				state.firstVoteAt, state.warned, state.acked = nil, false, nil
 				local pt = state.pendingText
 				if pt and pt.map == state.map then

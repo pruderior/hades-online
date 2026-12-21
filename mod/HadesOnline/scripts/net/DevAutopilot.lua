@@ -446,7 +446,21 @@ local function RunRoom(gen, map)
 				-- option); other rewards (resources) are removed; the exits open once all are gone
 				local names, taking = {}, 0
 				for id, obj in pairs(ActivatedObjects or {}) do
-					if obj and type(obj.Name) == "string" and LootData and LootData[obj.Name] and not obj.HadesOnlineDevOpened then
+					local pr = PartyModule.state.partyReward
+					local partyWho = pilot and pilot:match("party=(%a+)")
+					if obj and partyWho and pr and pr.map == map and obj.Name == pr.rt and not obj.HadesOnlineDevOpened then
+						-- (0.6.20 party=: the party's reward is taken, by the host's hero or left for the guest's)
+						obj.HadesOnlineDevOpened = true
+						if partyWho == "host" then
+							thread(function()
+								wait(1.5)
+								local ok, err = pcall(PurchaseConsumableItem, CurrentRun, obj, { AttachedTable = obj })
+								log("%s: party=host: this PC's hero takes the party's %s: %s", map, tostring(obj.Name), ok and "ok" or tostring(err))
+							end)
+						else
+							log("%s: party=%s: the party's %s is left on the floor for the guest", map, partyWho, tostring(obj.Name))
+						end
+					elseif obj and type(obj.Name) == "string" and LootData and LootData[obj.Name] and not obj.HadesOnlineDevOpened then
 						taking = taking + 1
 						AutoTakeLoot(obj, "host", map)
 					elseif obj and not obj.HadesOnlineDevOpened then
@@ -568,6 +582,11 @@ local function RunRoom(gen, map)
 					local jumpRoom = CreateRoom(RoomData[P.jump])
 					-- 0.6.19 trove=: that room gets an Infernal Trove (the game's own ForceChallengeSwitch)
 					if pilot and pilot:find("trove=", 1, true) then jumpRoom.ForceChallengeSwitch = true end
+					if pilot and pilot:find("fish=", 1, true) then jumpRoom.ForceFishing = true end
+					-- 0.6.20 "gate": that room gets a Chaos gate; "reward=<type>": its reward is of that type
+					if pilot and pilot:find("gate", 1, true) then jumpRoom.ForceSecretDoor = true end
+					local rw = pilot and pilot:match("reward=(%a+)")
+					if rw then jumpRoom.ChosenRewardType, jumpRoom.ForceLootName = rw, nil end
 					-- ("trovetype=Money|Health|Darkness|Gem": only troves of that kind are in the game's list from here on)
 					local kind = pilot and pilot:match("trovetype=(%a+)")
 					if kind and EncounterSets and EncounterSets.ChallengeOptions then
@@ -847,6 +866,69 @@ local function OnMap(map)
 					end
 				end
 			end
+		end)
+	end
+	-- 0.6.20: "party=host|guest" (autopilot text) and "party=1" (devdown text of the guest that takes it): the room's
+	-- reward of the party (Darkness, gems, ...) is taken by that PC's hero, through the game's use of a consumable.
+	if Online.Session.role == "guest" and down and down:find("party=1", 1, true) and IsRunRoom(map) then
+		thread(function()
+			local t = 0
+			while Current(gen) and t < 280 do
+				wait(0.5)
+				t = t + 0.5
+				for _, item in pairs(PartyModule.state.partyItems or {}) do
+					if item.HadesOnlineParty == map and not item.HadesOnlineGrabbed and not item.HadesOnlineDevOpened then
+						item.HadesOnlineDevOpened = true
+						wait(2)
+						local ok, err = pcall(PurchaseConsumableItem, CurrentRun, item, { AttachedTable = item })
+						log("%s: party=1: this PC's hero takes the party's %s: %s", map, tostring(item.Name), ok and "ok" or tostring(err))
+					end
+				end
+			end
+		end)
+	end
+	-- 0.6.20: "fish=host|guest" (autopilot text; with jump=: that room gets a fishing spot) and "fish=1" (devdown text
+	-- of the guest that fishes): 2 s after the exits open that PC's hero casts at the room's spot (the game's
+	-- StartFishing) and pulls when the game says the bite is good. The door vote waits for it.
+	local fishWho = pilot and pilot:match("fish=(%a+)")
+	if IsRunRoom(map) and ((fishWho == "host" and P.jump == map and Online.Session.role == "host")
+		or (down and down:find("fish=1", 1, true) and Online.Session.role == "guest")) then
+		npcBusy = true
+		thread(function()
+			local t, open = 0, nil
+			while Current(gen) and t < 200 do
+				wait(0.5)
+				t = t + 0.5
+				local room = CurrentRun and CurrentRun.CurrentRoom
+				if room and room.ExitsUnlocked then
+					open = open or t
+					local id = room.FishingPointId
+					local okU, usable = pcall(IsUseable, { Id = id })
+					if id and okU and usable and not room.CompletedFishing then
+						wait(2)
+						log("%s: fish=: this PC's hero casts at the fishing spot %s", map, tostring(id))
+						CurrentRun.Hero.FishingStarted = true
+						thread(StartFishing, id)
+						for _ = 1, 100 do
+							wait(0.1)
+							local st = CurrentRun.Hero.FishingState
+							if st == "Good" or st == "Perfect" then
+								log("%s: fish=: the bite is %s: pulled", map, st)
+								notifyExistingWaiters("FishingInput")
+								break
+							end
+						end
+						wait(6)
+						log("%s: fish=: done (room's fishing completed %s, fish of this run here: %s)", map, tostring(room.CompletedFishing),
+							tostring(CurrentRun.CaughtFish and TableLength(CurrentRun.CaughtFish)))
+						break
+					elseif t - open > 8 then
+						log("%s: fish=: no usable fishing spot here (id %s, completed %s)", map, tostring(id), tostring(room.CompletedFishing))
+						break
+					end
+				end
+			end
+			npcBusy = false
 		end)
 	end
 	-- 0.6.19: "npc=<function>" (autopilot text: the host's hero; devdown text: that guest's hero): 4 s into a story
@@ -1335,6 +1417,20 @@ end
 
 function Dev.Init()
 	if not pilot and not down then return false end
+	-- 0.6.20 "goldurn" (autopilot text): the host's game makes every urn it may a valuable one (the game's own
+	-- chance multiplier of a mutator, for the length of its HandleBreakableSwap)
+	if pilot and pilot:find("goldurn", 1, true) then
+		Online.Deferred.WhenDefined("dev goldurn", { "HandleBreakableSwap" }, function()
+			local base = HandleBreakableSwap
+			HandleBreakableSwap = function(room, ...)
+				if Online.Session.role ~= "host" or not (GameState and GameState.ActiveMutators) then return base(room, ...) end
+				GameState.ActiveMutators.HadesOnlineDev = { BreakableChanceMultiplier = 1000 }
+				local ok, err = pcall(base, room, ...)
+				GameState.ActiveMutators.HadesOnlineDev = nil
+				log("goldurn: this room's urns rolled with the chance x1000: %s", ok and "ok" or tostring(err))
+			end
+		end)
+	end
 	Online.Deferred.WhenDefined("dev autopilot", { "OnAnyLoad" }, function()
 		OnAnyLoad { function(triggerArgs) OnMap(triggerArgs and triggerArgs.name) end }
 	end)

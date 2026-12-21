@@ -1,7 +1,7 @@
 # Hades Online
 
 Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290): up to
-4 players, the host makes a room, friends join through Steam. Current version: **0.6.19**
+4 players, the host makes a room, friends join through Steam. Current version: **0.6.20**
 (prerelease). Design: [docs/DESIGN.md](docs/DESIGN.md).
 
 [中文](#中文) · [English](#english)
@@ -11,7 +11,7 @@ Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290):
 ## 中文
 
 Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他人通过 Steam 好友加入。当前版本
-**0.6.19**（预发布）。
+**0.6.20**（预发布）。
 
 ### 能做什么
 
@@ -39,6 +39,7 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
 - **地狱宝库**：所有人看到同一个宝箱，任何人都可以启动（钥匙从主机存档扣）和开箱；警报、倒计时面板和不断减少的奖励数值所有人一致。金币和生命每人一份；黑暗和宝石进主机存档，所有人的计数一起涨。
 - **剧情角色**（西西弗斯、欧律狄刻、帕特罗克洛斯、石头）：每个玩家各自对话、各拿一份礼物，其他人会看到一行「谁拿了什么」。客机向西西弗斯要的黑暗进主机存档。送蜜露只有主机可以（存档是主机的）；石头例外，客机可以送，蜜露从主机存档扣。
 - **Boss 阶段**：Boss 换阶段无敌时，客机也看得到护罩和「被挡下」的效果；阿勒克托的怒气条和狂暴、忒修斯和弥诺陶洛斯的狂暴、忒修斯战车损毁后下车和呼唤神力、九头蛇最后阶段的断颈、卡戎的掩体柱，每台电脑上都会发生。
+- **同一个房间里的小东西**（0.6.20）：混沌门和厄瑞玻斯门从进房间起所有人都看得到（之前客机要等出口打开）；黑暗、宝石、钥匙、蜜露、Boss 奖励这类全队共享的房间奖励，每个人地上都有一份，谁先捡就算全队捡到；哪些瓶子是值钱的金瓶、瓶子的外观，所有人一致；钓鱼点所有人都有，谁先下竿这个房间的鱼归谁，客机钓到的鱼记进主机存档；其他玩家打出的伤害数字也看得到；通关时间和「限时」契约的倒计时以主机为准；阿斯忒里俄斯（小 Boss）提前离场时，客机不再误播「击败 Boss」的演出。
 - **信物伙伴**（墨纪拉、塔纳托斯、阿喀琉斯和帕特罗克洛斯、西西弗斯、骷髅、杜莎）：谁召唤，所有人都看得到；召唤出来的骷髅和杜莎是全队共用的一个，它们的伤害和石化对所有人的敌人生效。客机的伙伴伤害现在也算数。
 - **卡戎的禁品**：商店里有没有那个袋子由主机决定，所有人看到的是同一个；任何一个人拿了，全队一起进卡戎战。打赢后主机捡起会员卡，所有人都得到折扣。
 - **祝福自带的额外伤害**（连锁闪电、剑气、反击、范围虚弱等）：客机打出来的现在也算到敌人身上（之前只有主机的算）。
@@ -104,7 +105,7 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
 ## English
 
 Online co-op for Hades, up to 4 players: the host makes a room, friends join through Steam.
-Current version **0.6.19** (prerelease).
+Current version **0.6.20** (prerelease).
 
 ### What it does
 
@@ -139,6 +140,7 @@ Current version **0.6.19** (prerelease).
 - **Infernal Trove**: everybody sees the same chest; any player can start it (the host's save pays the key) and open it; the alarm, the timer panel and the falling reward show for everybody. Obols and health are one share per player; Darkness and gems go to the host's save and everybody's counter.
 - **Story characters** (Sisyphus, Eurydice, Patroclus, Bouldy): each player talks to them and takes their own gift; the others see one line saying who took what. Darkness a guest takes from Sisyphus goes to the host's save. Giving nectar is the host's alone (the save is the host's); Bouldy is the exception, the host's save pays.
 - **Boss stages**: while a boss is invulnerable during a stage change, guests see the bubble and the "blocked" effect; Alecto's rage meter and rage, Theseus' and Asterius' rage, Theseus leaving his broken chariot and calling a god, the Hydra's neck in its last stage and Charon's cover pillars happen on every PC.
+- **The small things of a room** (0.6.20): the Chaos gate and the Erebus gate show for everybody from the room's start (before, a guest saw them only once the exits opened); a room reward that is the party's (Darkness, gems, a key, nectar, a boss's reward) lies on every player's floor, and whoever takes theirs first takes it for the party; which urns are the valuable golden ones, and every urn's look, are the same for everybody; the fishing spot stands for everybody, the first to cast takes the room's catch, and a guest's fish is recorded in the host's save; other players' damage numbers show; the run time and the Tight Deadline countdown are the host's; when Asterius (the mini-boss) walks out early, guests no longer see the boss-defeat presentation.
   everybody: they go off at the same moment for all, whoever steps on them; a mine or cube blows up on every screen.
 - **Keepsake companions** (Megaera, Thanatos, Achilles and Patroclus, Sisyphus, Skelly, Dusa): whoever calls one,
   everybody sees it; a summoned Skelly or Dusa is one unit for the whole party. A guest's companion now deals damage.

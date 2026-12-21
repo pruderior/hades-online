@@ -36,6 +36,7 @@ local state = {
 	secrets = nil,   -- host: what it sent for this map; guest: what it got
 	reactions = nil, -- ["SwapData|Animation"] = the ObstacleData reaction
 	guestGain = {},  -- host: [player] = the map in which its Darkness from Sisyphus was added
+	fishGot = {},    -- host: [player] = the map in which its catch was recorded
 	counts = {},
 }
 SyncWorld.state = state
@@ -86,11 +87,12 @@ local function HostSendSecrets(why, peer)
 		local shop = room[s.key]
 		if type(shop) == "table" and shop.ObjectId then d[s.id] = shop.ObjectId end
 	end
+	if room.FishingPointId then d.fish = room.FishingPointId end -- (0.6.20)
 	state.secrets = d
-	if not d.well and not d.sell then return end
+	if not d.well and not d.sell and not d.fish then return end
 	Session():Send("RoomSecrets", d, true, peer)
-	log("host: %s: Charon's well %s, purging pool %s (sent to the guests, %s): each player gets their own", tostring(state.map),
-		tostring(d.well or "-"), tostring(d.sell or "-"), why)
+	log("host: %s: Charon's well %s, purging pool %s, fishing spot %s (sent to the guests, %s)", tostring(state.map),
+		tostring(d.well or "-"), tostring(d.sell or "-"), tostring(d.fish or "-"), why)
 end
 
 local function GuestMakeShops(d)
@@ -127,6 +129,15 @@ local function GuestMakeShops(d)
 			log("guest: %s: this PC's own %s on object %s: %s%s", tostring(state.map), s.key, tostring(id), ok and "made" or tostring(err),
 				ok and room.ExitsUnlocked and " (open)" or "")
 		end
+	end
+	-- 0.6.20: the room's fishing spot (the host's pick), on this PC too
+	if d.fish and room.FishingPointId ~= d.fish and not room.CompletedFishing then
+		local ok, err = pcall(function()
+			room.ForceFishing, room.FishingPointId = true, d.fish
+			Activate({ Id = d.fish })
+			if room.ExitsUnlocked then thread(FishingPointAvailablePresentation, room) end
+		end)
+		log("guest: %s: the room's fishing spot %s stands here too: %s", tostring(state.map), tostring(d.fish), ok and "ok" or tostring(err))
 	end
 end
 
@@ -196,8 +207,9 @@ local function OnHeroBreak(d, session)
 		local e = ActiveEnemies and ActiveEnemies[d.id]
 		if state.broken[d.id] or not IsBreakable(e) or e.IsDead then return end
 		state.broken[d.id] = true
-		-- no coins or food here: the breaker's are everybody's (HeroMoney)
-		e.MoneyDropOnDeath, e.HealDropOnDeath = nil, nil
+		-- no coins here: the breaker's are everybody's (HeroMoney). 0.6.20: the food of a healing urn (Asphodel)
+		-- does drop here: it lay on the breaker's floor only, where no other player could take it; one per player now
+		e.MoneyDropOnDeath = nil
 		thread(function()
 			local ok, err = pcall(Kill, e, {})
 			if not ok then log("urn %s broken by player %s: Kill failed: %s", tostring(d.id), tostring(d.p), tostring(err)) end
@@ -388,6 +400,104 @@ local function StoreNames(options)
 	return table.concat(names, ",")
 end
 
+---------------------------------------------------------------- urn looks, valuable urns, the fishing spot (0.6.20)
+
+-- Which urn has which look and which ones are the valuable (golden) ones was rolled by every PC for itself (the
+-- game's RandomizeBreakables and HandleBreakableSwap run in each PC's room start): a guest saw a golden urn where
+-- the host had a plain one. The host's roll is the room's: it sends every urn's look and the valuable ones
+-- ("Urns"); a guest does not roll valuable urns itself and sets the host's.
+local function HostSendUrns(map)
+	local room = CurrentRun and CurrentRun.CurrentRoom
+	if not room or not IsHost() or not InRunRoom() or state.map ~= map then return end
+	local states, list, gold = room.ObjectStates or {}, {}, 0
+	for id, e in pairs(ActiveEnemies or {}) do
+		local st = states[id]
+		if IsBreakable(e) and not e.IsDead and type(st) == "table" and type(st.Animation) == "string" then
+			local v = st.MoneyDropOnDeath ~= nil and e.ValueOptions ~= nil
+			if v then gold = gold + 1 end
+			list[#list + 1] = { i = id, a = st.Animation, f = st.FlipHorizontal and 1 or nil, v = v and 1 or nil }
+		end
+	end
+	if #list == 0 then return end
+	if Send("Urns", { map = map, u = list }) then
+		log("host: %s: the looks of %d urn(s) sent to the guests, %d of them valuable", tostring(map), #list, gold)
+	end
+end
+
+local function OnUrns(d, session)
+	if session.role ~= "guest" or d.p ~= 1 or type(d.map) ~= "string" or type(d.u) ~= "table" then return end
+	thread(function()
+		local waited = 0
+		while (state.map ~= d.map or not (CurrentRun and CurrentRun.CurrentRoom) or (SyncRoom.state and SyncRoom.state.following))
+			and waited < 60 do
+			wait(0.25)
+			waited = waited + 0.25
+		end
+		if state.map ~= d.map or not IsGuest() then return end
+		wait(0.5) -- after the room's own start (its own roll of the looks)
+		if state.map ~= d.map then return end
+		local room = CurrentRun.CurrentRoom
+		local set, gold, bad = 0, 0, 0
+		for _, u in ipairs(d.u) do
+			local e = type(u) == "table" and ActiveEnemies and ActiveEnemies[u.i]
+			if IsBreakable(e) and not e.IsDead and not state.broken[u.i] and type(u.a) == "string" then
+				local ok = pcall(function()
+					local own = room.ObjectStates and room.ObjectStates[u.i] or {}
+					local opt
+					if u.v then
+						for _, o in ipairs(e.ValueOptions or {}) do
+							if o.Animation == u.a then opt = o end
+						end
+					end
+					if opt then
+						SetAnimation({ DestinationId = u.i, Name = u.a, OffsetY = opt.OffsetY or 0 })
+						e.MoneyDropOnDeath = opt.MoneyDropOnDeath
+						if opt.DataOverrides then OverwriteTableKeys(e, opt.DataOverrides) end
+						gold = gold + 1
+					elseif own.Animation ~= u.a then
+						SetAnimation({ DestinationId = u.i, Name = u.a })
+					end
+					if (own.FlipHorizontal and true or false) ~= (u.f == 1) then FlipHorizontal({ Id = u.i }) end
+					RecordObjectState(room, u.i, "Animation", u.a)
+					RecordObjectState(room, u.i, "FlipHorizontal", u.f == 1 or nil)
+				end)
+				if ok then set = set + 1 else bad = bad + 1 end
+			end
+		end
+		log("guest: %s: the host's urn looks set here: %d of %d (%d valuable, %d failed)", tostring(d.map), set, #d.u, gold, bad)
+	end)
+end
+
+-- The fishing spot: the host's game picks it (HandleSecretSpawns); it comes with "RoomSecrets" and stands on every
+-- PC. One catch per room: the first player to cast takes it (the spot goes for the others, "HeroFish" start); a
+-- guest's catch is recorded in the host's save ("HeroFish" catch).
+local function OnHeroFish(d, session)
+	if d.p == Me() or d.map ~= state.map or not InRunRoom() then return end
+	if session.role == "guest" and not IsGuest() then return end
+	local name = Online.PlayerName(d.p) or ("Player " .. tostring(d.p))
+	local room = CurrentRun and CurrentRun.CurrentRoom
+	if d.k == "start" then
+		local id = room and room.FishingPointId
+		if id and not room.CompletedFishing and not (CurrentRun.Hero and CurrentRun.Hero.FishingStarted) then
+			room.CompletedFishing = true
+			pcall(UseableOff, { Id = id })
+			pcall(Destroy, { Id = id })
+		end
+		pcall(SyncRoom.ShowText, string.format("%s is fishing", tostring(name)), 4000)
+		log("player %s fishes at this room's spot: gone here", tostring(d.p))
+	elseif d.k == "catch" and type(d.f) == "string" then
+		if session.role == "host" and FishingData and FishingData.FishValues and FishingData.FishValues[d.f]
+			and state.fishGot[d.p] ~= state.map then
+			state.fishGot[d.p] = state.map
+			state.fishRelay = true
+			local ok, err = pcall(RecordFish, d.f)
+			state.fishRelay = false
+			log("host: player %s caught %s: recorded in the host's save (%s)", tostring(d.p), d.f, ok and "ok" or tostring(err))
+		end
+		pcall(SyncRoom.ShowText, string.format("%s caught a fish", tostring(name)), 4000)
+	end
+end
+
 ---------------------------------------------------------------- story characters (0.6.19)
 
 -- Sisyphus, Eurydice and Patroclus (and Bouldy) stand on every PC: each player talks to them on their own PC and
@@ -465,8 +575,45 @@ local function Install()
 		if IsHost() then
 			local ok, err = pcall(HostSendSecrets, "room start")
 			if not ok then log("host: RoomSecrets failed: %s", tostring(err)) end
+			-- 0.6.20: the urns' looks, once the game's room start has rolled the valuable ones (right after this)
+			local map = state.map
+			thread(function()
+				wait(0.2)
+				local okU, errU = pcall(HostSendUrns, map)
+				if not okU then log("host: Urns failed: %s", tostring(errU)) end
+			end)
 		end
 		return table.unpack(r)
+	end)
+	-- 0.6.20: a guest does not roll valuable urns itself (the host's come with "Urns")
+	Wrap("HandleBreakableSwap", function(base, ...)
+		if IsGuest() and InRunRoom() then return end
+		return base(...)
+	end)
+	-- 0.6.20: the fishing spot
+	Wrap("StartFishing", function(base, fishingPointId, ...)
+		if Connected() and InRunRoom() then
+			Send("HeroFish", { map = state.map, k = "start" })
+			log("this PC's hero fishes at the room's spot %s: it goes for the other players", tostring(fishingPointId))
+		end
+		return base(fishingPointId, ...)
+	end)
+	Wrap("RecordFish", function(base, fishName, ...)
+		local r = { base(fishName, ...) }
+		if not state.fishRelay and Connected() and InRunRoom() and type(fishName) == "string" then
+			Send("HeroFish", { map = state.map, k = "catch", f = fishName })
+			log("this PC's hero caught %s: %s", fishName, IsHost() and "in the host's save" or "sent to the host's save")
+		end
+		return table.unpack(r)
+	end)
+	-- 0.6.20: a guest's clocks run while the host's do (see OnRunClock)
+	Wrap("UpdateTimers", function(base, elapsed, ...)
+		local c = state.clock
+		if c and CurrentRun and CurrentRun.Hero and OnlineTimeMs() - c.at < 3000 and IsGuest() and InRunRoom() then
+			if not CurrentRun.Hero.IsDead then SyncWorld.GuestTimers(elapsed) end
+			return
+		end
+		return base(elapsed, ...)
 	end)
 	Wrap("AddMoney", function(base, amount, source, ...)
 		local r = { base(amount, source, ...) }
@@ -489,7 +636,7 @@ local function Install()
 				Count("urnSent")
 			else
 				-- a guest's copy broken by something else (an enemy's attack played here): the host's copy has the coins
-				victim.MoneyDropOnDeath, victim.HealDropOnDeath = nil, nil
+				victim.MoneyDropOnDeath = nil -- (0.6.20: the food of a healing urn does drop: one per player)
 				Count("urnLocalNoCoins")
 			end
 		end
@@ -676,9 +823,70 @@ local function Install()
 	log("installed: wells and pools per player, shared floor obols, urns and pillars, resource gains, companions, Charon's bag")
 end
 
+---------------------------------------------------------------- the run's clocks (0.6.20)
+
+-- The run's time and the Tight Deadline countdown ran on every PC by itself (each game stops them for its own
+-- blocks: a menu, a dialogue, a boss's intro; a guest's often did not run at all), so the countdown of one player
+-- could be far from another's. The host's are the party's: it sends them twice a second with whether they run; a
+-- guest's clocks run exactly while the host's do and are set to the host's when off (the penalty at 0 stays each
+-- player's own hero's).
+local CLOCK_MS = 500
+
+local function OnRunClock(d, session)
+	if session.role ~= "guest" or d.p ~= 1 or not IsGuest() or not InRunRoom() or not CurrentRun then return end
+	state.clock = { at = OnlineTimeMs(), run = d.run == 1, brun = d.brun == 1 }
+	local off = 0
+	if type(d.g) == "number" and type(CurrentRun.GameplayTime) == "number" and math.abs(CurrentRun.GameplayTime - d.g) > 0.3 then
+		off = math.max(off, math.abs(CurrentRun.GameplayTime - d.g))
+		CurrentRun.GameplayTime = d.g
+	end
+	if type(d.b) == "number" and type(CurrentRun.BiomeTime) == "number" and math.abs(CurrentRun.BiomeTime - d.b) > 0.3 then
+		off = math.max(off, math.abs(CurrentRun.BiomeTime - d.b))
+		CurrentRun.BiomeTime = d.b
+	end
+	if d.act ~= nil then CurrentRun.ActiveBiomeTimer = d.act == 1 end
+	if off > 0 and (Count("clockSet") <= 5 or off > 5) then
+		log("guest: the run's clocks set to the host's (run time %s, countdown %s; this PC's was off by %.1f s; set %d time(s))",
+			tostring(d.g), tostring(d.b), off, state.counts and state.counts.clockSet or 0)
+	end
+end
+
+-- guest: the game's own clock update, driven by the host's "runs / stands"
+function SyncWorld.GuestTimers(elapsed)
+	local c = state.clock
+	if not c.run or type(elapsed) ~= "number" or type(CurrentRun.GameplayTime) ~= "number" then return end
+	CurrentRun.GameplayTime = CurrentRun.GameplayTime + elapsed
+	if c.brun and CurrentRun.ActiveBiomeTimer and type(CurrentRun.BiomeTime) == "number" then
+		CurrentRun.BiomeTime = CurrentRun.BiomeTime - elapsed
+		if CurrentRun.BiomeTime <= 30 and (CurrentRun.BiomeTime + elapsed) > 30 then
+			BiomeTimerAboutToExpirePresentation()
+		elseif CurrentRun.BiomeTime <= 0 and (CurrentRun.BiomeTime + elapsed) > 0 then
+			BiomeTimerExpiredPresentation()
+		end
+	end
+end
+
+function SyncWorld.Tick()
+	if not IsHost() or not InRunRoom() or not CurrentRun or type(CurrentRun.GameplayTime) ~= "number" then return end
+	local now = OnlineTimeMs()
+	if now - (state.clockAt or 0) < CLOCK_MS then return end
+	state.clockAt = now
+	local run = IsEmpty(CurrentRun.BlockTimerFlags or {}) and not (CurrentRun.Hero and CurrentRun.Hero.IsDead)
+	local okP, paused = pcall(IsBiomeTimerPaused)
+	local ok = Session():Send("RunClock", { g = math.floor(CurrentRun.GameplayTime * 10 + 0.5) / 10,
+		b = type(CurrentRun.BiomeTime) == "number" and math.floor(CurrentRun.BiomeTime * 10 + 0.5) / 10 or nil,
+		act = CurrentRun.ActiveBiomeTimer and 1 or 0, run = run and 1 or 0,
+		brun = (CurrentRun.ActiveBiomeTimer and not (okP and paused)) and 1 or 0 }, false)
+	if ok and Count("clockSent") == 1 then log("host: the run's clocks go to the guests every %d ms", CLOCK_MS) end
+end
+
 function SyncWorld.Init(syncRoom)
 	SyncRoom = syncRoom
+	Online.Handlers.RunClock = OnRunClock
+	Online.Ticker.Add("world", SyncWorld.Tick)
 	Online.Handlers.RoomSecrets = OnRoomSecrets
+	Online.Handlers.Urns = OnUrns
+	Online.Handlers.HeroFish = OnHeroFish
 	Online.Handlers.HeroMoney = OnHeroMoney
 	Online.Handlers.HeroBreak = OnHeroBreak
 	Online.Handlers.ResGain = OnResGain

@@ -204,8 +204,8 @@ local function RoomSummary(why)
 			C("fireSent", true), C("animSent", true), C("snapSent", true), state.snapBytes:Text(), C("hitApplied", true),
 			C("hitRefused", true), C("hitUnknown", true), C("puppetHit", true), #left,
 			#left > 0 and (" [" .. table.concat(left, ",") .. "]") or "")
-		log("ROOM host serial %d: attack warnings sent %d; invulnerability changes sent %d, boss effects sent %d", state.serial, C("warnSent", true),
-			C("invSent", true), C("fxSent", true))
+		log("ROOM host serial %d: attack warnings sent %d; invulnerability changes sent %d, boss effects sent %d, damage numbers sent %d", state.serial, C("warnSent", true),
+			C("invSent", true), C("fxSent", true), C("dmgSent", true))
 	else
 		local left = {}
 		for n, m in pairs(state.mirrors) do left[#left + 1] = string.format("%d:%s", n, tostring(m.e.Name)) end
@@ -221,10 +221,10 @@ local function RoomSummary(why)
 			C("mirrorHitIgnored", true), C("moveCmd", true), C("nudge", true), C("teleportFar", true), #left,
 			#left > 0 and (" [" .. table.concat(left, ",") .. "]") or "")
 		log("ROOM guest serial %d: attack warnings played %d (failed %d); this PC's hero's kills %d (on-kill effects fired %d); "
-			.. "death weapons fired %d; invulnerability changes applied %d (hits blocked here %d), boss effects played %d (failed %d)",
+			.. "death weapons fired %d; invulnerability changes applied %d (hits blocked here %d), boss effects played %d (failed %d); other players' damage numbers shown %d",
 			state.serial, C("warnPlayed", true), C("warnFailed", true), C("ownKill", true),
 			C("ownKillEffect", true), C("mirrorDeathWeapon", true), C("invApplied", true), C("mirrorHostInv", true),
-			C("fxPlayed", true), C("fxFailed", true))
+			C("fxPlayed", true), C("fxFailed", true), C("dmgShown", true))
 	end
 	local pe = {}
 	for k, v in pairs(state.puppetEffects or {}) do pe[#pe + 1] = k .. " x" .. v end
@@ -314,7 +314,10 @@ local function HostDeath(n, e, gone, triggerArgs)
 		if ok and type(w) == "string" and w ~= "" then dw = w end
 	end
 	if Send("EnemyDeath", { n = n, x = x, y = y, g = gone and 1 or nil, t = Now(), fz = (e.FuseActivated and not gone) and 1 or nil,
-			kp = kp, kw = kp and triggerArgs.SourceWeapon or nil, dw = dw }, true) then
+			kp = kp, kw = kp and triggerArgs.SourceWeapon or nil, dw = dw,
+			-- 0.6.20: a silent kill of the game's own (Asterius walking out of his first fights, Charon ending his: the
+			-- unit is only taken away, with no death and no defeat presentation)
+			sl = (not gone and type(triggerArgs) == "table" and triggerArgs.Silent and triggerArgs.SkipOnDeathFunction) and 1 or nil }, true) then
 		Count(gone and "despawnSent" or "deathSent")
 		local by = killer and (killer == CoopPlayers.GetHero(1) and "host hero"
 			or (CoopPlayers.IsPlayerHero(killer) and ("puppet of player " .. tostring(Online.NetIdOfCoop(CoopPlayers.GetPlayerByHero(killer)))))
@@ -905,6 +908,11 @@ local function MirrorDie(n, m, gone, fused, d)
 	end
 	if ActiveEnemies then ActiveEnemies[id] = nil end
 	Count(gone and "mirrorGone" or "mirrorDied")
+	if not gone and d and d.sl == 1 then
+		-- (0.6.20) the host's game took it away silently: no death animation, no boss defeat presentation here
+		log("guest: mirror %d %s was taken away silently on the host (no defeat presentation): removed", n, tostring(e.Name))
+		gone = true
+	end
 	if gone then
 		pcall(Destroy, { Id = id })
 		state.dying[id] = nil
@@ -1560,6 +1568,26 @@ local function OnEnemyVis(d, session)
 end
 
 
+---------------------------------------------------------------- everybody's damage numbers (0.6.20)
+
+-- A guest saw the numbers of its own hits only (its game's Damage on the mirror); what the host's hero, another
+-- guest, a trap or a curse did to the same enemy showed as a falling health bar without a number. The host sends
+-- every number its game shows on an enemy ("EnemyDmg", unreliable); a guest shows it on the mirror with the game's
+-- own DisplayDamageText, except the numbers of its own hits (by = that player: shown here already).
+local function OnEnemyDmg(d, session)
+	if session.role ~= "guest" or d.p ~= 1 or d.r ~= state.serial or not Following() then return end
+	if d.by == Online.LocalPlayerId() or type(d.a) ~= "number" then return end
+	local m = state.mirrors[d.n]
+	if not m or not m.e or m.e.IsDead then return end
+	Count("dmgShown")
+	thread(function()
+		local ok, err = pcall(DisplayDamageText, m.e, { DamageAmount = d.a, IsCrit = d.c and true or nil, SourceProjectile = d.pj,
+			EffectName = d.ef, AttackerId = d.w and 0 or nil, HitVulnerability = d.hv and true or nil,
+			VulnerabilityMultiplier = d.hv and 2 or nil })
+		if not ok and Count("dmgFailed") <= 3 then log("guest: a damage number on mirror %s failed: %s", tostring(d.n), tostring(err)) end
+	end)
+end
+
 ---------------------------------------------------------------- boss stage scripts on guests (0.6.19)
 
 -- A boss's stage scripts run with its AI, on the host only. What they do to the fight besides the attacks did not
@@ -1574,6 +1602,7 @@ end
 --     cover (Charon's pillars: the ids that are up / down now).
 --   * "EnemyAnim" k = "t": StopAnimation on an enemy (e.g. the bubble at the end of a stage change).
 local STAGE_TEXTS = { PoweredUp = true }
+-- (0.6.20) units with a frontal shield (the engine's InvulnerableCoverage in Enemies.sjson; Theseus2 once on foot)
 local RAGE_FNS = { HarpyEnragedPresentation = true, TheseusEnragedPresentation = true, MinotaurEnragedPresentation = true }
 
 local function RageMeter(m)
@@ -1627,6 +1656,7 @@ end
 GUEST_FX.dismount = function(m, d)
 	local e, id = m.e, m.unit
 	SetUnitProperty({ Property = "MoveGraphic", Value = "Theseus_Walk", DestinationId = id })
+	SetLifeProperty({ Property = "InvulnerableCoverage", Value = math.rad(140), DestinationId = id, DataValue = false })
 	SetLifeProperty({ Property = "HitSound", Value = "/SFX/Enemy Sounds/Theseus/EmoteHurt", DestinationId = id })
 	SetThingProperty({ Property = "Graphic", Value = "Theseus_Idle", DestinationId = id })
 	e.Material, e.Dismounted = "Organic", true
@@ -2200,6 +2230,8 @@ local function Install()
 						tostring(victim.HadesOnlineMirror), tostring(victim.Name))
 				end
 			end
+			-- (0.6.20, checked with a shield bearer: a hit into a frontal shield comes from the engine without damage,
+			-- the game's hit code never calls Damage for it: such a hit was never sent to the host)
 			local lifted = not hostInv and type(victim.MaxHealth) == "number" and type(victim.Health) == "number"
 				and ((type(flags) == "table" and next(flags) ~= nil) or (type(pflags) == "table" and next(pflags) ~= nil)
 				or engineInv and true or false)
@@ -2367,6 +2399,26 @@ local function Install()
 			log("host: %s %s: Harpy3MapTransition (the arena shrinks): sent to the guests", tostring(enemy.Name), tostring(n))
 		end
 		return base(enemy, currentRun, ...)
+	end)
+	-- 0.6.20: every damage number the host's game shows on an enemy goes to the guests (see OnEnemyDmg)
+	Wrap("DisplayDamageText", function(base, victim, triggerArgs, ...)
+		local n = type(victim) == "table" and victim.HadesOnlineNet
+		if n and type(triggerArgs) == "table" and IsHost() and GuestCount() > 0 and type(triggerArgs.DamageAmount) == "number"
+			and not victim.SkipDamageText then
+			local by = triggerArgs.HadesOnlineHit
+			local src, me = triggerArgs.AttackerId, CoopPlayers.GetHero(1)
+			-- (the game's "it was the environment" look: not a player's hit, not an enemy's)
+			local wall = not by and src ~= nil and src ~= -1 and not (me and src == me.ObjectId)
+				and not (triggerArgs.AttackerName and EnemyData and EnemyData[triggerArgs.AttackerName])
+			local pj = triggerArgs.SourceProjectile
+			if Send("EnemyDmg", { n = n, a = math.floor(triggerArgs.DamageAmount + 0.5), c = triggerArgs.IsCrit and 1 or nil, by = by,
+				pj = type(pj) == "string" and pj or nil, ef = type(triggerArgs.EffectName) == "string" and triggerArgs.EffectName or nil,
+				w = wall and 1 or nil, hv = (triggerArgs.HitVulnerability and (triggerArgs.VulnerabilityMultiplier or 0) > 1) and 1 or nil },
+				false) then
+				Count("dmgSent")
+			end
+		end
+		return base(victim, triggerArgs, ...)
 	end)
 	-- 0.6.19: what a boss's stage scripts do besides attacks, for the guests ("BossFx", see GUEST_FX)
 	local function HostFx(enemy, d)
@@ -2863,6 +2915,7 @@ function SyncEnemy.Init(syncRoom, syncHero)
 	Online.Handlers.BossPhase = OnBossPhase
 	Online.Handlers.EnemyVis = OnEnemyVis
 	Online.Handlers.EnemyInv = OnEnemyInv
+	Online.Handlers.EnemyDmg = OnEnemyDmg
 	Online.Handlers.BossFx = OnBossFx
 	Online.Ticker.Add("enemy", SyncEnemy.Tick)
 	log("initialised (role %s; snapshots %d Hz, render delay %d ms, move mode %s, teleport above %d)",
