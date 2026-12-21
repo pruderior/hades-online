@@ -709,7 +709,7 @@ function Menu.OpenGameSettings()
 		Color = Color.White, Font = "SpectralSCLightTitling", ShadowBlur = 0, ShadowColor = { 0, 0, 0, 1 },
 		ShadowOffset = { 0, 2 }, Justification = "Center" })
 	for i, key in ipairs(Settings.ORDER) do
-		local b = CreateScreenComponent({ Name = "ButtonDefault", Scale = 1.0, Group = "Combat_Menu", X = 960, Y = 250 + i * 80 })
+		local b = CreateScreenComponent({ Name = "ButtonDefault", Scale = 1.0, Group = "Combat_Menu", X = 960, Y = 250 + i * 72 }) -- 0.6.21: 9 settings
 		SetScaleX({ Id = b.Id, Fraction = 2.2 })
 		b.OnPressedFunctionName = "HadesOnlineSettingPress"
 		b.SettingKey = key

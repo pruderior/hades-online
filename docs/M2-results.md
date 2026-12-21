@@ -667,3 +667,22 @@ nothing of this version was looked at on screen.
 
 Not exercised: the food of an Asphodel healing urn (code only), the Tight Deadline pact itself, a key, nectar or a
 boss's reward as the party's reward, Charon's end of his fight, 3 or 4 players.
+
+## 0.6.21 (2026-12-20)
+
+Two things the user saw in a game on 0.6.20 and one requested setting. Two games on one PC in the background (slot 2,
+muted, bots); for the two screen bugs one window was brought to the front for a few seconds and captured (no input).
+
+| What | Result |
+|---|---|
+| The damage share bars at a room change, before the fix (captures of the host every 0.3 s) | the list fades at "RoomLeave"; the two bar frames (white outline, black inside) stay alone on the screen until the map goes black: the user's report |
+| The same after the fix | no frame in the captures between the leave and the black screen; in the next room the list and both bars are back in place |
+| Region cutscene on a guest (`jump=A_Boss01`, the bots go on to Asphodel) | host "the region cutscene starts (A_PostBoss01): told to the guests"; guest "the host's region cutscene (the Underworld map) starts: played here too", "the region cutscene here: done (8078 ms)", then "follow done: map B_Intro" 0.5 s later; "player list on ... shown again" in B_Intro (the HUD is back); 4 more rooms without an error |
+| "Room rewards: only run growth" (`growth`: the rule on in memory, the settings file untouched), 7 rooms from the start and 5 rooms of Asphodel | host "only run growth: the next rooms' reward store is RunProgress (the game chose MetaProgress)" at every room; the doors offered: Heart, Hammer, Demeter, Pom, Obols, Shop, Zeus, Chaos, Heart, Ares, Pom, Zeus, Obols, Pom, Story. No Darkness, gems, key or nectar (the same start without the rule offered Darkness at the first door) |
+| Errors | 0 "Script Crash" / "attempt to" / "cannot wrap" in every run |
+
+The guest's window was captured through the cutscene: the Underworld map scrolls from Tartarus to Asphodel with the
+pin, as on the host. The Online page shows the ninth setting "Room rewards: all kinds" (one capture in the lobby).
+
+Not run: a trove with the rule on, the rule switched on in the middle of an escape, a click on the setting, the ESC
+settings screen with nine buttons, the cutscene after Asphodel and Elysium, 3 or 4 players.

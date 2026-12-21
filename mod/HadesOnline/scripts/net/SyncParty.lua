@@ -249,6 +249,7 @@ local function NewRow(i)
 	-- 0.6.7: damage: a bar (share of this escape's damage) with total and share on it, room damage and DPS
 	if MeterOn() then
 		row.dBack = CreateScreenObstacle({ Name = "EnemyHealthBar", Group = "Combat_UI", X = barX, Y = y + DMG_DY })
+		row.dX, row.dY = barX, y + DMG_DY
 		row.dFill = CreateScreenObstacle({ Name = "EnemyHealthBarFill", Group = "Combat_UI", X = barX, Y = y + DMG_DY })
 		SetScaleX({ Ids = { row.dBack, row.dFill }, Fraction = BAR_SCALE })
 		SetScaleY({ Ids = { row.dBack, row.dFill }, Fraction = 1.2 })
@@ -297,6 +298,7 @@ local function UpdatePanel()
 				return
 			end
 			rows[i], row = r, r
+			state.panel.hidden = nil -- (a row made while the list is hidden is hidden below too)
 		end
 		local text, color, hpText, fraction, down = PlayerLine(id)
 		if not down then allDown = false end
@@ -354,6 +356,14 @@ local function UpdatePanel()
 			end
 		end
 		pcall(SetAlpha, { Ids = all, Fraction = hide and 0 or 1, Duration = 0.2 })
+		-- 0.6.21: the damage bar's frame (the game's "EnemyHealthBar" art, black inside) ignores its owner's colour
+		-- and alpha (ColorFromOwner = "Ignore"): SetAlpha left it on the screen, alone, in every fade and at every
+		-- map load. It is moved off the screen instead.
+		for _, r in ipairs(rows) do
+			if r.dBack and r.dX then
+				pcall(Teleport, { Id = r.dBack, OffsetX = r.dX, OffsetY = hide and -2000 or r.dY })
+			end
+		end
 		-- 0.6.10: SetAlpha leaves the text boxes on the obstacles: they fade on their own
 		for _, r in ipairs(rows) do
 			for _, k in ipairs({ "name", "vote", "hp", "dText", "stats" }) do

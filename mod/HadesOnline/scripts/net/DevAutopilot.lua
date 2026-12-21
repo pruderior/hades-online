@@ -43,6 +43,7 @@
 local Online = ModRequire "Online.lua"
 local CoopPlayers = ModRequire "../coop/CoopPlayers.lua"
 local PartyModule = ModRequire "SyncParty.lua" -- 0.6.6: loaded once here (ModRequire inside a running thread failed once: "attempt to call a string value")
+local DevSettings = ModRequire "Settings.lua" -- 0.6.21: the "growth" switch
 
 local Dev = {}
 
@@ -1417,6 +1418,16 @@ end
 
 function Dev.Init()
 	if not pilot and not down then return false end
+	-- 0.6.21 "growth" (autopilot text): the rule "Room rewards: only run growth" is on for this test (in memory only:
+	-- the settings file of this PC is not written)
+	if pilot and pilot:find("growth", 1, true) then
+		local baseGet = DevSettings.Get
+		DevSettings.Get = function(key, ...)
+			if key == "growthOnly" then return 1 end
+			return baseGet(key, ...)
+		end
+		log("growth: the rule 'only run growth' is on for this test")
+	end
 	-- 0.6.20 "goldurn" (autopilot text): the host's game makes every urn it may a valuable one (the game's own
 	-- chance multiplier of a mutator, for the length of its HandleBreakableSwap)
 	if pilot and pilot:find("goldurn", 1, true) then

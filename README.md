@@ -1,7 +1,7 @@
 # Hades Online
 
 Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290): up to
-4 players, the host makes a room, friends join through Steam. Current version: **0.6.20**
+4 players, the host makes a room, friends join through Steam. Current version: **0.6.21**
 (prerelease). Design: [docs/DESIGN.md](docs/DESIGN.md).
 
 [中文](#中文) · [English](#english)
@@ -11,7 +11,7 @@ Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290):
 ## 中文
 
 Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他人通过 Steam 好友加入。当前版本
-**0.6.20**（预发布）。
+**0.6.21**（预发布）。
 
 ### 能做什么
 
@@ -71,9 +71,13 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
   （时间和血量可在设置里改）。
 - **多人设置**：游戏中按 ESC → 「Multiplayer settings」，或主菜单 → Online 页面右侧，点一下
   切换数值：敌人血量 / 敌人伤害每多一人加多少、救人按住几秒、救起来多少血、伤害统计开关、
-  玩家描边（正常 / 细 / 粗 / 关，关掉画面更流畅）、DPS 统计秒数、掉线等待时间。规则以主机的为准
+  玩家描边（正常 / 细 / 粗 / 关，关掉画面更流畅）、DPS 统计秒数、掉线等待时间、
+  房间奖励只留局内成长（0.6.21，见下）。规则以主机的为准
   （客机显示主机的设置；伤害统计和描边是每人自己的选择），保存在
   `Saved Games\Hades\HadesOnline\settings.txt`。
+- **只留局内成长的奖励**（0.6.21，设置里的「Room rewards」，默认关，主机的规则）：打开后，房间奖励只会出
+  祝福、石榴、半人马之心、代达罗斯之锤、金币、赫尔墨斯这些让这一局变强的东西，不再出黑暗、宝石、钥匙、蜜露；
+  地狱宝库也只出金币和生命两种。Boss 自己的奖励、商店、钓鱼、混沌门、剧情房间不变。从下一个房间的出口开始生效。
 - **手柄**：键盘鼠标和手柄都能用，和单机一样自动切换。
 - **离开**：任何人可以随时退出；主机退出或回到主菜单时，客机会收到提示并回到主菜单。
 
@@ -105,7 +109,7 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
 ## English
 
 Online co-op for Hades, up to 4 players: the host makes a room, friends join through Steam.
-Current version **0.6.20** (prerelease).
+Current version **0.6.21** (prerelease).
 
 ### What it does
 
@@ -185,10 +189,14 @@ Current version **0.6.20** (prerelease).
   A downed player deals no damage (what it left on the enemies, damage over time and auras, stops too) until it stands up.
 - **Revive**: stand next to a downed player and hold **E** (Interact, also on a pad) for 3 s:
   they stand up with 10 health (time and health are settings).
+- **Only rewards with run growth** (0.6.21, "Room rewards" in the settings, off by default, the host's rule): when
+  on, the rooms offer only what makes this escape stronger (boons, Poms, Centaur Hearts, Daedalus Hammers, obols,
+  Hermes); no Darkness, gems, keys or nectar. An Infernal Trove offers only obols or health. A boss's own reward,
+  shops, fishing, Chaos gates and story rooms stay as they are. It applies from the next room's exits on.
 - **Multiplayer settings**: in a game ESC -> "Multiplayer settings", or main menu -> Online
   page, right column; click to change: enemy health / enemy damage per extra player, revive
   hold time, revive health, damage stats on/off, player outlines (normal / thin / thick / off;
-  off draws smoother), DPS window, the hold for dropped players.
+  off draws smoother), DPS window, the hold for dropped players, room rewards of run growth only (0.6.21, below).
   The host's rules apply (guests see them; damage stats and outlines are each player's own), saved in
   `Saved Games\Hades\HadesOnline\settings.txt`.
 - **Gamepad**: keyboard/mouse and a gamepad both work, switching as in single player.

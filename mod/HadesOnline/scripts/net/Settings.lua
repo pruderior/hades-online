@@ -19,6 +19,8 @@
 --                (each player's own choice; off draws faster)
 --   dpsWindow    seconds the DPS counts (the player list and the bosses' target choice)
 --   reconnectWait seconds the game holds for a player who dropped out or stopped answering (0: never)
+--   growthOnly   1: the rooms offer only rewards that make this escape stronger (boons, Poms, hearts, hammers, obols,
+--                Hermes); no Darkness, gems, keys or nectar as a room's reward or in a trove (0.6.21; SyncRoom.lua)
 --
 
 local Online = ModRequire "Online.lua"
@@ -29,7 +31,8 @@ local function log(fmt, ...)
 	OnlineLog(string.format("[settings] " .. fmt, ...))
 end
 
-local ORDER = { "enemyHealth", "enemyDamage", "reviveHold", "reviveHealth", "damageMeter", "outlines", "dpsWindow", "reconnectWait" }
+local ORDER = { "enemyHealth", "enemyDamage", "reviveHold", "reviveHealth", "damageMeter", "outlines", "dpsWindow", "reconnectWait",
+	"growthOnly" }
 local CHOICES = {
 	enemyHealth = { 0, 25, 50, 75, 100, 150 },
 	enemyDamage = { 0, 10, 25, 50, 100 },
@@ -39,11 +42,12 @@ local CHOICES = {
 	outlines = { 2, 1, 3, 0 },
 	dpsWindow = { 10, 15, 30, 5 },
 	reconnectWait = { 180, 300, 120, 60, 0 },
+	growthOnly = { 0, 1 },
 }
 local DEFAULTS = { enemyHealth = 50, enemyDamage = 0, reviveHold = 3, reviveHealth = 10, damageMeter = 1, outlines = 2, dpsWindow = 10,
-	reconnectWait = 180 }
+	reconnectWait = 180, growthOnly = 0 }
 local SHARED = { enemyHealth = true, enemyDamage = true, reviveHold = true, reviveHealth = true, dpsWindow = true,
-	reconnectWait = true }
+	reconnectWait = true, growthOnly = true }
 
 Settings.ORDER = ORDER
 Settings.local_ = nil   -- this PC's own values
@@ -149,6 +153,9 @@ function Settings.Label(key)
 		return "Player outlines: " .. (({ [1] = "thin", [2] = "normal", [3] = "thick" })[v] or "off (smoother)")
 	end
 	if key == "dpsWindow" then return string.format("DPS: last %d s (bosses chase the top DPS)", v) end
+	if key == "growthOnly" then
+		return v == 1 and "Room rewards: only run growth (no keys/gems)" or "Room rewards: all kinds"
+	end
 	if key == "reconnectWait" then
 		return v > 0 and string.format("Dropped player: game holds up to %d s", v) or "Dropped player: no hold"
 	end

@@ -818,6 +818,8 @@ local function TryFollow()
 	-- UpdateWeaponKits) would run on the next map and stop the Lua update with a script
 	-- crash (seen once: a late joiner followed 0.5 s after its save loaded)
 	if state.mapAt and OnlineTimeMs() - state.mapAt < 2000 then return end
+	-- 0.6.21: not under the region cutscene (at most 15 s)
+	if state.biomeBusy and OnlineTimeMs() - state.biomeBusy < 15000 then return end
 	StartFollow(p.meta, p.run)
 end
 
@@ -867,7 +869,83 @@ local function OnRoomLeave(d, session)
 	SyncRoom.ShowText(TEXT_LEAVING)
 end
 
+-- 0.6.21: the host's rule "Room rewards: only run growth" (Settings growthOnly). The game deals a room's reward
+-- from one of two stores: "RunProgress" (boons, Poms, Centaur Hearts, hammers, obols, Hermes) and "MetaProgress"
+-- (Darkness, gems, keys, nectar: nothing for this escape). With the rule on, the host's game deals from RunProgress
+-- where it would have taken MetaProgress, and a trove (the Infernal Trove's switch) offers only obols or health.
+-- Left as they are: a boss's own reward (its room forces its store), shops, fishing, Chaos, story rooms.
+function SyncRoom.GrowthOnly()
+	return IsHost() and Settings.Get("growthOnly") == 1
+end
+
+local TROVE_GROWTH = { Money = true, Health = true }
+function SyncRoom.GrowthTroves()
+	if type(EncounterSets) ~= "table" or type(EncounterSets.ChallengeOptions) ~= "table" or type(ObstacleData) ~= "table" then return end
+	state.troveAll = state.troveAll or EncounterSets.ChallengeOptions
+	if not SyncRoom.GrowthOnly() then
+		EncounterSets.ChallengeOptions = state.troveAll
+		return
+	end
+	local list = {}
+	for _, name in ipairs(state.troveAll) do
+		local data = ObstacleData[name]
+		if data and TROVE_GROWTH[data.RewardType or "Money"] then list[#list + 1] = name end
+	end
+	if #list > 0 then EncounterSets.ChallengeOptions = list end
+end
+
+-- 0.6.21: the cutscene between two regions (the map of the Underworld with the way climbing to the next region,
+-- the game's DoBiomePresentation in the leave presentation of a boss's reward room) ran on the host only: a guest
+-- stood in the old room for those seconds and then loaded the next map. The host says when its own starts
+-- ("BiomeMap"); a guest plays the game's same presentation (its run is the host's: the same regions), and its
+-- follow to the next map waits until it is over.
+local function OnBiomeMap(d, session)
+	if session.role ~= "guest" or d.p ~= 1 or not Following() or d.map ~= state.map then return end
+	local room = CurrentRun and CurrentRun.CurrentRoom
+	local hero = CurrentRun and CurrentRun.Hero
+	if not (room and room.UseBiomeMap and hero and not hero.IsDead) or state.biomeBusy then return end
+	if type(DoBiomePresentation) ~= "function" then return end
+	state.biomeBusy = OnlineTimeMs()
+	local map = state.map
+	log("guest: the host's region cutscene (the Underworld map) starts: played here too")
+	thread(function()
+		local ok, err = pcall(function()
+			state.biomeHud = true
+			HideCombatUI("HadesOnlineBiome")
+			FullScreenFadeOutAnimation(room.FadeOutAnimation)
+			DoBiomePresentation()
+		end)
+		if state.map == map then
+			log("guest: the region cutscene here: %s (%d ms)", ok and "done" or tostring(err), OnlineTimeMs() - (state.biomeBusy or OnlineTimeMs()))
+		end
+		state.biomeBusy = nil
+		-- the screen is black now, as on the host: the next map follows. If it does not (the host dropped out in these
+		-- seconds), the room comes back.
+		wait(12.0)
+		if state.map == map and state.biomeHud and not state.biomeBusy then
+			state.biomeHud = nil
+			log("guest: no next map 12 s after the region cutscene: the room is shown again")
+			pcall(FullScreenFadeInAnimation)
+			pcall(ShowCombatUI, "HadesOnlineBiome")
+		end
+	end)
+end
+
 local function OnGuestMapLoaded(map)
+	if state.biomeHud then
+		state.biomeHud = nil
+		if type(CombatUI) == "table" and type(CombatUI.Hide) == "table" then CombatUI.Hide.HadesOnlineBiome = nil end
+	end
+	if state.biomeBusy then
+		-- (the map changed under the region cutscene: its screen flag and its objects must not stay)
+		state.biomeBusy = nil
+		pcall(OnScreenClosed, "BiomePresentation")
+		-- (its objects went with the old map: their ids are not destroyed here, a new object may have one of them)
+		if type(ScreenAnchors) == "table" then
+			ScreenAnchors.RunDepthDisplayAnchor, ScreenAnchors.BiomePresentation = nil, nil
+		end
+		log("guest: the region cutscene was still running at the map load: cleaned up")
+	end
 	local f = state.following
 	state.following = nil
 	if f then
@@ -1098,6 +1176,42 @@ local function Install(why)
 			log("host: new escape: run token %s", ok and tostring(rt) or ("FAILED: " .. tostring(rt)))
 		end
 		return run
+	end)
+	-- 0.6.21: the rule "only run growth" (see SyncRoom.GrowthOnly)
+	Wrap("ChooseNextRewardStore", function(base, run, ...)
+		local store = base(run, ...)
+		if store == "MetaProgress" and SyncRoom.GrowthOnly() then
+			store = "RunProgress"
+			if type(run) == "table" then run.NextRewardStoreName = store end
+			log("host: only run growth: the next rooms' reward store is RunProgress (the game chose MetaProgress)")
+		end
+		return store
+	end)
+	Wrap("ChooseRoomReward", function(base, run, room, storeName, ...)
+		if storeName == "MetaProgress" and type(room) == "table" and room.ForcedRewardStore ~= "MetaProgress"
+			and SyncRoom.GrowthOnly() then
+			storeName = "RunProgress"
+			if room.RewardStoreName == "MetaProgress" then room.RewardStoreName = storeName end
+			if type(run) == "table" and run.NextRewardStoreName == "MetaProgress" then run.NextRewardStoreName = storeName end
+			local reward = base(run, room, storeName, ...)
+			log("host: only run growth: room %s gets %s (RunProgress in place of MetaProgress)", tostring(room.Name), tostring(reward))
+			return reward
+		end
+		return base(run, room, storeName, ...)
+	end)
+	Wrap("HandleSecretSpawns", function(base, ...)
+		local ok, err = pcall(SyncRoom.GrowthTroves)
+		if not ok then log("only run growth: troves: %s", tostring(err)) end
+		return base(...)
+	end)
+	-- 0.6.21: the region cutscene (see OnBiomeMap)
+	Wrap("DoBiomePresentation", function(base, ...)
+		local room = CurrentRun and CurrentRun.CurrentRoom
+		if IsHost() and GuestCount() > 0 and room and room.UseBiomeMap and CurrentRun.Hero and not CurrentRun.Hero.IsDead then
+			Session():Send("BiomeMap", { map = state.map }, true)
+			log("host: the region cutscene starts (%s): told to the guests", tostring(state.map))
+		end
+		return base(...)
 	end)
 	Wrap("LeaveRoom", function(base, currentRun, door, ...)
 		if Following() then Blocked("LeaveRoom") return end
@@ -1620,6 +1734,7 @@ function SyncRoom.Init()
 	Online.Handlers.RunOffer = function(d, session) OnRunMessage("RunOffer", d, session) end
 	Online.Handlers.RunChunk = function(d, session) OnRunMessage("RunChunk", d, session) end
 	Online.Handlers.RoomLeave = OnRoomLeave
+	Online.Handlers.BiomeMap = OnBiomeMap
 	Online.Handlers.RoomRequest = OnRoomRequest
 	Online.Handlers.RoomStart = function(d, session)
 		if session.role ~= "guest" or d.p ~= 1 or type(d.room) ~= "string" then return end

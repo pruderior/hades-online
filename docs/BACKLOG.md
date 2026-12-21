@@ -78,6 +78,10 @@ Two root causes cover most rows:
 
 ## Not verified in a real game (released on logs or code only)
 
+- 0.6.21: a click on the new setting (its line was seen on the Online page; the tests switched the rule on with a dev
+  switch); the ESC settings screen with nine buttons (its spacing went from 80 to 72, not looked at);
+  a trove with the rule on (code only); the rule switched on in the middle of an escape; the
+  region cutscene after Asphodel, Elysium and with 3 or 4 players (Tartarus to Asphodel ran, two players).
 - 0.6.20: everything of this version on screen (other players' damage numbers, the closed gate, the party's
   reward copy, the urn looks, the fishing spot on a guest); the healing urn's food (code only); the Tight Deadline
   pact itself (only the clocks' sync ran); a key, nectar or boss reward as the party's (Darkness and gems ran);
@@ -95,6 +99,25 @@ Two root causes cover most rows:
   looked at); a click or the keys 1-4 on the boon tabs and the backquote key (dev calls and one screenshot only); the
   escape's outro on a guest (logged, not looked at); Megaera's, Achilles' and Sisyphus' companions; 3 or 4 players in
   any of the 0.6.16 changes.
+
+## 0.6.21
+
+Found by the user in a game on 0.6.20 (host + one bot guest, courtyard to the final boss):
+
+- FIXED: the black bars of the damage share stayed on the screen at every fade and map load. The bar's frame is the
+  game's "EnemyHealthBar" art, which ignores its owner's colour and alpha (`ColorFromOwner = "Ignore"`): the list's
+  SetAlpha hid everything but the frames. They are moved off the screen while the list is hidden. Seen in captures
+  of a room change before and after the fix.
+- FIXED: guests had no cutscene between two regions (the map of the Underworld after a boss's reward room). It is the
+  game's DoBiomePresentation inside the host's leave presentation; a guest stood in the old room for those 9 s. The
+  host tells the guests when its own starts ("BiomeMap"), a guest plays the game's same presentation and follows to
+  the next map when it is over.
+- NEW (requested): the host's rule "Room rewards: only run growth" (Settings `growthOnly`, off by default): the
+  game's MetaProgress reward store (Darkness, gems, keys, nectar) is not dealt to the rooms, RunProgress is used in
+  its place; a trove offers only obols or health. Left as they are, by choice: a boss's own reward (the room forces
+  its store), shops (a purchase is the player's choice; taking the meta items out of a weighted shop group can leave
+  the game's pick loop without options), fishing, Chaos, story rooms.
+- Open (low): Charon's shop and the Styx shop still sell Darkness, gems, keys and nectar with the rule on.
 
 ## 0.6.20
 
