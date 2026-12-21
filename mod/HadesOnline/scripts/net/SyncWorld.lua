@@ -35,6 +35,7 @@ local state = {
 	stage = {},      -- [object id] = "SwapData|Animation" of the last stage change (per map)
 	secrets = nil,   -- host: what it sent for this map; guest: what it got
 	reactions = nil, -- ["SwapData|Animation"] = the ObstacleData reaction
+	guestGain = {},  -- host: [player] = the map in which its Darkness from Sisyphus was added
 	counts = {},
 }
 SyncWorld.state = state
@@ -149,10 +150,13 @@ end
 
 ---------------------------------------------------------------- obols from the floor
 
--- coins from an urn, an enemy, a trove (their names are EnemyData / ObstacleData names) or from a host-only
--- character (Sisyphus); not a player's own room reward (its coins carry the reward's name)
-local SHARED_SOURCES = { Sisyphus = true, GiveRandomConsumables = true }
+-- coins from an urn or an enemy (their names are EnemyData / ObstacleData names) or from a host-only event;
+-- not a player's own room reward (its coins carry the reward's name)
+-- (0.6.19: not Sisyphus' own obols any more: every player takes their own from him, see "story characters")
+local SHARED_SOURCES = { GiveRandomConsumables = true }
 local function WorldMoneySource(source)
+	-- (0.6.19: not a trove's coins: every PC pays its own hero the chest's value, see SyncEncounter)
+	if type(source) == "string" and source:find("ChallengeSwitch", 1, true) then return false end
 	return type(source) == "string" and (SHARED_SOURCES[source] or (EnemyData and EnemyData[source] ~= nil)
 		or (ObstacleData and ObstacleData[source] ~= nil)) and true or false
 end
@@ -221,6 +225,7 @@ end
 
 local function OnResGain(d, session)
 	if session.role ~= "guest" or d.p ~= 1 or not IsGuest() then return end
+	if d.from == Me() then return end -- (this PC's own gain, sent on by the host: here already)
 	if type(d.nm) ~= "string" or type(d.a) ~= "number" or d.a <= 0 or not (ResourceData and ResourceData[d.nm]) then return end
 	if not (CurrentRun and CurrentRun.Hero) then return end
 	local ok, err = pcall(AddResource, d.nm, d.a, "HadesOnlineShare")
@@ -383,6 +388,74 @@ local function StoreNames(options)
 	return table.concat(names, ",")
 end
 
+---------------------------------------------------------------- story characters (0.6.19)
+
+-- Sisyphus, Eurydice and Patroclus (and Bouldy) stand on every PC: each player talks to them on their own PC and
+-- takes their own gift from them, as with every room reward. What was wrong around that:
+--   * Sisyphus' obols were shared on top (the "Sisyphus" source): three players who each chose obols got three
+--     shares each. They are each player's own now.
+--   * a guest that chose his Darkness got it in its copy of the save only, which is thrown away. A guest's pick
+--     now goes to the host's save ("GuestGain") and from there to everybody's counter, as every gain of the host.
+--   * giving nectar changes the save, which is the host's alone: a guest's gift to anybody is refused with a text.
+--     Bouldy is the exception (his answer to a gift is a blessing for this run): the host's save pays the nectar
+--     ("GuestSpend").
+--   * the others did not know what a player took: one line of text on their screens ("HeroNpc").
+
+local NPC_BENEFITS = {
+	SisyphusHealing = { "Sisyphus", "health" }, SisyphusMetaPoints = { "Sisyphus", "Darkness" },
+	SisyphusMoney = { "Sisyphus", "obols" }, PatroclusBuff = { "Patroclus", "a blessing" },
+	EurydiceBuff = { "Eurydice", "a blessing" }, AddRandomBouldyBlessing = { "Bouldy", "a blessing" },
+}
+local TEXT_NO_GIFT = "Only the host can give gifts: the save is the host's."
+
+local function BenefitText(fnName, args)
+	local b = NPC_BENEFITS[fnName]
+	local what = b[2]
+	if type(args) == "table" then
+		if fnName == "PatroclusBuff" then
+			local trait = tostring(args.TraitName)
+			what = (args.LastStand and "a Death Defiance") or (trait:find("LastStandHeal", 1, true) and "Death Defiance refilled")
+				or (trait:find("DoorHeal", 1, true) and "healing between rooms")
+				or (trait:find("ImprovedWeapon", 1, true) and "a stronger attack") or what
+		elseif fnName == "EurydiceBuff" then
+			what = (args.BoonRarity and "2 boons made rarer") or (args.StackTraits and "4 boons +1 level")
+				or (args.BuffFutureRarity and "rarer boons to come") or what
+		end
+	end
+	return b[1], what
+end
+
+local function OnHeroNpc(d, session)
+	if d.p == Me() or d.map ~= state.map or type(d.who) ~= "string" or type(d.what) ~= "string" then return end
+	if session.role == "guest" and not IsGuest() then return end
+	local name = Online.PlayerName(d.p) or ("Player " .. tostring(d.p))
+	pcall(SyncRoom.ShowText, string.format("%s: %s gave %s", tostring(name), d.who:sub(1, 20), d.what:sub(1, 40)), 5000)
+	log("player %s took %s from %s (shown as a text)", tostring(d.p), d.what, d.who)
+end
+
+-- host: a guest took Sisyphus' Darkness
+local function OnGuestGain(d, session)
+	if session.role ~= "host" or d.map ~= state.map or not InRunRoom() then return end
+	if d.nm ~= "MetaPoints" or type(d.a) ~= "number" or d.a <= 0 or d.a > 2000 then return end
+	if state.guestGain[d.p] == state.map then return end -- (once per player and room)
+	state.guestGain[d.p] = state.map
+	state.gainFrom = d.p
+	local ok, err = pcall(AddResource, d.nm, math.floor(d.a + 0.5), "HadesOnlineGuest")
+	state.gainFrom = nil
+	log("host: player %s took %s Darkness from Sisyphus: added to the host's save (%s)", tostring(d.p), tostring(d.a),
+		ok and "ok" or tostring(err))
+end
+
+-- host: a guest gave Bouldy nectar
+local function OnGuestSpend(d, session)
+	if session.role ~= "host" or d.map ~= state.map or not InRunRoom() then return end
+	if (d.nm ~= "GiftPoints" and d.nm ~= "SuperGiftPoints") or type(d.a) ~= "number" or d.a <= 0 or d.a > 5 then return end
+	local has = HasResource(d.nm, d.a)
+	if has then pcall(SpendResource, d.nm, d.a, "HadesOnlineGuest") end
+	log("host: player %s gave Bouldy %s %s: %s", tostring(d.p), tostring(d.a), d.nm,
+		has and "taken from the host's save" or "the host's save has none (not taken)")
+end
+
 local function Install()
 	if state.installed then return end
 	if type(Kill) ~= "function" or type(AddMoney) ~= "function" or type(DoReaction) ~= "function" then return end
@@ -437,9 +510,52 @@ local function Install()
 	Wrap("AddResource", function(base, name, amount, source, ...)
 		local r = { base(name, amount, source, ...) }
 		if IsHost() and InRunRoom() and type(name) == "string" and type(amount) == "number" and amount > 0 then
-			if Send("ResGain", { nm = name, a = amount }) then
+			if Send("ResGain", { nm = name, a = amount, from = state.gainFrom }) then
 				log("host: gained %s %s (%s): added on every guest too", tostring(amount), name, tostring(source))
 			end
+		elseif IsGuest() and InRunRoom() and name == "MetaPoints" and source == "RoomRewardMetaPointDrop"
+			and state.sisyphusMeta == state.map and type(amount) == "number" and amount > 0 then
+			-- this PC's hero picked up the Darkness it chose from Sisyphus: the host's save gets it
+			state.sisyphusMeta = nil
+			Send("GuestGain", { map = state.map, nm = name, a = amount })
+			log("guest: this PC's hero took %s Darkness from Sisyphus: sent to the host's save", tostring(amount))
+		end
+		return table.unpack(r)
+	end)
+	-- 0.6.19: story characters
+	for fnName in pairs(NPC_BENEFITS) do
+		Wrap(fnName, function(base, source, args, ...)
+			if Connected() and InRunRoom() then
+				local who, what = BenefitText(fnName, args)
+				Send("HeroNpc", { map = state.map, who = who, what = what })
+				log("this PC's hero takes %s from %s (%s): told to the others", what, who, fnName)
+				if fnName == "SisyphusMetaPoints" and IsGuest() then state.sisyphusMeta = state.map end
+			end
+			return base(source, args, ...)
+		end)
+	end
+	Wrap("AttemptGift", function(base, run, target, ...)
+		if IsGuest() and InRunRoom() and type(target) == "table" then
+			if tostring(target.Name) ~= "NPC_Bouldy_01" then
+				local now = OnlineTimeMs()
+				if now - (state.giftText or 0) > 3000 then
+					state.giftText = now
+					pcall(SyncRoom.ShowText, TEXT_NO_GIFT)
+					log("guest: a gift to %s refused: the save is the host's", tostring(target.Name))
+				end
+				return
+			end
+			state.giftSpend = state.map
+		end
+		return base(run, target, ...)
+	end)
+	Wrap("SpendResource", function(base, name, amount, source, ...)
+		local r = { base(name, amount, source, ...) }
+		if state.giftSpend == state.map and IsGuest() and (name == "GiftPoints" or name == "SuperGiftPoints")
+			and type(amount) == "number" and amount > 0 then
+			state.giftSpend = nil
+			Send("GuestSpend", { map = state.map, nm = name, a = amount })
+			log("guest: this PC's hero gave Bouldy %s %s: the host's save pays", tostring(amount), name)
 		end
 		return table.unpack(r)
 	end)
@@ -566,6 +682,9 @@ function SyncWorld.Init(syncRoom)
 	Online.Handlers.HeroMoney = OnHeroMoney
 	Online.Handlers.HeroBreak = OnHeroBreak
 	Online.Handlers.ResGain = OnResGain
+	Online.Handlers.HeroNpc = OnHeroNpc
+	Online.Handlers.GuestGain = OnGuestGain
+	Online.Handlers.GuestSpend = OnGuestSpend
 	Online.Handlers.HeroAssist = OnHeroAssist
 	Online.Handlers.StealRequest = OnStealRequest
 	Online.Handlers.ShopSteal = OnShopSteal
@@ -586,6 +705,7 @@ function SyncWorld.Init(syncRoom)
 			function(triggerArgs)
 				state.map = triggerArgs and triggerArgs.name
 				state.broken, state.stage, state.stealing, state.thief = {}, {}, nil, nil
+				state.sisyphusMeta, state.giftSpend, state.gainFrom = nil, nil, nil
 				if state.map == "RoomOpening" or state.map == "DeathArea" or state.map == "RoomPreRun" then state.bought = nil end
 				if Session().role == "host" then state.secrets = nil end
 				pcall(Install)

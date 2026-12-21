@@ -204,7 +204,8 @@ local function RoomSummary(why)
 			C("fireSent", true), C("animSent", true), C("snapSent", true), state.snapBytes:Text(), C("hitApplied", true),
 			C("hitRefused", true), C("hitUnknown", true), C("puppetHit", true), #left,
 			#left > 0 and (" [" .. table.concat(left, ",") .. "]") or "")
-		log("ROOM host serial %d: attack warnings sent %d", state.serial, C("warnSent", true))
+		log("ROOM host serial %d: attack warnings sent %d; invulnerability changes sent %d, boss effects sent %d", state.serial, C("warnSent", true),
+			C("invSent", true), C("fxSent", true))
 	else
 		local left = {}
 		for n, m in pairs(state.mirrors) do left[#left + 1] = string.format("%d:%s", n, tostring(m.e.Name)) end
@@ -220,8 +221,10 @@ local function RoomSummary(why)
 			C("mirrorHitIgnored", true), C("moveCmd", true), C("nudge", true), C("teleportFar", true), #left,
 			#left > 0 and (" [" .. table.concat(left, ",") .. "]") or "")
 		log("ROOM guest serial %d: attack warnings played %d (failed %d); this PC's hero's kills %d (on-kill effects fired %d); "
-			.. "death weapons fired %d", state.serial, C("warnPlayed", true), C("warnFailed", true), C("ownKill", true),
-			C("ownKillEffect", true), C("mirrorDeathWeapon", true))
+			.. "death weapons fired %d; invulnerability changes applied %d (hits blocked here %d), boss effects played %d (failed %d)",
+			state.serial, C("warnPlayed", true), C("warnFailed", true), C("ownKill", true),
+			C("ownKillEffect", true), C("mirrorDeathWeapon", true), C("invApplied", true), C("mirrorHostInv", true),
+			C("fxPlayed", true), C("fxFailed", true))
 	end
 	local pe = {}
 	for k, v in pairs(state.puppetEffects or {}) do pe[#pe + 1] = k .. " x" .. v end
@@ -343,6 +346,28 @@ local function HostTick(t)
 			state.visSent[n] = inv
 			Send("EnemyVis", { n = n, v = inv or nil }, true)
 			Count("visSent")
+		end
+	end
+	-- 0.6.19: an enemy that became invulnerable or vulnerable again (a boss's stage change), Alecto's rage meter
+	state.invSent, state.rageSent = state.invSent or {}, state.rageSent or {}
+	for n, e in pairs(state.enemies) do
+		local fl, pf = e.InvulnerableFlags, e.PersistentInvulnerableFlags
+		local inv = (type(fl) == "table" and next(fl) ~= nil) or (type(pf) == "table" and next(pf) ~= nil) or false
+		if (state.invSent[n] or false) ~= inv then
+			state.invSent[n] = inv
+			Send("EnemyInv", { n = n, v = inv or nil }, true)
+			Count("invSent")
+			if C("invSent", true) <= 12 then
+				log("host: %s %s is %s: sent to the guests", tostring(e.Name), tostring(n), inv and "invulnerable" or "vulnerable again")
+			end
+		end
+		if type(e.RageFraction) == "number" and not e.Enraged then
+			local fr = math.floor(e.RageFraction * 100 + 0.5)
+			if state.rageSent[n] ~= fr then
+				state.rageSent[n] = fr
+				Send("BossFx", { n = n, f = "meter", fr = fr }, true)
+				Count("fxSent")
+			end
 		end
 	end
 	local list = {}
@@ -825,6 +850,11 @@ end
 
 local function MirrorDie(n, m, gone, fused, d)
 	state.mirrors[n] = nil
+	-- 0.6.19: its rage's screen tint ends with it (the game's EnrageUnit does that on the host)
+	if m.e and (m.e.Enraged or m.e.PermanentEnraged) then
+		m.e.Enraged, m.e.PermanentEnraged = false, nil
+		pcall(AdjustColorGrading, { Name = "Off", Duration = 0.45 })
+	end
 	-- a boss speaks after its death (its defeat dialogue): keep its table for BossText
 	if m.e and m.e.IsBoss then
 		state.deadMirrors = state.deadMirrors or {}
@@ -1027,6 +1057,12 @@ local function PlayAnim(d)
 		if type(d.c) == "table" then args.Color = { d.c[1], d.c[2], d.c[3], d.c[4] } end
 		if m.e.IsDead or type(_G[warn]) ~= "function" then return end
 		if pcall(_G[warn], args) then Count("warnPlayed") else Count("warnFailed") end
+		return
+	end
+	-- 0.6.19: StopAnimation on the host's enemy
+	if d.k == "t" then
+		if type(d.ns) == "table" then args.Names = d.ns end
+		if pcall(StopAnimation, args) then Count("animStopped") end
 		return
 	end
 	local fn = d.k == "c" and CreateAnimation or SetAnimation
@@ -1524,6 +1560,173 @@ local function OnEnemyVis(d, session)
 end
 
 
+---------------------------------------------------------------- boss stage scripts on guests (0.6.19)
+
+-- A boss's stage scripts run with its AI, on the host only. What they do to the fight besides the attacks did not
+-- reach a guest: the boss looked hittable through its invulnerable stage change (the hits were sent and refused by
+-- the host), Alecto had no rage meter and no rage, the Hydra kept its neck in its last stage, Theseus stayed in his
+-- chariot's picture after it broke, Charon's cover pillars were the host's alone. The host says what it did:
+--   * "EnemyInv" (reliable): an enemy of the host became invulnerable (v) or vulnerable again. The mirror follows:
+--     the game's own flag, bubble and "blocked" hit effect, and a hit on it is not sent while it lasts.
+--   * "BossFx" (reliable): f = meter / rage / calm (Alecto's rage, Theseus' and Asterius' rage presentation),
+--     neck (the Hydra's last stage), dismount (Theseus' chariot), exit (Asterius leaves early, Charon gives up),
+--     wrath (Theseus calls a god), spawns (Hades' summon tint), text (a stage's words over the boss),
+--     cover (Charon's pillars: the ids that are up / down now).
+--   * "EnemyAnim" k = "t": StopAnimation on an enemy (e.g. the bubble at the end of a stage change).
+local STAGE_TEXTS = { PoweredUp = true }
+local RAGE_FNS = { HarpyEnragedPresentation = true, TheseusEnragedPresentation = true, MinotaurEnragedPresentation = true }
+
+local function RageMeter(m)
+	if m.rageMeter then return end
+	m.rageMeter = true
+	pcall(CreateBossRageMeter, m.e)
+end
+
+local function RageFill(fraction)
+	local id = ScreenAnchors and ScreenAnchors.BossRageFill
+	if id then pcall(SetAnimationFrameTarget, { Name = "EnemyHealthBarFillBoss", Fraction = fraction, DestinationId = id }) end
+end
+
+local GUEST_FX = {}
+
+GUEST_FX.meter = function(m, d)
+	RageMeter(m)
+	if m.e.Enraged then return end -- (the game's own drain animates it while the rage lasts)
+	RageFill(1 - math.max(0, math.min(1, (tonumber(d.fr) or 0) / 100)))
+end
+
+GUEST_FX.rage = function(m, d)
+	local fn = RAGE_FNS[d.fn] and _G[d.fn]
+	if type(fn) ~= "function" then error("no such presentation " .. tostring(d.fn)) end
+	local e = m.e
+	if d.fn == "HarpyEnragedPresentation" then
+		RageMeter(m)
+		if type(e.EnragedDuration) ~= "number" then e.EnragedDuration = tonumber(d.du) or 10 end
+	end
+	e.Enraged, e.PermanentEnraged = true, d.pe and true or nil
+	if d.pe then RageFill(0) end
+	fn(e, CurrentRun)
+end
+
+GUEST_FX.calm = function(m, d)
+	local e = m.e
+	e.Enraged = false
+	local id = ScreenAnchors and ScreenAnchors.BossRageFill
+	if id then StopFlashing({ Id = id }) end
+	AdjustColorGrading({ Name = "Off", Duration = 0.45 })
+	if e.RageExpiredSound ~= nil then PlaySound({ Name = e.RageExpiredSound }) end
+	if e.RageExpiredVoiceLines ~= nil then thread(PlayVoiceLines, e.RageExpiredVoiceLines, nil, e) end
+	RageFill(1)
+end
+
+GUEST_FX.neck = function(m, d)
+	local e = m.e
+	HandleTetherParentDeath(e, e.DetachedNeckCount, e.DetachedNeckAnimation)
+end
+
+GUEST_FX.dismount = function(m, d)
+	local e, id = m.e, m.unit
+	SetUnitProperty({ Property = "MoveGraphic", Value = "Theseus_Walk", DestinationId = id })
+	SetLifeProperty({ Property = "HitSound", Value = "/SFX/Enemy Sounds/Theseus/EmoteHurt", DestinationId = id })
+	SetThingProperty({ Property = "Graphic", Value = "Theseus_Idle", DestinationId = id })
+	e.Material, e.Dismounted = "Organic", true
+	CreateAnimation({ DestinationId = id, Name = "GrenadeExplosion" })
+	if GlobalVoiceLines and GlobalVoiceLines.TheseusChariotRuinedVoiceLines then
+		thread(PlayVoiceLines, GlobalVoiceLines.TheseusChariotRuinedVoiceLines, true)
+	end
+end
+
+GUEST_FX.exit = function(m, d)
+	local e = m.e
+	PlaySound({ Name = d.fn == "CharonFightEndPresentation" and "/Leftovers/SFX/AnnouncementPing3" or "/SFX/FightBell" })
+	ExpireProjectiles({})
+	if e.EarlyExitVoiceLines ~= nil then thread(PlayVoiceLines, e.EarlyExitVoiceLines, nil, e) end
+end
+
+GUEST_FX.wrath = function(m, d)
+	local wd = type(d.w) == "string" and WeaponData and WeaponData[d.w] or nil
+	DoTheseusSuperPresentation(m.e, wd and (wd.AIData or wd) or {})
+end
+
+GUEST_FX.spawns = function(m, d)
+	HadesSpawnsPresentation()
+end
+
+GUEST_FX.text = function(m, d)
+	if STAGE_TEXTS[d.tx] then thread(InCombatText, m.unit, d.tx, tonumber(d.du) or 3) end
+end
+
+-- Charon's cover pillars: the same ones up and down as on the host
+local function ApplyCover(d)
+	local n = 0
+	if d.sh then pcall(ShakeScreen, { Speed = 300, Distance = 3, FalloffSpeed = 2000, Duration = 1.0 }) end
+	for _, list in ipairs({ { d.on, true }, { d.off, false } }) do
+		for _, id in ipairs(type(list[1]) == "table" and list[1] or {}) do
+			local o = MapState and MapState.ActiveObstacles and MapState.ActiveObstacles[id]
+			if o and (o.ToggledOn and true or false) ~= list[2] then
+				local anim = list[2] and o.ToggleOnAnimation or o.ToggleOffAnimation
+				if anim then pcall(SetAnimation, { DestinationId = id, Name = anim }) end
+				pcall(SetThingProperty, { Property = "StopsProjectiles", Value = list[2], DestinationId = id })
+				o.ToggledOn = list[2]
+				n = n + 1
+			end
+		end
+	end
+	log("guest: the host's cover pillars: %d up, %d down, %d changed here", type(d.on) == "table" and #d.on or 0,
+		type(d.off) == "table" and #d.off or 0, n)
+end
+
+local function OnBossFx(d, session)
+	if session.role ~= "guest" or d.p ~= 1 or d.r ~= state.serial or not Following() then return end
+	if d.f == "cover" then
+		ApplyCover(d)
+		return
+	end
+	local m = state.mirrors[d.n]
+	local fx = type(d.f) == "string" and GUEST_FX[d.f]
+	if not m or not m.e or m.e.IsDead or not fx then
+		if d.f ~= "meter" then
+			log("guest: boss effect %s for mirror %s: not run (%s)", tostring(d.f), tostring(d.n), fx and "no mirror" or "unknown")
+		end
+		return
+	end
+	thread(function()
+		local ok, err = pcall(fx, m, d)
+		if not ok and d.f == "wrath" then
+			-- (whatever happened in it: never leave this PC slowed down or zoomed in)
+			pcall(RemoveSimSpeedChange, "WeaponHit", { LerpTime = 0 })
+			pcall(AdjustFullscreenBloom, { Name = "Off", Duration = 0.1 })
+			pcall(AdjustZoom, { Fraction = CurrentRun and CurrentRun.CurrentRoom and CurrentRun.CurrentRoom.ZoomFraction or 0.75, LerpTime = 0.25 })
+		end
+		Count("fxPlayed")
+		if not ok then Count("fxFailed") end
+		if not ok or d.f ~= "meter" or C("fxMeter", true) <= 2 then
+			if d.f == "meter" then Count("fxMeter") end
+			log("guest: boss effect %s%s of the host's %s (mirror %s) here: %s", d.f, d.fn and (" " .. tostring(d.fn)) or "",
+				tostring(m.e.Name), tostring(d.n), ok and "done" or tostring(err))
+		end
+	end)
+end
+
+local function OnEnemyInv(d, session)
+	if session.role ~= "guest" or d.p ~= 1 or d.r ~= state.serial or not Following() then return end
+	local m = state.mirrors[d.n]
+	if not m or not m.e or m.e.IsDead then return end
+	local e = m.e
+	if d.v then
+		pcall(SetUnitInvulnerable, e, "HadesOnlineHost")
+	else
+		-- (the host's enemy takes hits again: whatever this PC's own scripts flagged on the mirror goes too)
+		e.InvulnerableFlags = {}
+		pcall(SetVulnerable, { Id = m.unit })
+	end
+	Count("invApplied")
+	if C("invApplied", true) <= 12 then
+		log("guest: the host's %s (mirror %s) is %s: %s", tostring(e.Name), tostring(d.n), d.v and "invulnerable" or "vulnerable again",
+			d.v and "hits on it are blocked here and not sent" or "hits count again")
+	end
+end
+
 ---------------------------------------------------------------- room changes (from SyncRoom)
 
 -- Host: every LoadMap (before the capture): a new map serial.
@@ -1536,6 +1739,7 @@ function SyncEnemy.OnHostLoadMap(map)
 	state.spawned = {}
 	state.flips = {}
 	state.stackSent, state.effectWeapon, state.effectEquipped, state.visSent = {}, {}, {}, {}
+	state.invSent, state.rageSent = {}, {}
 	state.ids:Clear()
 end
 
@@ -1986,7 +2190,17 @@ local function Install()
 			local flags, pflags = victim.InvulnerableFlags, victim.PersistentInvulnerableFlags
 			local engineInv = triggerArgs.IsInvulnerable
 			-- (never for a unit without health, e.g. Thanatos in the field: the game's Damage fails on it)
-			local lifted = type(victim.MaxHealth) == "number" and type(victim.Health) == "number"
+			-- 0.6.19: unless the HOST says its enemy is invulnerable now ("EnemyInv"): then the game's Damage blocks
+			-- the hit here as it does on the host (its "blocked" effect), and nothing is sent
+			local hostInv = type(flags) == "table" and flags.HadesOnlineHost
+			if hostInv then
+				Count("mirrorHostInv")
+				if C("mirrorHostInv", true) <= 3 then
+					log("guest: a hit on mirror %s %s is blocked: the host's is invulnerable now (not sent)",
+						tostring(victim.HadesOnlineMirror), tostring(victim.Name))
+				end
+			end
+			local lifted = not hostInv and type(victim.MaxHealth) == "number" and type(victim.Health) == "number"
 				and ((type(flags) == "table" and next(flags) ~= nil) or (type(pflags) == "table" and next(pflags) ~= nil)
 				or engineInv and true or false)
 			if lifted then
@@ -2153,6 +2367,74 @@ local function Install()
 			log("host: %s %s: Harpy3MapTransition (the arena shrinks): sent to the guests", tostring(enemy.Name), tostring(n))
 		end
 		return base(enemy, currentRun, ...)
+	end)
+	-- 0.6.19: what a boss's stage scripts do besides attacks, for the guests ("BossFx", see GUEST_FX)
+	local function HostFx(enemy, d)
+		local n = type(enemy) == "table" and enemy.HadesOnlineNet
+		if not n or not IsHost() or GuestCount() == 0 then return false end
+		d.n = n
+		if Send("BossFx", d, true) then
+			Count("fxSent")
+			log("host: %s %s: boss effect %s%s sent to the guests", tostring(enemy.Name), tostring(n), d.f, d.fn and (" " .. d.fn) or "")
+		end
+		return true
+	end
+	local function FxWrap(name, make)
+		Wrap(name, function(base, enemy, a2, ...)
+			HostFx(enemy, make(enemy, a2))
+			return base(enemy, a2, ...)
+		end)
+	end
+	-- (Asterius' is a call of Theseus': told once, as Theseus')
+	for _, fnName in ipairs({ "HarpyEnragedPresentation", "TheseusEnragedPresentation" }) do
+		FxWrap(fnName, function(enemy) return { f = "rage", fn = fnName, pe = enemy.PermanentEnraged and 1 or nil, du = enemy.EnragedDuration } end)
+	end
+	FxWrap("EndEnemyEnrage", function() return { f = "calm" } end)
+	FxWrap("HydraFinalStageTransition", function() return { f = "neck" } end)
+	FxWrap("TheseusChariotDismount", function() return { f = "dismount" } end)
+	FxWrap("MinotaurEarlyExitPresentation", function() return { f = "exit", fn = "MinotaurEarlyExitPresentation" } end)
+	FxWrap("CharonFightEndPresentation", function() return { f = "exit", fn = "CharonFightEndPresentation" } end)
+	FxWrap("DoTheseusSuperPresentation", function(_, wd) return { f = "wrath", w = type(wd) == "table" and wd.Name or nil } end)
+	FxWrap("HadesSpawnsPresentation", function() return { f = "spawns" } end)
+	Wrap("InCombatText", function(base, targetId, combatText, duration, ...)
+		if STAGE_TEXTS[combatText] and IsHost() and GuestCount() > 0 and targetId then
+			local n = state.ids:Net(targetId)
+			if n and state.enemies[n] then HostFx(state.enemies[n], { f = "text", tx = combatText, du = duration }) end
+		end
+		return base(targetId, combatText, duration, ...)
+	end)
+	Wrap("StopAnimation", function(base, args, ...)
+		if type(args) == "table" and args.DestinationId and (args.Name or args.Names) and IsHost() and GuestCount() > 0 then
+			local n = state.ids:Net(args.DestinationId)
+			if n and state.enemies[n] then
+				if Send("EnemyAnim", { n = n, k = "t", nm = args.Name, ns = type(args.Names) == "table" and args.Names or nil, t = Now(),
+					o = ScalarArgs(args, ANIM_SKIP) }, true) then
+					Count("animStopSent")
+				end
+			end
+		end
+		return base(args, ...)
+	end)
+	Wrap("RandomizeCover", function(base, source, args, ...)
+		if IsHost() and GuestCount() > 0 and type(args) == "table" and type(args.CoverOptions) == "table" then
+			local ids, serial = {}, state.serial
+			for _, id in pairs(args.CoverOptions) do ids[#ids + 1] = id end
+			thread(function()
+				wait((tonumber(args.StartWait) or 0) + 0.1, RoomThreadName)
+				if state.serial ~= serial then return end
+				local on, off = {}, {}
+				for _, id in ipairs(ids) do
+					local o = MapState and MapState.ActiveObstacles and MapState.ActiveObstacles[id]
+					if o then
+						if o.ToggledOn then on[#on + 1] = id else off[#off + 1] = id end
+					end
+				end
+				if Send("BossFx", { f = "cover", on = on, off = off, sh = args.ShakeScreen and 1 or nil }, true) then
+					log("host: the cover pillars: %d up, %d down: sent to the guests", #on, #off)
+				end
+			end)
+		end
+		return base(source, args, ...)
 	end)
 	Wrap("HadesPhaseTransition", function(base, boss, currentRun, aiStage, ...)
 		local n = type(boss) == "table" and boss.HadesOnlineNet
@@ -2580,6 +2862,8 @@ function SyncEnemy.Init(syncRoom, syncHero)
 	Online.Handlers.BossScript = OnBossScript
 	Online.Handlers.BossPhase = OnBossPhase
 	Online.Handlers.EnemyVis = OnEnemyVis
+	Online.Handlers.EnemyInv = OnEnemyInv
+	Online.Handlers.BossFx = OnBossFx
 	Online.Ticker.Add("enemy", SyncEnemy.Tick)
 	log("initialised (role %s; snapshots %d Hz, render delay %d ms, move mode %s, teleport above %d)",
 		tostring(Session().role), SNAP_HZ, RENDER_DELAY_MS, MOVE_MODE, TELEPORT_DISTANCE)

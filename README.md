@@ -1,7 +1,7 @@
 # Hades Online
 
 Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290): up to
-4 players, the host makes a room, friends join through Steam. Current version: **0.6.18**
+4 players, the host makes a room, friends join through Steam. Current version: **0.6.19**
 (prerelease). Design: [docs/DESIGN.md](docs/DESIGN.md).
 
 [中文](#中文) · [English](#english)
@@ -11,7 +11,7 @@ Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290):
 ## 中文
 
 Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他人通过 Steam 好友加入。当前版本
-**0.6.18**（预发布）。
+**0.6.19**（预发布）。
 
 ### 能做什么
 
@@ -36,6 +36,9 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
 - **敌人的攻击预警和死亡爆炸**：敌人出手前的白光闪烁、抖动、变色和蓄力音效，客机也看得到、听得到；骷髅投弹手、战车、老鼠等死后留下的爆炸和毒池，每个人那里都有。
 - **特殊遭遇战**：生存房的倒计时和开场警报、厄瑞玻斯之门的「不要受伤」、和塔纳托斯的击杀比拼，所有人都看得到同样的面板和演出。厄瑞玻斯里任何一个人被打中，全队一起算失败（安慰奖每人一份）；赢了塔纳托斯，每人一颗自己的半人马之心。
 - **击杀触发的祝福**（阿瑞斯、波塞冬的击杀增益，阿佛洛狄忒的死亡虚弱等）：客机打死敌人时也会触发（之前只有主机的生效）。
+- **地狱宝库**：所有人看到同一个宝箱，任何人都可以启动（钥匙从主机存档扣）和开箱；警报、倒计时面板和不断减少的奖励数值所有人一致。金币和生命每人一份；黑暗和宝石进主机存档，所有人的计数一起涨。
+- **剧情角色**（西西弗斯、欧律狄刻、帕特罗克洛斯、石头）：每个玩家各自对话、各拿一份礼物，其他人会看到一行「谁拿了什么」。客机向西西弗斯要的黑暗进主机存档。送蜜露只有主机可以（存档是主机的）；石头例外，客机可以送，蜜露从主机存档扣。
+- **Boss 阶段**：Boss 换阶段无敌时，客机也看得到护罩和「被挡下」的效果；阿勒克托的怒气条和狂暴、忒修斯和弥诺陶洛斯的狂暴、忒修斯战车损毁后下车和呼唤神力、九头蛇最后阶段的断颈、卡戎的掩体柱，每台电脑上都会发生。
 - **信物伙伴**（墨纪拉、塔纳托斯、阿喀琉斯和帕特罗克洛斯、西西弗斯、骷髅、杜莎）：谁召唤，所有人都看得到；召唤出来的骷髅和杜莎是全队共用的一个，它们的伤害和石化对所有人的敌人生效。客机的伙伴伤害现在也算数。
 - **卡戎的禁品**：商店里有没有那个袋子由主机决定，所有人看到的是同一个；任何一个人拿了，全队一起进卡戎战。打赢后主机捡起会员卡，所有人都得到折扣。
 - **祝福自带的额外伤害**（连锁闪电、剑气、反击、范围虚弱等）：客机打出来的现在也算到敌人身上（之前只有主机的算）。
@@ -101,7 +104,7 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
 ## English
 
 Online co-op for Hades, up to 4 players: the host makes a room, friends join through Steam.
-Current version **0.6.18** (prerelease).
+Current version **0.6.19** (prerelease).
 
 ### What it does
 
@@ -133,6 +136,9 @@ Current version **0.6.18** (prerelease).
 - **Attack warnings and death explosions**: an enemy's white flash, shake, tint and wind-up sound before an attack show on every PC; what a grenadier, a chariot or a rat leaves when it dies (blast, puddle) goes off on every PC.
 - **Special encounters**: the survival room's countdown and alarm, Erebus' "don't get hit" and the kill race against Thanatos show the same panel and presentation to everybody. In Erebus a hit on any player fails it for the party (one consolation prize per player); when the party beats Thanatos, every player gets a Centaur Heart of their own.
 - **On-kill boons** (Ares' and Poseidon's kill buffs, Aphrodite's weaken on death and the like) fire for a guest's kills too (before, only for the host's).
+- **Infernal Trove**: everybody sees the same chest; any player can start it (the host's save pays the key) and open it; the alarm, the timer panel and the falling reward show for everybody. Obols and health are one share per player; Darkness and gems go to the host's save and everybody's counter.
+- **Story characters** (Sisyphus, Eurydice, Patroclus, Bouldy): each player talks to them and takes their own gift; the others see one line saying who took what. Darkness a guest takes from Sisyphus goes to the host's save. Giving nectar is the host's alone (the save is the host's); Bouldy is the exception, the host's save pays.
+- **Boss stages**: while a boss is invulnerable during a stage change, guests see the bubble and the "blocked" effect; Alecto's rage meter and rage, Theseus' and Asterius' rage, Theseus leaving his broken chariot and calling a god, the Hydra's neck in its last stage and Charon's cover pillars happen on every PC.
   everybody: they go off at the same moment for all, whoever steps on them; a mine or cube blows up on every screen.
 - **Keepsake companions** (Megaera, Thanatos, Achilles and Patroclus, Sisyphus, Skelly, Dusa): whoever calls one,
   everybody sees it; a summoned Skelly or Dusa is one unit for the whole party. A guest's companion now deals damage.

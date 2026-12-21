@@ -43,13 +43,13 @@ Two root causes cover most rows:
 | 9 | Traps keep firing after the fight | FIXED in 0.6.15 (a guest's trap is a mirror without AI) | - |
 | 10 | The fight starts only when the HOST walks into the trigger area | NOT A GAP (checked in 0.6.18): no shipped room or encounter sets `StartTriggerDistance`, every fight starts with the room; the enemies' aggro was already "any hero". What stays the host's: a room's distance triggers (voice lines; one pre-placed group in one room) | - |
 | 11 | Enemy attack warnings (white flash, shake, tint, wind-up sound) | FIXED in 0.6.18 (the host's Flash / Shake / SetColor / StopFlashing and attack sounds on an enemy are played on the guests' mirror); counted in the logs, not looked at | - |
-| 12 | Story NPCs (Sisyphus, Eurydice, Patroclus, Charon, Cerberus) | each PC's own copy; the host's conversation is not shown; a guest's own conversation gives it its own benefit; coins from a guest's Sisyphus are shared too (0.6.12 "Sisyphus" source), so they may double | copy confirmed, rest inferred |
+| 12 | Story NPCs (Sisyphus, Eurydice, Patroclus, Bouldy) | DONE 0.6.19: by design each player talks to them on their own PC and takes their own gift (as every room reward); the others get one line of text saying what was taken. Sisyphus' obols are the taker's alone (no longer shared on top); a guest's Darkness from him goes to the host's save and from there to everybody's counter. Gifts of nectar: host only (the save is the host's), a guest's is refused with a text; Bouldy is the exception, the host's save pays. Open: the host's conversation itself is not shown to the others; Eurydice and Patroclus were not exercised | Sisyphus confirmed in a test, rest by code |
 | 13 | Thanatos encounter | FIXED in 0.6.18: his arrival, the kill race panel and a Centaur Heart of each guest's own when the party wins. The camera pan of his arrival is the host's | - |
-| 14 | Infernal Trove | guests do not see it or its fight start; its alarm and timer panel go through the 0.6.18 code (not exercised); trove coins are shared, other trove rewards the host's | confirmed |
+| 14 | Infernal Trove | DONE 0.6.19: every PC has the same chest on the same pedestal; any player starts it (the host's save pays the key) and opens it; the alarm, the timer panel, the falling value and the end show for everybody; obols and health are one share per player, Darkness and gems go to the host's save and everybody's counter. Open: a trove in a room a player joins late shows only from its next state change | confirmed in tests (a health trove) |
 | 15 | Survival rooms | FIXED in 0.6.18 (countdown panel, start presentation, done / failed) | - |
 | 16 | Erebus gate "don't get hit" | FIXED in 0.6.18: a hit on any player's hero fails it for the party; the consolation prize is one per player. The butterfly keepsake's bonus stays per PC | - |
 | 17 | Enemy death explosions (on-death weapons) | FIXED in 0.6.18 for the nine that only deal damage (grenadier, pitcher, self-destruct, chariot, rat puddle, naked elite shade's trap, blast cube, both mines); the ones that make units were already mirrored as spawns | - |
-| 18 | Other boss stage scripts (stage text, invulnerable bubble, Theseus' dismount, Asterius' armour colour, Hydra neck) | host only except animations and fires | inferred |
+| 18 | Other boss stage scripts | DONE 0.6.19: an enemy's invulnerability (bubble, blocked-hit effect, no hits sent meanwhile), Alecto's rage meter and rage, Theseus' and Asterius' rage presentation, Theseus' chariot dismount and god wrath presentation, the Hydra's neck in its last stage, a stage's words over the boss, StopAnimation on enemies, Charon's cover pillars, the bell when Asterius leaves early or Charon gives up. Open: Hades' Cerberus assist portrait, crowd reactions, the camera and input block of the early exits, a guest's hits still pass a frontal shield (Theseus, shield bearers) | Alecto, Theseus, Asterius and the Hydra confirmed in tests; Charon and the early exits by code |
 | 19 | Trap chains | FIXED in 0.6.15 (the host's fires are mirrored); not exercised | - |
 | 20 | A guest's on-kill boon effects | FIXED in 0.6.18: the host names the killer, the killer's PC fires its on-kill boons (Ares' and Poseidon's kill buffs, Aphrodite's death weaken, the fists' kill buff, on-kill weapons, kill heal drops) | - |
 
@@ -78,6 +78,9 @@ Two root causes cover most rows:
 
 ## Not verified in a real game (released on logs or code only)
 
+- 0.6.19: everything of this version on screen (the trove chest and its value text on a guest, the bubble and the
+  blocked-hit effect on a mirror, Alecto's rage meter, Theseus on foot, the Hydra's neck, the "who took what"
+  line); Eurydice, Patroclus, a gift to Bouldy; Charon's fight; a money trove; 3 or 4 players.
 - 0.6.18: everything of this version on screen (the panels, the alarm and Thanatos' arrival on a guest, the attack
   warnings on a mirror, a death explosion hurting a guest's hero); the Infernal Trove; Erebus in Asphodel and
   Elysium; 3 or 4 players.
@@ -88,6 +91,16 @@ Two root causes cover most rows:
   looked at); a click or the keys 1-4 on the boon tabs and the backquote key (dev calls and one screenshot only); the
   escape's outro on a guest (logged, not looked at); Megaera's, Achilles' and Sisyphus' companions; 3 or 4 players in
   any of the 0.6.16 changes.
+
+## 0.6.19
+
+- DONE: medium rows 12, 14 and 18 (see the table). No medium row is open.
+- Found while reading the hit code, open (low): a guest's hit that the engine marks as blocked by a frontal
+  shield (Theseus, shield bearers) is sent to the host anyway and counts there. The engine's mark is lifted on
+  purpose since 0.6.6 (a mirror's own scripts left it set and no guest hit counted in the Hades fight); with the
+  host's invulnerability known since 0.6.19 this can be narrowed.
+- Open: Alecto's rage meter sends one message per 1% (173 in one fight). Not a problem seen, but it could be
+  sent less often.
 
 ## 0.6.18
 

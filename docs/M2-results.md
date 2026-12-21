@@ -627,3 +627,22 @@ alive after 40 fires. The spawner's Swarmers did not attack in those 150 s (the 
 
 Not exercised: the Infernal Trove; a survival room that is failed; Thanatos winning the race (no heart); Erebus in
 the other two biomes; 3 or 4 players; a guest that joins in the middle of an encounter.
+
+## 0.6.19 (2026-12-20)
+
+The last medium gaps of the backlog (rows 12, 14, 18). Two games on one PC in the background (slot 2, muted, bots),
+logs only: nothing of this version was looked at on screen.
+
+| What | Result |
+|---|---|
+| Trove, the host starts and opens it (`jump=A_Combat14 trove=host`, a health trove) | host "the trove HealthChallengeSwitch3 on object 430084 (locked, ..., value 150, encounter TimeChallengeTartarus) sent to the guests (room start)", then avail, start, "encounter presentation chs", "objective set TimeChallenge", val 150 → 148 ..., "objective ok TimeChallenge", "presentation che", end, "open 58"; guest "the host's trove HealthChallengeSwitch3 on object 430084 made here", every state in the same order, "the trove's alarm here: done", "the host's encounter objectives TimeChallenge are shown here", "the trove was opened (Health 58): this PC's hero gets 58 health" |
+| Trove, the guest starts and opens it (`trove=guest`, devdown `trove=1`; a gem trove) | guest "this PC's hero uses the trove: asked the host"; host "player 2 uses the trove (avail)", the fight ran, "player 2 uses the trove (end)", "open 8" |
+| (found) a gem or Darkness trove's pickup lay next to the host's hero, for the host to fetch | with guests in the session the host's game takes the trove's pickups 1.2 s after the chest opens; test with `trovetype=Darkness`, opened by the guest: host "gained 118 MetaPoints (RoomRewardMetaPointDrop): added on every guest too", "the trove's drop RoomRewardMetaPointDrop taken for the party: ok"; guest "the host gained 118 MetaPoints: added here too" |
+| Sisyphus (`jump=A_Story01`, host `npc=SisyphusMoney`, guest `npc=SisyphusMetaPoints`) | host's obols 104 → 211, the guest's stayed 104 (not shared any more); guest "a gift to NPC_Sisyphus_01 refused: the save is the host's"; guest "took 52 Darkness from Sisyphus: sent to the host's save", host "player 2 took 52 Darkness from Sisyphus: added to the host's save (ok)", both copies of the save at the same Darkness afterwards (not added twice on the guest); each PC "player N took ... from Sisyphus (shown as a text)" |
+| Alecto (`boss-bg.sh A_Boss02 35`) | host "Harpy2 26 is invulnerable: sent to the guests" / "vulnerable again" (4 changes), "boss effect rage HarpyEnragedPresentation" ×3, "calm" ×1, 173 boss effects sent (the meter, 1% each); guest "invulnerability changes applied 4 (hits blocked here 8)", "boss effect meter ... here: done", "rage ... here: done", "calm ... here: done", failed 0; killed, her kill presentation on both PCs |
+| Theseus and Asterius, Extreme Measures (`boss-bg.sh C_Boss01 30`) | host "Theseus2 2: boss effect dismount", "Minotaur2 3 is invulnerable", "boss effect rage TheseusEnragedPresentation", "Theseus2 2: boss effect wrath"; guest each of them "here: done", the invulnerability changes applied; killed, the kill presentation on both PCs |
+| Hydra (`boss-bg.sh B_Boss01 15`) | first run: host "HydraHeadImmortalWavemaker 26 is invulnerable: sent to the guests", guest "a hit on mirror 26 ... is blocked: the host's is invulnerable now (not sent)"; the bot kept hitting the main head and the fight did not go on. The bot now picks a target that takes hits first. Second run: 4 invulnerability changes sent and applied (58 hits blocked on the guest meanwhile), host "HydraHeadImmortal 27: boss effect neck sent to the guests", guest "boss effect neck ... here: done"; killed, its kill presentation on both PCs |
+| Script errors | none in either log of any of these runs ("Script Crash", "attempt to", "cannot wrap": 0) |
+
+Not exercised: Eurydice, Patroclus, a gift to Bouldy, Charon's fight (cover pillars, his giving up), Asterius leaving
+early (the Elysium mini-boss), a money trove, a trove with 3 or 4 players.

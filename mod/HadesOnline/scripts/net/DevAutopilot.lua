@@ -242,15 +242,21 @@ end
 
 -- The nearest live enemy of `pool` (table of enemy tables) to unit `from`.
 local function Nearest(pool, from)
-	local best, bestD
+	local best, bestD, open, openD
 	for _, e in pairs(pool or {}) do
 		if type(e) == "table" and not e.IsDead and e.ObjectId and not tostring(e.Name):find("Breakable", 1, true)
 			and e.DamageType ~= "Neutral" and (pool ~= ActiveEnemies or e.RequiredKill or e.HadesOnlineMirror)
 			and not e.IsAlly and not e.AlwaysTraitor and type(e.MaxHealth) == "number" then
 			local ok, d = pcall(GetDistance, { Id = from, DestinationId = e.ObjectId })
 			if ok and type(d) == "number" and (not bestD or d < bestD) then best, bestD = e, d end
+			-- (0.6.19: one that takes hits now before an invulnerable one, e.g. the Hydra's side heads before its main head)
+			local fl = e.InvulnerableFlags
+			if ok and type(d) == "number" and not (type(fl) == "table" and next(fl) ~= nil) and (not openD or d < openD) then
+				open, openD = e, d
+			end
 		end
 	end
+	if open then return open, openD end
 	return best, bestD
 end
 
@@ -276,6 +282,16 @@ local function StandNear(hero, target, turn)
 	local angle = GetAngleBetween and GetAngleBetween({ Id = hero.ObjectId, DestinationId = target.ObjectId }) or nil
 	if angle then SetAngle({ Id = hero.ObjectId, Angle = angle }) end
 	return true, angle
+end
+
+-- 0.6.19 trove=: both bots vote for a door only once the room's trove is open
+local npcBusy = false -- ("npc=": this PC's hero is still at the story character)
+local function TrovePending()
+	if npcBusy then return true end
+	if not ((pilot and pilot:find("trove=", 1, true)) or (down and down:find("trove=", 1, true))) then return false end
+	local room = CurrentRun and CurrentRun.CurrentRoom
+	local sw = room and room.ChallengeSwitch
+	return type(sw) == "table" and sw.ObjectId ~= nil and not sw.IsOpen
 end
 
 local fightStats = { fires = 0 }
@@ -539,6 +555,7 @@ local function RunRoom(gen, map)
 			end
 			if best then log("%s: no door ready after %d s: taking the door to %s anyway", map, t, tostring(best.Room.Name)) end
 		end
+		if best and t < 250 and TrovePending() then best = nil end
 		-- jump=: the first door of the run is pointed at the target room
 		if P.jump and not st.jumped and not target and room and room.ExitsUnlocked and best then
 			st.jumped = true
@@ -547,7 +564,21 @@ local function RunRoom(gen, map)
 					ForceNextEncounter = P.enc
 					log("%s: enc=%s: the room behind this door gets that encounter", map, P.enc)
 				end
-				local ok, err = pcall(function() AssignRoomToExitDoor(best, CreateRoom(RoomData[P.jump])) end)
+				local ok, err = pcall(function()
+					local jumpRoom = CreateRoom(RoomData[P.jump])
+					-- 0.6.19 trove=: that room gets an Infernal Trove (the game's own ForceChallengeSwitch)
+					if pilot and pilot:find("trove=", 1, true) then jumpRoom.ForceChallengeSwitch = true end
+					-- ("trovetype=Money|Health|Darkness|Gem": only troves of that kind are in the game's list from here on)
+					local kind = pilot and pilot:match("trovetype=(%a+)")
+					if kind and EncounterSets and EncounterSets.ChallengeOptions then
+						local only = {}
+						for _, name in ipairs(EncounterSets.ChallengeOptions) do
+							if name:find(kind, 1, true) == 1 then only[#only + 1] = name end
+						end
+						if #only > 0 then EncounterSets.ChallengeOptions = only end
+					end
+					AssignRoomToExitDoor(best, jumpRoom)
+				end)
 				log("%s: jump=%s: this door now leads there%s", map, P.jump, ok and "" or (" - FAILED: " .. tostring(err)))
 			else
 				log("%s: jump=%s: no such room in RoomData", map, P.jump)
@@ -785,6 +816,83 @@ local function OnMap(map)
 					return
 				end
 			end
+		end)
+	end
+	-- 0.6.19: "trove=host|guest" in the autopilot text (with jump=: that room gets an Infernal Trove) and "trove=1" in
+	-- the devdown text of the guest that uses it (with trove=guest): that PC's hero uses the chest 3 s after it unlocks
+	-- and again once its fight is over, through the function the game's use handler calls.
+	local troveWho = pilot and pilot:match("trove=(%a+)")
+	if IsRunRoom(map) and ((troveWho == "host" and Online.Session.role == "host")
+		or (down and down:find("trove=1", 1, true) and Online.Session.role == "guest")) then
+		thread(function()
+			local used, opened, t = false, false, 0
+			while Current(gen) and t < 280 do
+				wait(0.5)
+				t = t + 0.5
+				local room = CurrentRun and CurrentRun.CurrentRoom
+				local sw = room and room.ChallengeSwitch
+				local enc = room and room.ChallengeEncounter
+				if type(sw) == "table" and sw.ObjectId and type(enc) == "table" and sw.ReadyToUse and CheckRoomExitsReady(room) then
+					local fn = _G[sw.ChallengeSwitchUseFunctionName or ""]
+					if not used and not enc.InProgress and not enc.Completed then
+						wait(3)
+						used = true
+						log("%s: trove=: this PC's hero uses the trove (%s)", map, tostring(sw.ChallengeSwitchUseFunctionName))
+						if fn then thread(fn, sw, sw.ObjectId) end
+					elseif used and not opened and enc.Completed and not sw.IsOpen then
+						wait(2)
+						opened = true
+						log("%s: trove=: this PC's hero opens the trove", map)
+						if fn then thread(fn, sw, sw.ObjectId) end
+					end
+				end
+			end
+		end)
+	end
+	-- 0.6.19: "npc=<function>" (autopilot text: the host's hero; devdown text: that guest's hero): 4 s into a story
+	-- room this PC's hero takes that gift of the character there, through the function the choice in the dialogue calls
+	-- (SisyphusHealing / SisyphusMetaPoints / SisyphusMoney / AddRandomBouldyBlessing); a Darkness drop is picked up
+	-- 2 s later. A guest first tries to give Sisyphus nectar (refused: the save is the host's). The door vote waits.
+	local npcPick = (Online.Session.role == "host" and pilot and pilot:match("npc=([%w_]+)"))
+		or (Online.Session.role == "guest" and down and down:match("npc=([%w_]+)")) or nil
+	if npcPick and map:find("_Story01", 1, true) then
+		npcBusy = true
+		thread(function()
+			wait(4)
+			local function Find(name)
+				for _, e in pairs(ActiveEnemies or {}) do
+					if e.Name == name then return e end
+				end
+			end
+			local sis, npc = Find("NPC_Sisyphus_01"), Find(npcPick:find("Bouldy", 1, true) and "NPC_Bouldy_01" or "NPC_Sisyphus_01")
+			if Current(gen) and npc and type(_G[npcPick]) == "function" then
+				if sis and Online.Session.role == "guest" then
+					local ok, err = pcall(AttemptGift, CurrentRun, sis)
+					log("%s: npc=: a gift to Sisyphus tried by this PC's hero: %s", map, ok and "returned" or tostring(err))
+				end
+				local item
+				local baseCreate = CreateConsumableItem
+				CreateConsumableItem = function(...)
+					item = baseCreate(...)
+					return item
+				end
+				local ok, err = pcall(_G[npcPick], npc, npcPick == "AddRandomBouldyBlessing" and PresetEventArgs.BouldyRandomBlessings or {})
+				CreateConsumableItem = baseCreate
+				log("%s: npc=%s on %s: %s (money now %s, health %s)", map, npcPick, tostring(npc.Name), ok and "ok" or tostring(err),
+					tostring(CurrentRun.Money), tostring(CurrentRun.Hero and CurrentRun.Hero.Health))
+				if item then
+					wait(2)
+					local ok2, err2 = pcall(PurchaseConsumableItem, CurrentRun, item, { AttachedTable = item })
+					log("%s: npc=: the drop %s picked up: %s (Darkness in this PC's copy of the save now %s)", map, tostring(item.Name),
+						ok2 and "ok" or tostring(err2), tostring(GameState and GameState.Resources and GameState.Resources.MetaPoints))
+				end
+				wait(4)
+				log("%s: npc=: done (money now %s, health %s, Darkness %s)", map, tostring(CurrentRun.Money),
+					tostring(CurrentRun.Hero and CurrentRun.Hero.Health), tostring(GameState and GameState.Resources and GameState.Resources.MetaPoints))
+			else
+				log("%s: npc=%s: not done (character %s)", map, npcPick, npc and "found" or "not found")
+			end
+			npcBusy = false
 		end)
 	end
 	-- 0.6.18: "trait=<TraitName>": this PC's hero gets that trait 3 s into each run room (the game's AddTraitToHero),
@@ -1098,7 +1206,7 @@ local function OnMap(map)
 					opened = true
 				end
 				if D.take and IsScreenOpen and IsScreenOpen("BoonMenu") then opened = true end
-				if not opened and not shopping and ps.applied and ps.doors and not ps.chosen then
+				if not opened and not shopping and ps.applied and ps.doors and not ps.chosen and not (t < 500 and TrovePending()) then
 					local dropped = {}
 					for id, obj in pairs(ActivatedObjects or {}) do
 						if obj and type(obj.Name) == "string" and LootData and LootData[obj.Name] then pcall(SetTraitsOnLoot, obj) end
