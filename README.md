@@ -1,7 +1,7 @@
 # Hades Online
 
 Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290): up to
-4 players, the host makes a room, friends join through Steam. Current version: **0.6.17**
+4 players, the host makes a room, friends join through Steam. Current version: **0.6.18**
 (prerelease). Design: [docs/DESIGN.md](docs/DESIGN.md).
 
 [中文](#中文) · [English](#english)
@@ -11,7 +11,7 @@ Online co-op mod for **Hades** (Supergiant Games, Steam, game version V1.38290):
 ## 中文
 
 Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他人通过 Steam 好友加入。当前版本
-**0.6.17**（预发布）。
+**0.6.18**（预发布）。
 
 ### 能做什么
 
@@ -33,6 +33,9 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
   份：各有各的钱包、商店、许愿井和净化池（冥河大厅的商店也一样：一个人买走的东西，别人回到大厅时仍然有自己的那份）。地上捡到的冥币（瓶子、敌人掉落）每个人都加。暗黑、宝石、钥匙、花蜜主机拿到时每个人画面上都加（只保存在主机的存档里）。
 - **瓶子和柱子**：一个人打碎的瓶子、打坏的柱子，其他人那里也一起碎。
 - **陷阱和机关**：地刺、飞镖、斧、锯、毒气等陷阱，爆炸方块，盗贼的雷，所有人看到的是同一份：同一时刻触发，谁踩都会触发；雷和方块爆炸时每个人那里都炸。
+- **敌人的攻击预警和死亡爆炸**：敌人出手前的白光闪烁、抖动、变色和蓄力音效，客机也看得到、听得到；骷髅投弹手、战车、老鼠等死后留下的爆炸和毒池，每个人那里都有。
+- **特殊遭遇战**：生存房的倒计时和开场警报、厄瑞玻斯之门的「不要受伤」、和塔纳托斯的击杀比拼，所有人都看得到同样的面板和演出。厄瑞玻斯里任何一个人被打中，全队一起算失败（安慰奖每人一份）；赢了塔纳托斯，每人一颗自己的半人马之心。
+- **击杀触发的祝福**（阿瑞斯、波塞冬的击杀增益，阿佛洛狄忒的死亡虚弱等）：客机打死敌人时也会触发（之前只有主机的生效）。
 - **信物伙伴**（墨纪拉、塔纳托斯、阿喀琉斯和帕特罗克洛斯、西西弗斯、骷髅、杜莎）：谁召唤，所有人都看得到；召唤出来的骷髅和杜莎是全队共用的一个，它们的伤害和石化对所有人的敌人生效。客机的伙伴伤害现在也算数。
 - **卡戎的禁品**：商店里有没有那个袋子由主机决定，所有人看到的是同一个；任何一个人拿了，全队一起进卡戎战。打赢后主机捡起会员卡，所有人都得到折扣。
 - **祝福自带的额外伤害**（连锁闪电、剑气、反击、范围虚弱等）：客机打出来的现在也算到敌人身上（之前只有主机的算）。
@@ -98,7 +101,7 @@ Hades（哈迪斯）的在线联机 mod，最多 4 人：主机建房，其他�
 ## English
 
 Online co-op for Hades, up to 4 players: the host makes a room, friends join through Steam.
-Current version **0.6.17** (prerelease).
+Current version **0.6.18** (prerelease).
 
 ### What it does
 
@@ -127,6 +130,9 @@ Current version **0.6.17** (prerelease).
   drops) go to every player. Darkness, gems, keys and nectar the host gains are added on every screen (kept
   in the host's save only). An urn or pillar broken by one player breaks for the others too.
 - **Traps and hazards** (spike, dart, axe, saw and gas traps, blast cubes, the thieves' mines) are one set for
+- **Attack warnings and death explosions**: an enemy's white flash, shake, tint and wind-up sound before an attack show on every PC; what a grenadier, a chariot or a rat leaves when it dies (blast, puddle) goes off on every PC.
+- **Special encounters**: the survival room's countdown and alarm, Erebus' "don't get hit" and the kill race against Thanatos show the same panel and presentation to everybody. In Erebus a hit on any player fails it for the party (one consolation prize per player); when the party beats Thanatos, every player gets a Centaur Heart of their own.
+- **On-kill boons** (Ares' and Poseidon's kill buffs, Aphrodite's weaken on death and the like) fire for a guest's kills too (before, only for the host's).
   everybody: they go off at the same moment for all, whoever steps on them; a mine or cube blows up on every screen.
 - **Keepsake companions** (Megaera, Thanatos, Achilles and Patroclus, Sisyphus, Skelly, Dusa): whoever calls one,
   everybody sees it; a summoned Skelly or Dusa is one unit for the whole party. A guest's companion now deals damage.

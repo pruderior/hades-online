@@ -41,17 +41,17 @@ Two root causes cover most rows:
 | # | What the player notices | Now | Sure |
 |---|---|---|---|
 | 9 | Traps keep firing after the fight | FIXED in 0.6.15 (a guest's trap is a mirror without AI) | - |
-| 10 | The fight starts only when the HOST walks into the trigger area | host only | confirmed |
-| 11 | Enemy attack warnings (white flash, shake, tint, wind-up sound) | host only (the wind-up animation is mirrored) | confirmed |
+| 10 | The fight starts only when the HOST walks into the trigger area | NOT A GAP (checked in 0.6.18): no shipped room or encounter sets `StartTriggerDistance`, every fight starts with the room; the enemies' aggro was already "any hero". What stays the host's: a room's distance triggers (voice lines; one pre-placed group in one room) | - |
+| 11 | Enemy attack warnings (white flash, shake, tint, wind-up sound) | FIXED in 0.6.18 (the host's Flash / Shake / SetColor / StopFlashing and attack sounds on an enemy are played on the guests' mirror); counted in the logs, not looked at | - |
 | 12 | Story NPCs (Sisyphus, Eurydice, Patroclus, Charon, Cerberus) | each PC's own copy; the host's conversation is not shown; a guest's own conversation gives it its own benefit; coins from a guest's Sisyphus are shared too (0.6.12 "Sisyphus" source), so they may double | copy confirmed, rest inferred |
-| 13 | Thanatos encounter | his intro, the kill race and its UI, and the Centaur Heart are host only | confirmed |
-| 14 | Infernal Trove | guests do not see it, its countdown or its fight start; trove coins are shared, other trove rewards the host's | confirmed |
-| 15 | Survival rooms | countdown, start presentation and objective host only | confirmed |
-| 16 | Erebus gate "don't get hit" | judged on the host's hero only | confirmed |
-| 17 | Enemy death explosions (elite on-death weapons) | probably host only | inferred |
+| 13 | Thanatos encounter | FIXED in 0.6.18: his arrival, the kill race panel and a Centaur Heart of each guest's own when the party wins. The camera pan of his arrival is the host's | - |
+| 14 | Infernal Trove | guests do not see it or its fight start; its alarm and timer panel go through the 0.6.18 code (not exercised); trove coins are shared, other trove rewards the host's | confirmed |
+| 15 | Survival rooms | FIXED in 0.6.18 (countdown panel, start presentation, done / failed) | - |
+| 16 | Erebus gate "don't get hit" | FIXED in 0.6.18: a hit on any player's hero fails it for the party; the consolation prize is one per player. The butterfly keepsake's bonus stays per PC | - |
+| 17 | Enemy death explosions (on-death weapons) | FIXED in 0.6.18 for the nine that only deal damage (grenadier, pitcher, self-destruct, chariot, rat puddle, naked elite shade's trap, blast cube, both mines); the ones that make units were already mirrored as spawns | - |
 | 18 | Other boss stage scripts (stage text, invulnerable bubble, Theseus' dismount, Asterius' armour colour, Hydra neck) | host only except animations and fires | inferred |
 | 19 | Trap chains | FIXED in 0.6.15 (the host's fires are mirrored); not exercised | - |
-| 20 | A guest's on-kill boon effects | never fire | confirmed |
+| 20 | A guest's on-kill boon effects | FIXED in 0.6.18: the host names the killer, the killer's PC fires its on-kill boons (Ares' and Poseidon's kill buffs, Aphrodite's death weaken, the fists' kill buff, on-kill weapons, kill heal drops) | - |
 
 ## Gaps: low
 
@@ -78,6 +78,9 @@ Two root causes cover most rows:
 
 ## Not verified in a real game (released on logs or code only)
 
+- 0.6.18: everything of this version on screen (the panels, the alarm and Thanatos' arrival on a guest, the attack
+  warnings on a mirror, a death explosion hurting a guest's hero); the Infernal Trove; Erebus in Asphodel and
+  Elysium; 3 or 4 players.
 - 0.6.12: the shared curse stack numbers; the host's resource gains on guests.
 - 0.6.11: Cerberus leaving on guests; the in-game "Invite Steam friends" button.
 - 0.6.13: that a curse applied from a puppet has the owner's strength (the property changes are applied; not measured).
@@ -86,12 +89,28 @@ Two root causes cover most rows:
   escape's outro on a guest (logged, not looked at); Megaera's, Achilles' and Sisyphus' companions; 3 or 4 players in
   any of the 0.6.16 changes.
 
+## 0.6.18
+
+- DONE: medium rows 11, 13, 15, 16, 17 and 20 (see the table). Row 10 turned out not to be a gap.
+- Open (medium): row 12 (story NPCs), row 14 (the trove itself), row 18 (other boss stage scripts).
+- Open: the camera pan and the input block of Thanatos' arrival are the host's; a guest sees the green screen, the
+  text and hears the music, and keeps its controls.
+- Open: of the game's kill code these run on a guest's PC for its own hero's kill: the last kill time, the
+  traits' on-kill weapons and functions, the hero's on-kill weapons, the weapons' kill drops. Whatever else
+  `KillEnemy` does for the killer still runs for the host's puppet only (not listed).
+- Open: the encounter panel of a guest that joins or reconnects in the middle of an encounter is not shown (only
+  the next value change brings it up).
+- Explained (was "seen once" in 0.6.17): a first room where neither test bot hit anything for 150 s. The spawner
+  stood between pillar stumps and each bot fired along one fixed line that a stump blocked; a puppet's swings from
+  another direction did reach the enemies. The bot now moves a quarter turn round a target that survives 40 fires.
+  Not explained: the spawner's Swarmers did not attack in that time.
+
 ## 0.6.17
 
 - DONE: a downed player deals no damage; the hero loops that end at IsDead run again after a stand-up in the same room.
 - DONE: the Styx hub shop's stock is per player across visits.
 - Open: a guest that reconnects in the hub loses its list of bought items (they stand there again).
-- Open, seen once: a first room where neither PC's own hero could hit the enemies for 150 s (see M2-results, 0.6.17).
+- Explained in 0.6.18: the first room where neither PC's own hero could hit the enemies (the test bot's fixed line of fire).
 - Open: effects a downed guest had put on the host's enemies before it fell (a slow, a mark) stay until they run out; only their damage is stopped.
 
 ## Found in the 0.6.16 tests, open

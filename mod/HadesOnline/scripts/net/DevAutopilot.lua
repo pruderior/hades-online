@@ -75,6 +75,9 @@ local P = {
 	-- (the game's own CreateRoom + AssignRoomToExitDoor, as its debug key "Force Next Room"
 	-- does); in that room the autopilot never Kill()s (mode kill = stand still there).
 	jump = pilot and pilot:match("jump=([%w_]+)") or nil,
+	-- 0.6.18: "enc=<EncounterName>" with jump=: that room gets this encounter (the game's own ForceNextEncounter),
+	-- e.g. SurvivalTartarus, ShrineChallengeTartarus (Erebus), ThanatosTartarus
+	enc = pilot and pilot:match("enc=([%w_]+)") or nil,
 	-- 0.6.6: "reroll=N": in the first N voted rooms the host rerolls a door (the game's
 	-- AttemptReroll, as Fated Persuasion; a door a guest voted for if any) before its own vote
 	reroll = num(pilot, "reroll", 0),
@@ -251,8 +254,9 @@ local function Nearest(pool, from)
 	return best, bestD
 end
 
--- Stand ~130 units from the target (on the line to it), face it.
-local function StandNear(hero, target)
+-- Stand ~130 units from the target (on the line to it), face it. `turn` (0.6.18): stand a quarter turn further
+-- round the target per step of it (a spawner among pillar stumps: every swing from one spot hit a stump, seen twice).
+local function StandNear(hero, target, turn)
 	local hx, hy, tx, ty
 	local hl = GetLocation({ Id = hero.ObjectId })
 	local tl = GetLocation({ Id = target.ObjectId })
@@ -260,7 +264,12 @@ local function StandNear(hero, target)
 	hx, hy, tx, ty = hl.X, hl.Y, tl.X, tl.Y
 	local dx, dy = hx - tx, hy - ty
 	local d = math.sqrt(dx * dx + dy * dy)
-	if d > 180 then
+	if turn and turn > 0 then
+		local r = math.rad(90 * turn)
+		if d < 1 then dx, dy, d = 1, 0, 1 end
+		local rx, ry = dx * math.cos(r) - dy * math.sin(r), dx * math.sin(r) + dy * math.cos(r)
+		Teleport({ Id = hero.ObjectId, OffsetX = tx + rx / d * 130, OffsetY = ty + ry / d * 130 })
+	elseif d > 180 then
 		if d < 1 then dx, dy, d = 1, 0, 1 end
 		Teleport({ Id = hero.ObjectId, OffsetX = tx + dx / d * 130, OffsetY = ty + dy / d * 130 })
 	end
@@ -276,7 +285,12 @@ local function FightStep(hero, pool, who)
 	if not hero or not hero.ObjectId or hero.IsDead then return nil end
 	local target = Nearest(pool, hero.ObjectId)
 	if not target then return nil end
-	local ok, angle = StandNear(hero, target)
+	-- (0.6.18: 40 fires at the same target and it still lives: from another side)
+	if fightStats.target ~= target.ObjectId then fightStats.target, fightStats.same = target.ObjectId, 0 end
+	fightStats.same = fightStats.same + 1
+	local turn = (fightStats.same % 40 == 0) and 1 or nil
+	if turn then log("%s fights: %d fires at %s %s and it lives: standing a quarter turn round it", who, fightStats.same, tostring(target.Name), tostring(target.ObjectId)) end
+	local ok, angle = StandNear(hero, target, turn)
 	if not ok then return target end
 	local w = MeleeWeapon(hero)
 	if not w then return target end
@@ -529,6 +543,10 @@ local function RunRoom(gen, map)
 		if P.jump and not st.jumped and not target and room and room.ExitsUnlocked and best then
 			st.jumped = true
 			if RoomData and RoomData[P.jump] then
+				if P.enc and EncounterData and EncounterData[P.enc] then
+					ForceNextEncounter = P.enc
+					log("%s: enc=%s: the room behind this door gets that encounter", map, P.enc)
+				end
 				local ok, err = pcall(function() AssignRoomToExitDoor(best, CreateRoom(RoomData[P.jump])) end)
 				log("%s: jump=%s: this door now leads there%s", map, P.jump, ok and "" or (" - FAILED: " .. tostring(err)))
 			else
@@ -766,6 +784,21 @@ local function OnMap(map)
 						#(GetIdsByType({ Name = "ForbiddenShopItem" }) or {}))
 					return
 				end
+			end
+		end)
+	end
+	-- 0.6.18: "trait=<TraitName>": this PC's hero gets that trait 3 s into each run room (the game's AddTraitToHero),
+	-- e.g. OnEnemyDeathDamageInstanceBuffTrait (Ares' on-kill buff)
+	local wantTrait = both:match("trait=(%w+)")
+	if wantTrait and IsRunRoom(map) and ((pilot and pilot:find("trait=", 1, true) and Online.Session.role == "host")
+		or (down and down:find("trait=", 1, true) and Online.Session.role == "guest")) then
+		thread(function()
+			wait(3)
+			if not Current(gen) then return end
+			local hero = CurrentRun and CurrentRun.Hero
+			if hero and not HeroHasTrait(wantTrait) then
+				local ok, err = pcall(AddTraitToHero, { TraitName = wantTrait })
+				log("%s: trait=%s: AddTraitToHero: %s", map, wantTrait, ok and "ok" or tostring(err))
 			end
 		end)
 	end

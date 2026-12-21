@@ -598,3 +598,32 @@ Two reports from the user's 3-player clear of 2026-12-19 (through a side chat).
 Not exercised: the dev purchase calls the game's `RemoveStoreItem` and removes the item, without the boon menu and the obols (a real purchase with E was not made); 3 or 4 players; a guest that leaves and joins again in the hub (its list is gone: its bought items stand there again).
 
 Seen once, not explained: in the first room of one run (LightSpawner and five Swarmers) neither PC's own hero hit an enemy for 150 s (the puppet's swings did reach them on the host, which count nowhere by rule; the enemies did not move or attack); the bot's timeout ended the room, the next room and three later runs were normal.
+
+## 0.6.18 (2026-12-20)
+
+The medium gaps of the backlog (rows 10, 11, 13, 15, 16, 17, 20). Two games on one PC in the background (slot 2,
+muted, bots), logs only: nothing of this version was looked at on screen.
+
+| What | Result |
+|---|---|
+| Survival room (`enc=SurvivalTartarus`) | host "encounter presentation sv sent", "objective set SurvivalChallenge sent", "objective upd SurvivalChallenge = 45 sent", "objective ok SurvivalChallenge sent"; guest "the host's encounter objectives SurvivalChallenge are shown here", "the host's SurvivalEncounterStartPresentation here: done" |
+| Erebus (`enc=ShrineChallengeTartarus`), the guest's hero is hit | guest "this PC's hero was hit in the Erebus encounter: told the host"; host "player 2's hero was hit ...: failed for the party", "objective fail PerfectClear sent"; at the end host "the Erebus encounter was failed by a guest's hero: the consolation prize", "RoomReward RoomRewardConsolationPrize sent (every player gets their own)"; guest "own copy ... spawned" and taken |
+| Thanatos (`enc=ThanatosTartarus`) | guest "the host's ThanatosPreSpawnPresentation here: done", "ThanatosEncounterStartPresentation here: done", "encounter objectives ThanatosChallenge are shown here"; the party won: guest "a Centaur Heart of this PC's own: spawned", "the host's objective ThanatosKills failed" |
+| Death weapons | host "EnemyDeath 8 ChariotSuicide (..., death weapon ChariotRamDeathWeapon)", "EnemyDeath 11 BloodlessGrenadier (..., death weapon BloodlessGrenadierDeathDrop)"; guest "mirror 8 ChariotSuicide died: its death weapon ChariotRamDeathWeapon fired here: ok", the same for the grenadier (spawned with `elite=BloodlessGrenadier@2`); 3 fired in the room |
+| A guest's on-kill boon (`trait=OnEnemyDeathDamageInstanceBuffTrait` on the guest) | host "EnemyDeath ... (killer puppet of player 2, weapon SwordWeapon, ...)"; guest "mirror 1 LightSpawner was this PC's hero's kill (SwordWeapon): its on-kill effects here: AresKillBuff" |
+| Attack warnings | Erebus room: host "attack warnings sent 25" (Flash, Shake and attack sounds among the logged ones), guest "attack warnings played 25 (failed 0)" |
+| (found) every hit of an enemy sent a Shake | the hit reaction shakes the victim for 0.15 s without a direction; only a shake longer than 0.2 s is sent now |
+| (found) the consolation prize was the host's alone | it is a per-player reward now |
+| Megaera (regression, `boss-bg.sh A_Boss01`) | killed 70 s after the fight began, her kill presentation on both PCs; 163 guest hits applied; no script error in either log |
+
+Row 10 (the fight starts only when the host walks in) was read again in the game's scripts: `StartTriggerDistance`
+is read in RoomManager.lua and set by no room or encounter, so every fight starts with its room. Nothing was changed.
+
+A stall seen in the first room of one run (and once in 0.6.17): the spawner stood between pillar stumps, each bot
+fired along one line from where it stood, and 400 fires of each hit nothing but the stumps; the other PC's puppet,
+facing another way, did reach the enemies. The test bot now stands a quarter turn further round a target that is
+alive after 40 fires. The spawner's Swarmers did not attack in those 150 s (the guest's hero, not invulnerable, kept
+150/150): not explained.
+
+Not exercised: the Infernal Trove; a survival room that is failed; Thanatos winning the race (no heart); Erebus in
+the other two biomes; 3 or 4 players; a guest that joins in the middle of an encounter.

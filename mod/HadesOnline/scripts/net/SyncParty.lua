@@ -36,6 +36,8 @@ local Settings = ModRequire "Settings.lua" -- 0.6.6: damage meter on/off
 local PER_PLAYER = {
 	Boon = true, StackUpgrade = true, WeaponUpgrade = true, HermesUpgrade = true, TrialUpgrade = true,
 	RoomRewardMaxHealthDrop = true,
+	-- 0.6.18: the onion of a failed Erebus encounter (the party failed it together: every player gets one)
+	RoomRewardConsolationPrize = true,
 	-- 0.6.0: obols and Charon's shop too: each player buys from their own shop with their own obols
 	RoomRewardMoneyDrop = true, Shop = true,
 }

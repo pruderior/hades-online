@@ -204,6 +204,7 @@ local function RoomSummary(why)
 			C("fireSent", true), C("animSent", true), C("snapSent", true), state.snapBytes:Text(), C("hitApplied", true),
 			C("hitRefused", true), C("hitUnknown", true), C("puppetHit", true), #left,
 			#left > 0 and (" [" .. table.concat(left, ",") .. "]") or "")
+		log("ROOM host serial %d: attack warnings sent %d", state.serial, C("warnSent", true))
 	else
 		local left = {}
 		for n, m in pairs(state.mirrors) do left[#left + 1] = string.format("%d:%s", n, tostring(m.e.Name)) end
@@ -218,6 +219,9 @@ local function RoomSummary(why)
 			C("snapRecv", true), state.roomPosErr:Text() .. " / after correction " .. state.roomPosErrAfter:Text() .. ", snaps " .. C("teleportFar", true) .. " far + " .. C("snapJump", true) .. " at jumps", C("hitSent", true), tostring(C("hitSentDmg", true)),
 			C("mirrorHitIgnored", true), C("moveCmd", true), C("nudge", true), C("teleportFar", true), #left,
 			#left > 0 and (" [" .. table.concat(left, ",") .. "]") or "")
+		log("ROOM guest serial %d: attack warnings played %d (failed %d); this PC's hero's kills %d (on-kill effects fired %d); "
+			.. "death weapons fired %d", state.serial, C("warnPlayed", true), C("warnFailed", true), C("ownKill", true),
+			C("ownKillEffect", true), C("mirrorDeathWeapon", true))
 	end
 	local pe = {}
 	for k, v in pairs(state.puppetEffects or {}) do pe[#pe + 1] = k .. " x" .. v end
@@ -291,15 +295,30 @@ local function HostDeath(n, e, gone, triggerArgs)
 	if GuestCount() == 0 then return end
 	local x, y = Loc(e.ObjectId)
 	-- (0.6.15: fz: its fuse had burnt down (a mine, a blast cube): the guests fire its blast too)
-	if Send("EnemyDeath", { n = n, x = x, y = y, g = gone and 1 or nil, t = Now(), fz = (e.FuseActivated and not gone) and 1 or nil }, true) then
+	local killer = triggerArgs and triggerArgs.AttackerTable
+	-- 0.6.18: whose kill it is (kp, kw: that player's own game runs its on-kill boons), and the unit's own death
+	-- weapon as the host's engine fires it now (dw; "null" = switched off for this death, e.g. the room was wiped)
+	local kp, dw
+	if killer and not gone then
+		if killer == CoopPlayers.GetHero(1) then
+			kp = Online.LocalPlayerId()
+		elseif CoopPlayers.IsPlayerHero(killer) then
+			kp = Online.NetIdOfCoop(CoopPlayers.GetPlayerByHero(killer))
+		end
+	end
+	if not gone and type(GetUnitDataValue) == "function" then
+		local ok, w = pcall(GetUnitDataValue, { Id = e.ObjectId, Property = "OnDeathWeapon" })
+		if ok and type(w) == "string" and w ~= "" then dw = w end
+	end
+	if Send("EnemyDeath", { n = n, x = x, y = y, g = gone and 1 or nil, t = Now(), fz = (e.FuseActivated and not gone) and 1 or nil,
+			kp = kp, kw = kp and triggerArgs.SourceWeapon or nil, dw = dw }, true) then
 		Count(gone and "despawnSent" or "deathSent")
-		local killer = triggerArgs and triggerArgs.AttackerTable
 		local by = killer and (killer == CoopPlayers.GetHero(1) and "host hero"
 			or (CoopPlayers.IsPlayerHero(killer) and ("puppet of player " .. tostring(Online.NetIdOfCoop(CoopPlayers.GetPlayerByHero(killer)))))
 			or tostring(killer.Name)) or "-"
 		if C("deathSent", true) + C("despawnSent", true) <= 40 then
-			log("host: EnemyDeath %d %s%s (killer %s, weapon %s)", n, tostring(e.Name), gone and " [despawn]" or "", by,
-				tostring(triggerArgs and triggerArgs.SourceWeapon))
+			log("host: EnemyDeath %d %s%s (killer %s, weapon %s, death weapon %s)", n, tostring(e.Name), gone and " [despawn]" or "", by,
+				tostring(triggerArgs and triggerArgs.SourceWeapon), tostring(dw))
 		end
 	end
 end
@@ -754,7 +773,57 @@ local function DarknessOn(m)
 	end)
 end
 
-local function MirrorDie(n, m, gone, fused)
+-- 0.6.18: the unit's own death weapons that only hurt (a Bloodless' last bomb, a chariot's blast, a rat's puddle, a
+-- cube or mine destroyed before its fuse): the host's engine fires them when its unit dies; a mirror is only
+-- removed, so a guest saw nothing and was never hurt. Not the ones that make new units (a shade's soul, eggs):
+-- those units are the host's and come as mirrors.
+local DEATH_WEAPONS = { BloodlessGrenadierDeathDrop = true, BloodlessPitcherDeathLob = true, BloodlessSelfDestructDeathLob = true,
+	ChariotRamDeathWeapon = true, RatDeathPuddle = true, ShadeNakedEliteTrapDeath = true, BlastCubeExplosion = true,
+	BloodMineBlast = true, ImpulseMineBlast = true }
+
+-- 0.6.18: this PC's hero made the kill (the host says so): what the game's KillEnemy does for the killer. Until now
+-- a guest's on-kill boons never fired (the enemy dies on the host; a mirror is only removed): Ares' and Poseidon's
+-- kill buffs, Aphrodite's weakening cloud at the dead enemy, the fists' heal on a kill, life on a kill.
+local function OwnKill(n, e, weapon)
+	local hero = CoopPlayers.GetHero(1)
+	if not hero or hero.IsDead or not hero.ObjectId or (SyncRoom and SyncRoom.IsDown()) then return end
+	hero.LastKillTime = _worldTime
+	local fired = {}
+	if not e.SkipModifiers then
+		for _, wd in pairs(GetHeroTraitValues("OnEnemyDeathWeapon")) do
+			if type(wd) == "table" and wd.Weapon and (not wd.RequiredKillWeapons or Contains(wd.RequiredKillWeapons, weapon)) then
+				if wd.FireAtDeathLocation then
+					pcall(FireWeaponFromUnit, { Weapon = wd.Weapon, Id = hero.ObjectId, DestinationId = e.ObjectId, FireFromTarget = true })
+				else
+					pcall(FireWeaponFromUnit, { Weapon = wd.Weapon, Id = hero.ObjectId, DestinationId = hero.ObjectId })
+				end
+				fired[#fired + 1] = tostring(wd.Weapon)
+			end
+		end
+		for _, fn in pairs(GetHeroTraitValues("OnEnemyDeathFunction")) do
+			if type(_G[fn]) == "function" then
+				pcall(_G[fn])
+				fired[#fired + 1] = tostring(fn) .. "()"
+			end
+		end
+	end
+	if weapon and type(hero.OnKillWeapons) == "table" and type(hero.OnKillWeapons[weapon]) == "table" then
+		for w in pairs(hero.OnKillWeapons[weapon]) do
+			pcall(FireWeaponFromUnit, { Weapon = w, AutoEquip = true, Id = hero.ObjectId, DestinationId = e.ObjectId })
+			fired[#fired + 1] = tostring(w)
+		end
+	end
+	-- (life on a kill: the game's own roll and drop, at the mirror)
+	if weapon and type(CheckOnKillWeaponUpgrades) == "function" then pcall(CheckOnKillWeaponUpgrades, hero.ObjectId, e, weapon) end
+	Count("ownKill")
+	if #fired > 0 then Count("ownKillEffect", #fired) end
+	if C("ownKill", true) <= 3 or (#fired > 0 and C("ownKillEffect", true) <= 12) then
+		log("guest: mirror %d %s was this PC's hero's kill (%s): its on-kill effects here: %s", n, tostring(e.Name), tostring(weapon),
+			#fired > 0 and table.concat(fired, ", ") or "none (no such boon)")
+	end
+end
+
+local function MirrorDie(n, m, gone, fused, d)
 	state.mirrors[n] = nil
 	-- a boss speaks after its death (its defeat dialogue): keep its table for BossText
 	if m.e and m.e.IsBoss then
@@ -769,6 +838,11 @@ local function MirrorDie(n, m, gone, fused)
 	if e.Name == "Hades" then DarknessOff("the boss is gone") end
 	local id = e.ObjectId
 	state.dying[id] = true
+	-- 0.6.18: see OwnKill (before the mirror's effects and the unit go)
+	if not gone and d and d.kp ~= nil and d.kp == Online.LocalPlayerId() then
+		local ok, err = pcall(OwnKill, n, e, d.kw)
+		if not ok then log("guest: on-kill effects for mirror %d failed: %s", n, tostring(err)) end
+	end
 	pcall(Stop, { Id = id })
 	pcall(ClearEffect, { Id = id, All = true, BlockAll = true })
 	pcall(StopStatusAnimation, e)
@@ -815,6 +889,14 @@ local function MirrorDie(n, m, gone, fused)
 		if C("mirrorBlast", true) <= 5 or not ok then
 			log("guest: mirror %d %s: its fuse burnt down on the host: %s fired here: %s", n, tostring(e.Name), e.FuseWarningWeapon,
 				ok and "ok" or tostring(err))
+		end
+	end
+	-- 0.6.18: see DEATH_WEAPONS (a fused unit's blast is the one above)
+	if not fused and d and type(d.dw) == "string" and DEATH_WEAPONS[d.dw] then
+		local ok, err = pcall(FireWeaponFromUnit, { Weapon = d.dw, Id = id, DestinationId = id, AutoEquip = true })
+		Count("mirrorDeathWeapon")
+		if C("mirrorDeathWeapon", true) <= 8 or not ok then
+			log("guest: mirror %d %s died: its death weapon %s fired here: %s", n, tostring(e.Name), d.dw, ok and "ok" or tostring(err))
 		end
 	end
 	-- 0.6.0: a boss's own defeat presentation (camera on the boss, black backdrop, "FURY
@@ -922,6 +1004,11 @@ local function PlayFire(d)
 	end
 end
 
+-- 0.6.18: what an enemy shows before it attacks. The host's AI scripts call these on its unit (the white flash, the
+-- shake, a tint, the wind-up sound); a mirror has no AI, so a guest only saw the wind-up animation and the attack
+-- itself. The host sends each call with the enemy's animations ("EnemyAnim", k = f / h / o / x / p).
+local WARN_PLAY = { f = "Flash", h = "Shake", o = "SetColor", x = "StopFlashing", p = "PlaySound" }
+
 local function PlayAnim(d)
 	local m = state.mirrors[d.n]
 	if not m then
@@ -931,6 +1018,17 @@ local function PlayAnim(d)
 	local args = {}
 	for k, v in pairs(d.o or {}) do args[k] = v end
 	args.Name, args.DestinationId = d.nm, m.unit
+	-- 0.6.18: the enemy's attack warning (white flash, shake, tint, wind-up sound), see WARN_PLAY
+	local warn = WARN_PLAY[d.k]
+	if warn then
+		args.Name, args.DestinationId = nil, nil
+		args.Id = m.unit
+		if d.k == "p" then args.Name = d.nm end
+		if type(d.c) == "table" then args.Color = { d.c[1], d.c[2], d.c[3], d.c[4] } end
+		if m.e.IsDead or type(_G[warn]) ~= "function" then return end
+		if pcall(_G[warn], args) then Count("warnPlayed") else Count("warnFailed") end
+		return
+	end
 	local fn = d.k == "c" and CreateAnimation or SetAnimation
 	if pcall(fn, args) then
 		Count("animPlayed")
@@ -952,7 +1050,7 @@ local function PlayDeath(d)
 		Count("deathUnknown")
 		return
 	end
-	MirrorDie(d.n, m, d.g == 1, d.fz == 1)
+	MirrorDie(d.n, m, d.g == 1, d.fz == 1, d)
 end
 
 local PLAY = { spawn = PlaySpawn, fire = PlayFire, anim = PlayAnim, death = PlayDeath }
@@ -1715,6 +1813,74 @@ local function Install()
 			return base(args, ...)
 		end)
 	end
+	-- 0.6.18: the enemies' attack warnings, see WARN_PLAY
+	local WARN_SKIP = { Id = true, Name = true }
+	local function Warn(kind, args, name)
+		if type(args) ~= "table" or not args.Id or not IsHost() or GuestCount() == 0 then return end
+		local n = state.ids:Net(args.Id)
+		local e = n and state.enemies[n]
+		if not e or e.IsDead then return end
+		local c = type(args.Color) == "table" and { args.Color[1], args.Color[2], args.Color[3], args.Color[4] } or nil
+		if Send("EnemyAnim", { n = n, k = kind, nm = name, t = Now(), o = ScalarArgs(args, WARN_SKIP), c = c }, true) then
+			Count("warnSent")
+			if C("warnSent", true) <= 6 then
+				log("host: %s on %d %s sent to the guests (%s)", WARN_PLAY[kind], n, tostring(e.Name), tostring(name or args.Duration))
+			end
+		end
+	end
+	-- the sounds the AI scripts play on an enemy around an attack (every value of these keys in the enemy and weapon data)
+	local WARN_SOUND_KEYS = { PreAttackSound = true, PreAttackFlashSound = true, PreAttackEndShakeSound = true, PostAttackSound = true,
+		TeleportSound = true, LeapChargeSound = true, LeapSound = true, LeapLandingSound = true, AttackSound = true, FireSound = true,
+		ReloadedSound = true, IsAggroedSound = true, AttackTimerEndSound = true }
+	local warnSounds
+	local function WarnSounds()
+		if warnSounds then return warnSounds end
+		warnSounds = { ["/Leftovers/SFX/HarpDash"] = true, ["/Leftovers/SFX/ImpRef01_GoDown"] = true }
+		local seen, count = {}, 0
+		local function Scan(t, depth)
+			if type(t) ~= "table" or seen[t] or depth > 6 then return end
+			seen[t] = true
+			for k, v in pairs(t) do
+				if type(v) == "string" then
+					if WARN_SOUND_KEYS[k] and not warnSounds[v] then
+						warnSounds[v] = true
+						count = count + 1
+					end
+				elseif type(v) == "table" then
+					Scan(v, depth + 1)
+				end
+			end
+		end
+		Scan(EnemyData, 0)
+		Scan(WeaponData, 0)
+		log("host: %d attack sounds of the enemy and weapon data are sent to the guests when an enemy plays them", count)
+		return warnSounds
+	end
+	Wrap("Flash", function(base, args, ...)
+		-- (a rising flash is a warning or a fuse; a hit's flash fades from full and is each PC's own)
+		if type(args) == "table" and (tonumber(args.MaxFraction) or 0) > (tonumber(args.MinFraction) or 0) then Warn("f", args) end
+		return base(args, ...)
+	end)
+	Wrap("Shake", function(base, args, ...)
+		-- (a hit's shake is short and has a direction)
+		if type(args) == "table" and args.Angle == nil and (tonumber(args.Duration) or 0) > 0.2 then Warn("h", args) end
+		return base(args, ...)
+	end)
+	Wrap("SetColor", function(base, args, ...)
+		Warn("o", args)
+		return base(args, ...)
+	end)
+	Wrap("StopFlashing", function(base, args, ...)
+		Warn("x", args)
+		return base(args, ...)
+	end)
+	Wrap("PlaySound", function(base, args, ...)
+		if type(args) == "table" and args.Id and type(args.Name) == "string" and IsHost() and state.ids:Net(args.Id)
+			and WarnSounds()[args.Name] then
+			Warn("p", args, args.Name)
+		end
+		return base(args, ...)
+	end)
 	-- host: the game's kill of an enemy
 	Wrap("KillEnemy", function(base, victim, triggerArgs, ...)
 		if type(victim) == "table" and victim.HadesOnlineNet and Session().role == "host" then

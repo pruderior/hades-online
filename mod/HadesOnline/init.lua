@@ -75,6 +75,9 @@ local function Load()
 		-- 0.6.12: what the players share in a room: wells and pools, floor obols, urns and pillars, resource gains.
 		local SyncWorld = ModRequire "scripts/net/SyncWorld.lua"
 		SyncWorld.Init(SyncRoom)
+		-- 0.6.18: an encounter's own scripts for every player: fight start, objectives, presentations, Erebus, Thanatos.
+		local SyncEncounter = ModRequire "scripts/net/SyncEncounter.lua"
+		SyncEncounter.Init(SyncRoom)
 		-- 0.6.6: revive, damage count / boss targets by DPS, the multiplayer settings.
 		local Teamplay = ModRequire "scripts/net/Teamplay.lua"
 		Teamplay.Init(SyncRoom, SyncParty)
